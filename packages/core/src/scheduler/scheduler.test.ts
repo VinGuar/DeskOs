@@ -93,7 +93,12 @@ function untilAborted(signal: AbortSignal): Promise<void> {
 
 const never = () => new Promise<void>(() => {});
 
-/** Polls with real time; the scheduler's own time is the fake clock. */
+/**
+ * Polls with real time; the scheduler's own time is the fake clock. Poll the
+ * scheduler's in-memory state, never the record file: on Windows a read that
+ * overlaps the atomic rename makes the write retry on the fake clock, which
+ * never advances by itself.
+ */
 async function until(cond: () => boolean, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
@@ -294,7 +299,7 @@ describe("Scheduler restart safety", () => {
       trigger: { type: "once", at: at(0) },
     });
     await until(() => first.calls.length === 1);
-    await until(() => onDisk("t").running !== undefined);
+    await until(() => s1.get("t")?.running !== undefined);
     expect(onDisk("t").running).toMatchObject({ run_id: "id-1", attempt: 1, scheduled_for: at(0) });
     await s1.stop(0); // Handler never returns: same as the process dying.
     expect(onDisk("t").running).toBeDefined();
@@ -356,7 +361,7 @@ describe("Scheduler restart safety", () => {
   });
 
   it("a held recurring task moves on to its next occurrence", async () => {
-    const { make, clock, internalDir, onDisk } = setup();
+    const { make, clock, onDisk } = setup();
     const s1 = make();
     s1.register(recorder("tick", never).handler);
     await s1.start();
@@ -366,11 +371,8 @@ describe("Scheduler restart safety", () => {
       source: "test",
       trigger: { type: "interval", every_ms: 60_000 },
     });
-    await until(
-      () =>
-        existsSync(path.join(internalDir, "schedules", "t.json")) &&
-        onDisk("t").running !== undefined,
-    );
+    await until(() => s1.get("t")?.running !== undefined);
+    expect(onDisk("t").running).toBeDefined();
     await s1.stop(0);
 
     clock.setTime(T0 + 30_000);
@@ -409,7 +411,7 @@ describe("Scheduler restart safety", () => {
     await s.start();
     await s.upsert({ id: "t", kind: "tick", source: "test", trigger: { type: "once", at: at(0) } });
     await until(() => s.running.length === 1);
-    await until(() => onDisk("t").running !== undefined);
+    await until(() => s.get("t")?.running !== undefined);
     const stopping = s.stop(1000);
     await clock.tick(1000);
     await stopping;

@@ -1,12 +1,12 @@
 # Handoff
-Last updated: 2026-11-24, Claude Code session 3, after: M1-T03 green in CI and marked done.
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T04 pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1-T01, M1-T02, M1-T03 (last green CI: run 45526634180 on `6057997`).
-- Active task: M1-T04 ApprovalGate, PendingAction, Approval, append-only audit log. Not started.
-- Next step: read SPEC sections on approvals and audit, log the design in DECISIONS.md before coding. Audit log on `JsonlLog` with `rotateDaily: true`. Act operations must go through ApprovalGate (CLAUDE.md rule 4). Consider publishing approval events on the `EventBus` and reusing `KeyedLock` for record updates.
+- Active task: M1-T04 ApprovalGate, PendingAction, Approval, append-only audit log. Code complete and green locally (435 tests), pushed, waiting on CI.
+- Next step: check CI for the M1-T04 commit. Green: flip TASKS to [x] with the run id, update PROGRESS, start M1-T05 (pack host). Red: read annotations, fix, push once.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -18,7 +18,10 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `events/bus.ts`: `EventBus`, `defineTopic`, `WorkspaceBus` (`bus.forWorkspace(id)`). In-process, not persisted.
 - `scheduler/triggers.ts`: `once`/`interval`/`daily` triggers, DST handling via `Intl`.
 - `scheduler/scheduler.ts`: `Scheduler` (one per workspace, records at `.deskos/schedules/<id>.json`), `TaskHandler`, run markers for restart safety, `scheduler.*` topics. Design and guarantees: DECISIONS.md "Event bus and scheduler (M1-T03)".
-- `util/keyed-lock.ts`: per-key async serialization, used by `JobRepository` and `Scheduler`.
+- `util/keyed-lock.ts`: per-key async serialization, used by `JobRepository`, `Scheduler`, `ApprovalGate`.
+- `util/canonical-json.ts`: `canonicalJson` (sorted keys, throws on non-JSON values), `sha256Json`.
+- `audit/audit-log.ts`: `AuditLog` per workspace on `JsonlLog` (`.deskos/audit.jsonl`, daily + 10 MB rotation), key-based secret redaction of `data`.
+- `approvals/approval-gate.ts`: `ApprovalGate` (submit/request/awaitDecision/cancel/execute/pause), `claimInbox()` hands out the only decide capability once. Design: DECISIONS.md "ApprovalGate and audit log (M1-T04)".
 - `index.ts`: public exports. Add new modules here.
 - `packages/testkit`: fake claude binary, `FakeClock`, fixtures, `makeTempDir` (returns a resolved path).
 - `scripts/`: boundary, em dash, secret scan, env file checks, each with a test.
@@ -48,6 +51,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - PowerShell shows pnpm stderr as `NativeCommandError` noise. Check the real output and exit code.
 - pnpm warns about a core/testkit workspace cycle. Expected, see DECISIONS.md.
 - The pre-commit hook runs the secret scan on staged files; it prints `scan-secrets: ok` on commit.
+
+- Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4).
 
 ## Open questions for the owner
 - Repo is public; plan default was private. Keep public?

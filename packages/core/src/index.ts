@@ -1,3 +1,40 @@
+export {
+  type ActionSpec,
+  type ActionSpecInput,
+  type Approval,
+  ApprovalDeniedError,
+  ApprovalGate,
+  type ApprovalGateOptions,
+  type ApprovalInbox,
+  actionSpecSchema,
+  approvalRequestedTopic,
+  approvalResolvedTopic,
+  DEFAULT_APPROVAL_TTL_MS,
+  DEFAULT_PENDING_TTL_MS,
+  type Decision,
+  type DenialReason,
+  NotPendingError,
+  type PendingAction,
+  pendingActionSchema,
+  type Rejection,
+  type SubmitInput,
+} from "./approvals/approval-gate.ts";
+export {
+  AUDIT_ACTOR_TYPES,
+  AUDIT_OUTCOMES,
+  type AuditActor,
+  type AuditActorType,
+  type AuditEntry,
+  type AuditFilter,
+  type AuditInput,
+  AuditLog,
+  type AuditLogOptions,
+  type AuditOutcome,
+  auditActorSchema,
+  auditEntrySchema,
+  REDACTED,
+  redactSecretKeys,
+} from "./audit/audit-log.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export {
   type CreateJobInput,
@@ -111,6 +148,7 @@ export {
 } from "./storage/atomic.ts";
 export { CorruptRecordError, JsonStore } from "./storage/json-store.ts";
 export { JsonlLog, type JsonlLogOptions, type JsonlReadResult } from "./storage/jsonl-log.ts";
+export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
 export {
   FrontmatterError,

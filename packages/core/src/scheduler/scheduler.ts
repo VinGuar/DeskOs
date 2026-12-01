@@ -5,6 +5,7 @@ import { type Clock, systemClock, type TimerHandle } from "../clock.ts";
 import { operationalShape, WorkspaceMismatchError } from "../entities/jobs.ts";
 import { defineTopic, type EventBus, type Topic, type WorkspaceBus } from "../events/bus.ts";
 import { CorruptRecordError, JsonStore } from "../storage/json-store.ts";
+import { canonicalJson } from "../util/canonical-json.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import { firstRunAt, nextRunAfter, type TriggerInput, triggerSchema } from "./triggers.ts";
 
@@ -739,9 +740,5 @@ function sameDefinition(task: ScheduledTask, def: Record<string, unknown>): bool
 }
 
 function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : v,
-  );
+  return canonicalJson(value ?? null);
 }
