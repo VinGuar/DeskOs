@@ -22,7 +22,7 @@ Exit: CI green on 3 OSes. A fresh AI session can resume using only the repo docs
 - [~] local M1-T06 Connector interface, fake connector, secrets store on OS keychain (with test double).
 - [~] local M1-T07 Daemon HTTP + WebSocket, bound to 127.0.0.1, random per-install token, origin checks.
 - [~] local M1-T08 Web UI shell, panel framework, workspace switcher, command palette skeleton, theme.
-- [ ] M1-T09 OsAdapter interface and `os-fake`.
+- [~] local M1-T09 OsAdapter interface and `os-fake`.
 - [ ] M1-T10 Isolation tests: two workspaces never leak data through repos, search, jobs, prompts, or panels. Test a workspace with zero company connectors.
 - [ ] M1-T11 A tiny throwaway `pack-hello` (non-SWE vocabulary) used only in tests to prove the pack API.
 Exit: UI shows an empty dashboard with working workspace switching, approvals inbox, and audit log. All isolation and boundary tests pass.

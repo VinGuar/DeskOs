@@ -32,6 +32,9 @@ importers:
       '@deskos/keychain':
         specifier: workspace:*
         version: link:../../packages/adapters/keychain
+      '@deskos/os-system':
+        specifier: workspace:^
+        version: link:../../packages/adapters/os-system
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
@@ -98,6 +101,18 @@ importers:
       '@deskos/testkit':
         specifier: workspace:*
         version: link:../../testkit
+
+  packages/adapters/os-fake:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
+
+  packages/adapters/os-system:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
 
   packages/core:
     dependencies:

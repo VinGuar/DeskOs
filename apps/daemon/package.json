@@ -13,6 +13,7 @@
   "dependencies": {
     "@deskos/core": "workspace:*",
     "@deskos/keychain": "workspace:*",
+    "@deskos/os-system": "workspace:^",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.23",
     "ws": "^8.23.1",

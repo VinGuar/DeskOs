@@ -7,7 +7,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Done so far: M0, M1-T01 to M1-T05 (last fully green CI: run 46734962336 on `7b90fb0`).
 - M1-T06 and M1-T07: code green on all three OSes (macOS in run 46739641436, ubuntu and Windows in both runs). Run 46739641436 failed only on gitleaks: a false positive (RFC 6455 sample nonce in a daemon test). Fixed in `c14df66` (pushed). When that run is fully green, mark M1-T06 and M1-T07 [x] with its run id.
 - Active task: M1-T08 web UI shell. Code complete and green locally: 588 vitest tests, 7 Playwright e2e tests (4 runs, no flake), lint, typecheck, boundary, audit, gitleaks. Committed with this HANDOFF; push after `c14df66`'s run finishes (pushing cancels a running run).
-- Next step after M1-T08 is green in CI (including the new `e2e (ubuntu-latest)` job): M1-T09 OsAdapter interface and `os-fake`; move `userConfigDir` from `apps/daemon/src/main.ts` behind it.
+- M1-T09 OsAdapter interface, `os-fake`, `os-system` (config dir moved out of the daemon): committed locally after M1-T08, green locally (614 tests). Push together with M1-T08.
+- Next: M1-T10 isolation tests (two workspaces, zero company connectors), then M1-T11 `pack-hello`.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -32,6 +33,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - testkit also has `FakeKeychain` and `FakeConnector`.
 - `packages/ui-core`: `DaemonClient`, `takeToken`, `EventStream`, palette model, `PanelRegistry` (+ `createDefaultPanelRegistry` with `core.text`), `App` and views, `styles.css`. React, class names only (CSP).
 - `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
+- `packages/core/src/os/os-adapter.ts`: `OsAdapter`, `OsResult` (never throw for unsupported), `ResolvedMode`, `parseHotkey`. `packages/adapters/os-fake`: `FakeOsAdapter` (ordered call log, capability switches, `press`, `setMonitors`, `failNext`). `packages/adapters/os-system`: `SystemOsAdapter` (config dir per OS; desktop actions unsupported until M3).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.

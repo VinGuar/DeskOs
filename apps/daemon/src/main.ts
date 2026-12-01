@@ -1,26 +1,10 @@
 import { existsSync, mkdirSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { PackCatalog } from "@deskos/core";
 import { OsKeychain } from "@deskos/keychain";
+import { createSystemOsAdapter } from "@deskos/os-system";
 import { Daemon, DEFAULT_PORT } from "./daemon.ts";
-
-/**
- * Where DeskOS keeps install-level config. Moves behind the OsAdapter in
- * M1-T09 (platform code belongs in adapters).
- */
-export function userConfigDir(
-  env: NodeJS.ProcessEnv = process.env,
-  platform = process.platform,
-): string {
-  if (env.DESKOS_HOME) return path.resolve(env.DESKOS_HOME);
-  const home = os.homedir();
-  if (platform === "win32")
-    return path.join(env.APPDATA ?? path.join(home, "AppData", "Roaming"), "DeskOS");
-  if (platform === "darwin") return path.join(home, "Library", "Application Support", "DeskOS");
-  return path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "deskos");
-}
 
 /** The web UI build, if `pnpm build` has run. */
 const WEB_DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
@@ -33,7 +17,7 @@ async function main(): Promise<void> {
   const port = values.port === undefined ? DEFAULT_PORT : Number.parseInt(values.port, 10);
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error("--port must be 0 to 65535");
-  const configDir = userConfigDir();
+  const configDir = createSystemOsAdapter().configDir();
   mkdirSync(configDir, { recursive: true });
   const daemon = await Daemon.start({
     configDir,

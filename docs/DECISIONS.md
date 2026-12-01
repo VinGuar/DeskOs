@@ -205,6 +205,14 @@
 - Tests: logic in ui-core with vitest (pure functions plus server-side rendering with `react-dom/server`, no DOM library). Browser flows with Playwright (`pnpm test:e2e`, Chromium) against a real daemon started by a test harness with a fake keychain and seeded workspaces. CI runs e2e on ubuntu only (SPEC 10.7).
 - Alternatives: Preact (smaller, but React is the SPEC default and the panel ecosystem expects it); jsdom or happy-dom for component tests (more dependencies, and Playwright covers real behavior); Tailwind (build step and class soup for a small UI).
 
+## 2026-12-01: OsAdapter interface and os-fake (M1-T09)
+- `OsAdapter` lives in core (`packages/core/src/os/`), with no platform calls in core. Surface: `platform`, `capabilities()`, `configDir()`, `registerHotkey(combo, cb)`, `openMode(mode)`, `focusWindow(ref)`, `listMonitors()`, `onMonitorsChanged(cb)`, `notify(n)`. Refines SPEC 4.5 with SPEC 4.4's `focusWindow` and runtime monitor changes.
+- Every operation returns an `OsResult` (`{ ok: true, value }` or `{ ok: false, reason: "unsupported" | "failed", message }`) instead of throwing, so "not supported on this OS" is a value the UI can show (F2 AC3, SPEC 10.3 graceful degradation). `capabilities()` says up front what will be unsupported.
+- `ResolvedMode` is the layout resolver's output (M3-T01): an ordered list of placements, each with a monitor id, an optional virtual desktop index (the single-monitor path), a rectangle, and what to open (`app`, `url`, `folder`, `terminal`, or a DeskOS view). The adapter does not interpret zones; the resolver does. M3 may split `openMode` into finer adapter steps if the contract suite needs them; that change gets its own entry.
+- Hotkey combos are parsed and normalized in core (`parseHotkey`: modifiers in a fixed order, `Ctrl`/`Alt`/`Shift`/`Meta`, one key), so "Ctrl+Alt+1" and "alt+ctrl+1" are the same binding everywhere.
+- `FakeOsAdapter` (`packages/adapters/os-fake`): records every call in order (F2 AC1), scriptable monitors and monitor changes, `press(combo)` fires hotkey callbacks, capabilities can be switched off to exercise the unsupported path, and failures can be injected. It is also what unsupported platforms get.
+- Install-level paths moved out of the daemon: `packages/adapters/os-system` provides `createSystemOsAdapter()`, which knows the per-OS config dir today and reports everything else unsupported until the M3 adapters land. Its tests run the pure path logic for all three platforms on every OS.
+
 ## Spec deviations
 - 2026-12-01: secrets are sealed in a per-workspace file with the key in the keychain, rather than each secret in the keychain (SPEC 9.6 wording; SPEC 4.2 allows it as the fallback). See "Connectors and secrets (M1-T06)".
 - 2026-11-05: added `docs/HANDOFF.md` beyond the SPEC 11.1 file list (see above).

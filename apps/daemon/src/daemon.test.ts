@@ -6,7 +6,6 @@ import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { Daemon, readDaemonConfig, TOKEN_ACCOUNT } from "./daemon.ts";
-import { userConfigDir } from "./main.ts";
 import { WS_PROTOCOL, WS_TOKEN_PREFIX } from "./security.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: parsed JSON in assertions; the expectations check the shapes.
@@ -636,19 +635,5 @@ describe("config", () => {
     await expect(readDaemonConfig(t.dir)).rejects.toThrow(/absolute/);
     write([{ id: "a", name: "A", type: "company", path: abs }]);
     await expect(readDaemonConfig(t.dir)).rejects.toThrow();
-  });
-
-  it("resolves the user config dir per platform", () => {
-    expect(userConfigDir({ DESKOS_HOME: "custom" }, "linux")).toBe(path.resolve("custom"));
-    expect(userConfigDir({ APPDATA: path.join("C:", "Roaming") }, "win32")).toBe(
-      path.join("C:", "Roaming", "DeskOS"),
-    );
-    expect(userConfigDir({}, "darwin")).toContain(
-      path.join("Library", "Application Support", "DeskOS"),
-    );
-    expect(userConfigDir({ XDG_CONFIG_HOME: path.join("x", "cfg") }, "linux")).toBe(
-      path.join("x", "cfg", "deskos"),
-    );
-    expect(userConfigDir({}, "linux")).toContain(path.join(".config", "deskos"));
   });
 });
