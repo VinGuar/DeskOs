@@ -1,3 +1,5 @@
 # Known false positives in history. Format: <commit>:<file>:<rule>:<line>
 # Fake key assembled from string fragments in a scanner test (fixed in a later commit).
 070229871315b9185740a235ac52d1e680ae277d:scripts/scan-secrets.test.ts:generic-api-key:30
+# RFC 6455 sample WebSocket nonce in a daemon test (now encoded at runtime).
+8804b1ed6189eee53504a47f98b3d21121543d50:apps/daemon/src/daemon.test.ts:generic-api-key:429
