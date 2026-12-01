@@ -30,6 +30,8 @@ export interface DaemonOptions {
   /** Default 47821. 0 picks a free port. */
   port?: number;
   clock?: Clock;
+  /** Built web UI to serve at `/`. */
+  staticDir?: string;
   onError?: (err: unknown) => void;
 }
 
@@ -77,6 +79,7 @@ export class Daemon {
     token: string;
     runtimes: Map<string, WorkspaceRuntime>;
     port: number;
+    staticDir: string | undefined;
     onError: (err: unknown) => void;
   }) {
     this.#configDir = parts.configDir;
@@ -94,6 +97,7 @@ export class Daemon {
         isPaused: () => this.#paused,
       },
       version: DAEMON_VERSION,
+      ...(parts.staticDir === undefined ? {} : { staticDir: parts.staticDir }),
       onError: parts.onError,
     });
   }
@@ -131,6 +135,7 @@ export class Daemon {
       token,
       runtimes,
       port: opts.port ?? DEFAULT_PORT,
+      staticDir: opts.staticDir,
       onError,
     });
     try {

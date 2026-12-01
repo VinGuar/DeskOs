@@ -1,0 +1,25 @@
+{
+  "name": "@deskos/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "vite build",
+    "test:e2e": "vite build && playwright test"
+  },
+  "dependencies": {
+    "@deskos/ui-core": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@deskos/core": "workspace:^",
+    "@deskos/daemon": "workspace:^",
+    "@deskos/testkit": "workspace:^",
+    "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "vite": "^8.3.3"
+  }
+}

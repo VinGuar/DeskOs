@@ -1,13 +1,13 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T07 committed locally; M1-T06 CI still running.
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T08 committed, waiting to push.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0, M1-T01 to M1-T05 (last green CI: run 46734962336 on `7b90fb0`).
-- In flight: M1-T06 pushed as `f8bba9c`, CI run 46736742665 (was queued). M1-T07 daemon is committed locally on top, green locally (564 tests, 2 opt-in skipped), NOT pushed yet so it does not cancel the M1-T06 run.
-- Next step: when run 46736742665 finishes: green, flip M1-T06 to [x]; red, fix first. Then push M1-T07 and watch its run. Watch the new native dependency (`@napi-rs/keyring`) on each OS; it loads lazily, so only opt-in tests touch it.
-- After M1-T07: M1-T08 web UI shell (React + Vite per SPEC 4.2, Playwright e2e). The UI reads `#token=` from the URL fragment into sessionStorage and sends `Authorization: Bearer`; WebSocket offers subprotocols `deskos.v1` and `deskos.token.<token>`.
+- Done so far: M0, M1-T01 to M1-T05 (last fully green CI: run 46734962336 on `7b90fb0`).
+- M1-T06 and M1-T07: code green on all three OSes (macOS in run 46739641436, ubuntu and Windows in both runs). Run 46739641436 failed only on gitleaks: a false positive (RFC 6455 sample nonce in a daemon test). Fixed in `c14df66` (pushed). When that run is fully green, mark M1-T06 and M1-T07 [x] with its run id.
+- Active task: M1-T08 web UI shell. Code complete and green locally: 588 vitest tests, 7 Playwright e2e tests (4 runs, no flake), lint, typecheck, boundary, audit, gitleaks. Committed with this HANDOFF; push after `c14df66`'s run finishes (pushing cancels a running run).
+- Next step after M1-T08 is green in CI (including the new `e2e (ubuntu-latest)` job): M1-T09 OsAdapter interface and `os-fake`; move `userConfigDir` from `apps/daemon/src/main.ts` behind it.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -30,6 +30,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `connectors/`: `Connector` contract and schemas, `ConnectorFailure`, `ConnectorHost` (only holder of connectors; tiers, health, audit, act via gate from the approval's own spec). Design: DECISIONS.md "Connectors and secrets (M1-T06)".
 - `packages/adapters/keychain`: `OsKeychain` over `@napi-rs/keyring`. Real-store tests are opt-in (`DESKOS_TEST_OS_KEYCHAIN=1`).
 - testkit also has `FakeKeychain` and `FakeConnector`.
+- `packages/ui-core`: `DaemonClient`, `takeToken`, `EventStream`, palette model, `PanelRegistry` (+ `createDefaultPanelRegistry` with `core.text`), `App` and views, `styles.css`. React, class names only (CSP).
+- `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.
@@ -62,6 +64,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 ` escapes inside template literals into raw line breaks, which JS then reads as `
 `. Build protocol line breaks with `String.fromCharCode(13, 10)` (see `apps/daemon/src/server.ts`).
 - Interval triggers with no `anchor` fire at creation. Tests that count runs per tick must anchor them.
+- gitleaks `generic-api-key` flags base64 test constants too (the RFC 6455 nonce). Encode such values at runtime. To check locally, download the gitleaks release zip into the scratchpad, verify it against the release checksums, run `gitleaks git --redact .`.
+- React SSR splits adjacent text nodes with comment markers; render sentences built from values as one template string.
 - PowerShell shows pnpm stderr as `NativeCommandError` noise. Check the real output and exit code.
 - pnpm warns about a core/testkit workspace cycle. Expected, see DECISIONS.md.
 - The pre-commit hook runs the secret scan on staged files; it prints `scan-secrets: ok` on commit.

@@ -1,6 +1,8 @@
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import path from "node:path";
 import type { Duplex } from "node:stream";
-import { type EventBus, NotPendingError, type Subscription } from "@deskos/core";
+import { type EventBus, NotPendingError, panelPoint, type Subscription } from "@deskos/core";
 import { getRequestListener } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -38,6 +40,8 @@ export interface DaemonServerOptions {
   workspaces: () => ReadonlyMap<string, WorkspaceRuntime>;
   automation: Automation;
   version: string;
+  /** Built web UI (`apps/web/dist`). Without it `/` serves a placeholder page. */
+  staticDir?: string;
   onError?: (err: unknown) => void;
 }
 
@@ -60,6 +64,19 @@ const clientFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("unsubscribe"), workspace_id: z.string().min(1) }),
   z.object({ type: z.literal("ping") }),
 ]);
+
+const CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".map": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>DeskOS</title></head>
@@ -168,11 +185,7 @@ export class DaemonServer {
       c.header("Cross-Origin-Resource-Policy", "same-origin");
     });
     app.on("OPTIONS", "*", (c) => c.text("method not allowed", 405));
-    app.get("/", (c) => {
-      c.header("Content-Security-Policy", contentSecurityPolicy(this.#port));
-      c.header("Cache-Control", "no-store");
-      return c.html(SHELL);
-    });
+    app.get("/", (c) => this.#page(c));
 
     const api = new Hono();
     api.use("*", async (c, next) => {
@@ -248,6 +261,9 @@ export class DaemonServer {
     api.get("/workspaces/:ws/packs", (c) =>
       this.#withWorkspace(c, (w) => c.json({ packs: w.packs.status() })),
     );
+    api.get("/workspaces/:ws/panels", (c) =>
+      this.#withWorkspace(c, (w) => c.json({ panels: w.packs.contributions(panelPoint) })),
+    );
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));
     api.post("/automation/pause", async (c) => {
       await this.#opts.automation.pause();
@@ -259,12 +275,64 @@ export class DaemonServer {
     });
 
     app.route("/api", api);
+    app.get("*", (c) => this.#static(c));
     app.notFound((c) => c.json({ error: "not_found" }, 404));
     app.onError((err, c) => {
       this.#report(err);
       return c.json({ error: "internal" }, 500);
     });
     return app;
+  }
+
+  /** The UI entry page: the built index.html, or the placeholder. Never cached. */
+  async #page(c: Context): Promise<Response> {
+    c.header("Content-Security-Policy", contentSecurityPolicy(this.#port));
+    c.header("Cache-Control", "no-store");
+    const dir = this.#opts.staticDir;
+    if (dir) {
+      const html = await readFile(path.join(dir, "index.html"), "utf8").catch(() => null);
+      if (html !== null) return c.html(html);
+    }
+    return c.html(SHELL);
+  }
+
+  /**
+   * Files from the built UI. Only regular files inside staticDir, no dot
+   * segments, no listings. Unknown paths without an extension get the entry
+   * page so client-side routes work.
+   */
+  async #static(c: Context): Promise<Response> {
+    const dir = this.#opts.staticDir;
+    const pathname = c.req.path;
+    if (!dir || pathname.startsWith("/api/") || pathname === "/ws") {
+      return c.json({ error: "not_found" }, 404);
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(pathname);
+    } catch {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const segments = decoded.split("/").filter((seg) => seg.length > 0);
+    if (segments.some((seg) => seg.startsWith(".") || seg.includes("\\") || seg.includes(":"))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const root = path.resolve(dir);
+    const file = path.resolve(root, ...segments);
+    if (!file.startsWith(root + path.sep)) return c.json({ error: "not_found" }, 404);
+    const info = await stat(file).catch(() => null);
+    if (!info?.isFile()) {
+      return path.extname(file) === "" ? this.#page(c) : c.json({ error: "not_found" }, 404);
+    }
+    const type = CONTENT_TYPES[path.extname(file).toLowerCase()];
+    if (!type) return c.json({ error: "not_found" }, 404);
+    const body = await readFile(file);
+    c.header("Content-Type", type);
+    c.header(
+      "Cache-Control",
+      segments[0] === "assets" ? "public, max-age=31536000, immutable" : "no-cache",
+    );
+    return c.body(body);
   }
 
   async #withWorkspace(

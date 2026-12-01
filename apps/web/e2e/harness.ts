@@ -1,0 +1,107 @@
+/**
+ * Starts a real daemon for the Playwright suite: fake keychain, two seeded
+ * workspaces, a throwaway pack with panels, and the built UI. Also starts a
+ * tiny control server so tests can create approval requests while the page
+ * is open. Test-only; never shipped.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { definePack, PackCatalog, panelPoint } from "@deskos/core";
+import { Daemon, TOKEN_ACCOUNT } from "@deskos/daemon";
+import { FakeKeychain } from "@deskos/testkit";
+
+const port = Number(process.env.DESKOS_E2E_PORT);
+const token = process.env.DESKOS_E2E_TOKEN;
+if (!Number.isInteger(port) || !token) throw new Error("set DESKOS_E2E_PORT and DESKOS_E2E_TOKEN");
+
+const root = mkdtempSync(path.join(os.tmpdir(), "deskos-e2e-"));
+const configDir = path.join(root, "config");
+mkdirSync(configDir, { recursive: true });
+writeFileSync(
+  path.join(configDir, "config.json"),
+  JSON.stringify({
+    workspaces: [
+      {
+        id: "work",
+        name: "Day job",
+        type: "employer",
+        path: path.join(root, "work"),
+        packs: ["garden"],
+      },
+      { id: "home", name: "Home projects", type: "personal", path: path.join(root, "home") },
+    ],
+  }),
+);
+
+const garden = definePack({
+  manifest: { id: "garden", version: "1.0.0", name: "Garden" },
+  features: [
+    {
+      id: "beds",
+      register(ctx) {
+        ctx.contribute(panelPoint, "beds", {
+          title: "Garden beds",
+          component: "core.text",
+          description: "North bed needs water.",
+        });
+        ctx.contribute(panelPoint, "weather", { title: "Weather", component: "garden.weather" });
+      },
+    },
+  ],
+});
+
+const keychain = new FakeKeychain();
+keychain.poke(TOKEN_ACCOUNT, token);
+
+const daemon = await Daemon.start({
+  configDir,
+  keychain,
+  catalog: new PackCatalog([garden]),
+  port,
+  staticDir: path.resolve(import.meta.dirname, "..", "dist"),
+  onError: (err) => console.error("daemon error:", err),
+});
+
+const control = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://control");
+  if (req.method !== "POST" || url.pathname !== "/seed") {
+    res.writeHead(404).end();
+    return;
+  }
+  const runtime = daemon.workspace(url.searchParams.get("workspace") ?? "");
+  if (!runtime) {
+    res.writeHead(400).end();
+    return;
+  }
+  runtime.approvals
+    .submit({
+      title: url.searchParams.get("title") ?? "Untitled",
+      summary: "Seeded by the e2e harness",
+      action: {
+        type: "note.share",
+        target: "chat:garden-club",
+        params: { text: "Tomatoes are in" },
+      },
+      requested_by: { type: "feature", id: "garden/beds" },
+      source: "garden/beds",
+    })
+    .then(
+      (p) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(p)),
+      () => res.writeHead(500).end(),
+    );
+});
+await new Promise<void>((resolve) => control.listen(port + 1, "127.0.0.1", resolve));
+
+console.log(`e2e daemon on ${daemon.url}`);
+
+const stop = () => {
+  control.close();
+  daemon.stop(0).finally(() => {
+    rmSync(root, { recursive: true, force: true });
+    process.exit(0);
+  });
+};
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);

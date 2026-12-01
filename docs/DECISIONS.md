@@ -195,6 +195,16 @@
 - User config dir (`DESKOS_HOME`, else `%APPDATA%\DeskOS`, `~/Library/Application Support/DeskOS`, or `$XDG_CONFIG_HOME/deskos`) is resolved in the daemon entry point for now and moves behind the OsAdapter in M1-T09.
 - Alternatives: cookies plus CSRF tokens (port-shared cookies, more moving parts); token in the query string (ends up in logs and history); Fastify (dependency weight); `@hono/node-ws` (hides the upgrade, harder to reject before handshake).
 
+## 2026-12-01: Web UI shell (M1-T08)
+- Stack: React 19 and Vite 8 (SPEC 4.2). No `@vitejs/plugin-react`: Vite 8 transforms TSX with Oxc and the automatic React runtime by default, so the only cost of leaving it out is no fast refresh in dev. Add it if dev reloads get annoying. Plain CSS with custom properties, no CSS framework.
+- Split: `packages/ui-core` holds everything generic and testable: the daemon client (zod-checked responses), token handling, the event stream client, the command palette model, the panel registry, and the shell components. `apps/web` is only the Vite entry and build. The boundary check covers ui-core.
+- Token in the browser: on load the shell reads `#token=` from the fragment, keeps it in `sessionStorage`, and strips it from the address bar with `history.replaceState`. No token means a "open the link from the daemon" screen, never a prompt to paste secrets into forms.
+- CSP stays strict (`script-src 'self'`, `style-src 'self'`): no inline scripts or style attributes. Components use class names only. The daemon serves the built `apps/web/dist` at `/` when it exists (static files from that folder only, path-checked, no directory listing) and the placeholder page otherwise.
+- Panels: the shell renders `panel` contributions (M1-T05) for the current workspace from a component registry keyed by the contribution's `component`. An unknown key renders an "unavailable" card, never a crash. The daemon gains `GET /api/workspaces/:id/panels`.
+- Live updates: the shell subscribes over the WebSocket to `approval.*`, `pack.*`, and `automation.*` for the selected workspace and refetches what changed. Reconnects with capped backoff.
+- Tests: logic in ui-core with vitest (pure functions plus server-side rendering with `react-dom/server`, no DOM library). Browser flows with Playwright (`pnpm test:e2e`, Chromium) against a real daemon started by a test harness with a fake keychain and seeded workspaces. CI runs e2e on ubuntu only (SPEC 10.7).
+- Alternatives: Preact (smaller, but React is the SPEC default and the panel ecosystem expects it); jsdom or happy-dom for component tests (more dependencies, and Playwright covers real behavior); Tailwind (build step and class soup for a small UI).
+
 ## Spec deviations
 - 2026-12-01: secrets are sealed in a per-workspace file with the key in the keychain, rather than each secret in the keychain (SPEC 9.6 wording; SPEC 4.2 allows it as the fallback). See "Connectors and secrets (M1-T06)".
 - 2026-11-05: added `docs/HANDOFF.md` beyond the SPEC 11.1 file list (see above).
@@ -216,7 +226,10 @@
 
 - `hono` (daemon, ^4.13.23), `@hono/node-server` (daemon, ^2.1.11), `ws` (daemon, ^8.23.1), `@types/ws` (daemon dev): daemon HTTP and WebSocket. All MIT, zero runtime dependencies. Alternatives: Fastify and `@fastify/websocket` (see M1-T07 entry).
 
+- `react`, `react-dom` (ui-core and web, ^19.3.1), `@types/react`, `@types/react-dom` (dev): SPEC 4.2 UI stack. `vite` (web dev, ^8.3.3, the copy vitest already uses): UI build. `@playwright/test` (web dev, ^1.65.2): SPEC 10.1 e2e tier. Alternatives: see M1-T08 entry.
+
 ## Verified external facts (what, source, date verified)
+- react 19.3.1, vite 8.4.0 (8.3.3 pinned to share vitest's copy), `@playwright/test` 1.65.2, `@vitejs/plugin-react` 6.3.0 (not used). Vite 8 transforms JSX with Oxc and the automatic runtime by default (`runtime` default `'automatic'` in rolldown's transform options). Source: npm registry metadata and the installed type definitions, 2026-12-01.
 - `hono` 4.13.23 (2026-11-26), `@hono/node-server` 2.1.11 (2026-11-20, Node >= 20, exports `getRequestListener(fetch)`, `serve`, `createAdaptorServer`), `ws` 8.23.1 (2026-11-27). Source: npm registry metadata and `@hono/node-server`'s `dist/index.d.mts` on unpkg, 2026-12-01.
 - `@napi-rs/keyring` 2.1.2 is latest (published 2026-10-19), MIT, optional platform packages for darwin x64/arm64, win32 x64/ia32/arm64, linux gnu/musl x64/arm64 and more. API: `AsyncEntry(service, username)` with `getPassword()` (null when absent), `setPassword()`, `deleteCredential()` (false when absent). Source: npm registry metadata and the package's `index.d.ts` on unpkg, 2026-12-01.
 - Resolved versions on 2026-10-07 (npm registry via pnpm install): typescript 7.0.2, vitest 5.0.3, @biomejs/biome 2.5.15, zod 4.6.5, pnpm 9.15.9. Source: install output.

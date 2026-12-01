@@ -13,12 +13,14 @@
 | Em dash | `pnpm check:em-dash` | |
 | Secrets | `pnpm check:secrets` | JS scanner; gitleaks runs only in CI |
 | Dependency audit | `pnpm audit --audit-level high` | |
-| E2E | `pnpm test:e2e` | arrives in M1-T08 (Playwright) |
+| E2E | `pnpm test:e2e` | builds `apps/web`, starts a real daemon through `apps/web/e2e/harness.ts` (fake keychain, seeded workspaces, throwaway pack), runs Playwright on Chromium. First time: `pnpm --filter @deskos/web exec playwright install chromium`. CI runs it on ubuntu |
 | Evals | `pnpm eval` | arrives in M5-T07 |
 
 ## Tiers present today
 - Unit: core `Clock`, testkit `FakeClock`, fixture loader, scanner and boundary matchers.
 - Integration: fake claude binary spawned as a real child process for every preset; secret scan and pre-commit hook run against throwaway git repos; boundary check against a throwaway git repo.
+- UI: ui-core logic with vitest (daemon client against a fake fetch, token handling, event stream against a fake socket, palette ranking) and server-side rendering with `react-dom/server` (content, escaping, and no inline `style` attributes, which the CSP forbids).
+- E2E (Playwright, `apps/web/e2e/shell.spec.ts`): no-token screen, token stripped from the URL, panels per workspace, workspace switching without leakage, approve and reject with audit entries, live updates over the WebSocket, command palette, theme, kill switch, and no CSP violations in the console.
 - Repo checks as tests: the real repo has no boundary violations, no em dashes, no secrets, and fixtures name no real hosts.
 
 ## Test doubles (packages/testkit)

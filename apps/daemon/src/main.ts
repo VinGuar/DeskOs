@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -22,6 +22,9 @@ export function userConfigDir(
   return path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "deskos");
 }
 
+/** The web UI build, if `pnpm build` has run. */
+const WEB_DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: { port: { type: "string" } },
@@ -41,6 +44,7 @@ async function main(): Promise<void> {
     // Packs are added to the catalog as they ship (pack-swe in M2).
     catalog: new PackCatalog(),
     port,
+    ...(existsSync(WEB_DIST) ? { staticDir: WEB_DIST } : {}),
     onError: (err) => console.error("deskos:", err instanceof Error ? err.message : err),
   });
   console.log(`DeskOS daemon listening on ${daemon.url}`);

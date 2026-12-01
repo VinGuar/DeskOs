@@ -37,6 +37,30 @@ jobs:
       - run: pnpm check:secrets
       - run: pnpm test
 
+  e2e:
+    # SPEC 10.7: e2e required on ubuntu. Chromium only for now.
+    name: e2e (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @deskos/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7
+
   gitleaks:
     name: secret scan (gitleaks)
     runs-on: ubuntu-latest

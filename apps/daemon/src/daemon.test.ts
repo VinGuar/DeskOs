@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { definePack, PackCatalog } from "@deskos/core";
+import { definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -18,10 +18,19 @@ afterEach(async () => {
 
 const garden = definePack({
   manifest: { id: "garden", version: "1.0.0", name: "Garden" },
-  features: [{ id: "beds", register() {} }],
+  features: [
+    {
+      id: "beds",
+      register(ctx) {
+        ctx.contribute(panelPoint, "beds", { title: "Beds", component: "core.text" });
+      },
+    },
+  ],
 });
 
-async function setup(opts: { workspaces?: unknown[]; keychain?: FakeKeychain } = {}) {
+async function setup(
+  opts: { workspaces?: unknown[]; keychain?: FakeKeychain; staticDir?: string } = {},
+) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const configDir = path.join(t.dir, "config");
@@ -39,6 +48,7 @@ async function setup(opts: { workspaces?: unknown[]; keychain?: FakeKeychain } =
     keychain,
     catalog: new PackCatalog([garden]),
     port: 0,
+    ...(opts.staticDir ? { staticDir: opts.staticDir } : {}),
     onError: (e) => errors.push(e),
   });
   let stopped = false;
@@ -418,6 +428,83 @@ describe("Daemon API", () => {
         "automation.resumed",
       ]);
     }
+  });
+});
+
+describe("Daemon UI files", () => {
+  function site() {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const dir = path.join(t.dir, "dist");
+    mkdirSync(path.join(dir, "assets"), { recursive: true });
+    writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>Built shell</title>");
+    writeFileSync(path.join(dir, "assets", "app-1a2b.js"), "console.log(1)");
+    writeFileSync(path.join(dir, "assets", "app-1a2b.css"), "body{}");
+    writeFileSync(path.join(dir, ".hidden.js"), "secret");
+    writeFileSync(path.join(dir, "notes.exe"), "binary");
+    writeFileSync(path.join(t.dir, "outside.js"), "outside");
+    return dir;
+  }
+
+  it("serves the built shell and assets with the right headers", async () => {
+    const { daemon } = await setup({ staticDir: site() });
+    const index = await request(daemon, "GET", "/", { auth: false });
+    expect(index.body).toContain("Built shell");
+    expect(index.headers["content-security-policy"]).toContain("script-src 'self'");
+    expect(index.headers["cache-control"]).toBe("no-store");
+    const js = await request(daemon, "GET", "/assets/app-1a2b.js", { auth: false });
+    expect(js.status).toBe(200);
+    expect(js.headers["content-type"]).toContain("text/javascript");
+    expect(js.headers["cache-control"]).toContain("immutable");
+    expect(js.headers["x-content-type-options"]).toBe("nosniff");
+    const css = await request(daemon, "GET", "/assets/app-1a2b.css", { auth: false });
+    expect(css.headers["content-type"]).toContain("text/css");
+    // Client-side routes get the shell.
+    const route = await request(daemon, "GET", "/approvals", { auth: false });
+    expect(route.body).toContain("Built shell");
+  });
+
+  it("never serves dotfiles, unknown types, or anything outside the folder", async () => {
+    const { daemon } = await setup({ staticDir: site() });
+    for (const p of [
+      "/.hidden.js",
+      "/notes.exe",
+      "/missing.js",
+      "/%2e%2e/outside.js",
+      "/assets/%2e%2e/%2e%2e/outside.js",
+      "/..%5coutside.js",
+      "/assets/%2fetc%2fpasswd.js",
+      "/%E0%A4%A.js",
+    ]) {
+      const res = await request(daemon, "GET", p, { auth: false });
+      expect(res.status, p).toBe(404);
+      expect(res.body).not.toContain("outside");
+      expect(res.body).not.toContain("secret");
+    }
+    expect((await request(daemon, "GET", "/api/nope", { auth: false })).status).toBe(401);
+    expect((await request(daemon, "GET", "/api/nope")).status).toBe(404);
+  });
+
+  it("falls back to the placeholder page without a build", async () => {
+    const { daemon } = await setup();
+    expect((await request(daemon, "GET", "/", { auth: false })).body).toContain(
+      "The daemon is running",
+    );
+    expect((await request(daemon, "GET", "/assets/app.js", { auth: false })).status).toBe(404);
+  });
+
+  it("lists a workspace's panels", async () => {
+    const { daemon } = await setup();
+    const a = await request(daemon, "GET", "/api/workspaces/ws-a/panels");
+    expect(a.json().panels).toEqual([
+      {
+        id: "garden.beds",
+        pack_id: "garden",
+        feature_id: "beds",
+        value: { title: "Beds", component: "core.text", size: "medium" },
+      },
+    ]);
+    expect((await request(daemon, "GET", "/api/workspaces/ws-b/panels")).json().panels).toEqual([]);
   });
 });
 
