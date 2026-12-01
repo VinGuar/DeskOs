@@ -68,7 +68,10 @@ function request(
   if (opts.auth !== false && headers.authorization === undefined) {
     headers.authorization = `Bearer ${daemon.token}`;
   }
-  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  if (opts.body !== undefined) {
+    headers["content-type"] = "application/json";
+    headers["content-length"] = String(Buffer.byteLength(opts.body));
+  }
   return new Promise((resolve, reject) => {
     const req = http.request(
       { host: "127.0.0.1", port: daemon.port, method, path: urlPath, headers },
@@ -279,6 +282,26 @@ describe("Daemon HTTP security", () => {
       body: JSON.stringify({ note: "x".repeat(70 * 1024) }),
     });
     expect(big.status).toBe(413);
+    const chunked = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: daemon.port,
+          method: "POST",
+          path: "/api/automation/pause",
+          headers: { authorization: `Bearer ${daemon.token}`, "transfer-encoding": "chunked" },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.write("{}");
+      req.end();
+    });
+    expect(chunked).toBe(411);
+    expect(daemon.paused).toBe(false);
     const notJson = await request(daemon, "POST", "/api/workspaces/ws-a/approvals/x/approve", {
       body: "{",
     });

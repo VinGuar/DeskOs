@@ -3,7 +3,6 @@ import type { Duplex } from "node:stream";
 import { type EventBus, NotPendingError, type Subscription } from "@deskos/core";
 import { getRequestListener } from "@hono/node-server";
 import { type Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import {
@@ -101,7 +100,8 @@ export class DaemonServer {
 
   async start(): Promise<number> {
     if (this.#server) throw new Error("server already started");
-    const listener = getRequestListener(this.#app().fetch);
+    // Leave the global Request and Response alone: connectors use fetch in this process.
+    const listener = getRequestListener(this.#app().fetch, { overrideGlobalObjects: false });
     const server = createServer((req, res) => {
       // Checked before routing: DNS rebinding (Host) and foreign pages (Origin).
       if (!hostAllowed(req.headers.host, this.#port)) {
@@ -112,6 +112,19 @@ export class DaemonServer {
       if (!originAllowed(req.headers.origin, this.#port)) {
         res.writeHead(403, { "content-type": "text/plain" });
         res.end("forbidden origin");
+        return;
+      }
+      // Body cap, enforced before anything reads the body. API bodies are small
+      // JSON with a known length; streaming bodies are refused.
+      if (req.headers["transfer-encoding"] !== undefined) {
+        res.writeHead(411, { "content-type": "application/json", connection: "close" });
+        res.end(JSON.stringify({ error: "length_required" }));
+        return;
+      }
+      const length = Number(req.headers["content-length"] ?? 0);
+      if (!Number.isFinite(length) || length > MAX_BODY_BYTES) {
+        res.writeHead(413, { "content-type": "application/json", connection: "close" });
+        res.end(JSON.stringify({ error: "body_too_large" }));
         return;
       }
       listener(req, res).catch((err: unknown) => this.#report(err));
@@ -171,13 +184,6 @@ export class DaemonServer {
       }
       await next();
     });
-    api.use(
-      "*",
-      bodyLimit({
-        maxSize: MAX_BODY_BYTES,
-        onError: (c) => c.json({ error: "body_too_large" }, 413),
-      }),
-    );
 
     api.get("/health", (c) =>
       c.json({ ok: true, version: this.#opts.version, paused: this.#opts.automation.isPaused() }),
