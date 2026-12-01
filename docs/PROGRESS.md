@@ -1,9 +1,9 @@
 # Progress (last updated: 2026-12-01 by Claude Code session 4)
 
 ## Status
-- Current milestone: M1 Core engine. M0, M1-T01 to M1-T05 complete (last green CI run 46734962336). Next: M1-T06.
+- Current milestone: M1 Core engine. M0, M1-T01 to M1-T05 complete (last fully green CI run 46734962336). M1-T06 to M1-T11 code complete, green locally, pushed as `1f9e6bd`; waiting for a CI run where macOS gets a runner (GitHub macOS capacity problems today).
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 481/481 on all three OSes. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage measured ad hoc with `pnpm test:coverage`, not gated in CI yet: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%.
+- Test summary: vitest 625 passed and 2 opt-in skipped locally (481 confirmed on all three OSes at M1-T05); Playwright e2e 7/7 locally. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage measured ad hoc with `pnpm test:coverage`, not gated in CI yet: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -28,8 +28,15 @@
 
 - `definePack`/`PackCatalog`, extension points, `PackHost` (load, unload, rollback, timeout, connector needs, namespacing, approvals facade, vocabulary, two-workspace isolation): `packages/core/src/packs/*.test.ts`.
 
+- `SecretStore` (AES-256-GCM sealed file, key in keychain, AAD binding, lost key fails closed, tamper detection, workspace separation): `packages/core/src/secrets/secret-store.test.ts`. `OsKeychain` against the real Windows Credential Manager (opt-in): `packages/adapters/keychain/src/os-keychain.test.ts`.
+- `ConnectorHost` (tiers, act off by default and per type, act rebuilt from the approval through the gate, bypass hunt, kill switch, health mapping, timeouts, malformed responses, disconnect wipes secrets) with `FakeConnector`: `packages/core/src/connectors/connector-host.test.ts`.
+- Daemon (127.0.0.1 only, token in keychain, bearer auth, Host and Origin checks, no CORS, body caps, hardening headers, static UI serving with traversal tests, approvals, audit, panels, kill switch, WebSocket auth and per-workspace event streams): `apps/daemon/src/*.test.ts`. Real-process smoke run on Windows: shell 200, API without token 401, foreign Host 421.
+- Web UI shell (workspace switcher, dashboard panels, approvals inbox, audit log, command palette, theme, kill switch, live updates): `packages/ui-core/src/**/*.test.ts(x)` and Playwright `apps/web/e2e/shell.spec.ts`.
+- `OsAdapter`, `parseHotkey`, `FakeOsAdapter`, `SystemOsAdapter` (config dir per OS): `packages/core/src/os/`, `packages/adapters/os-*`.
+- Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
+
 ## In progress
-- M1-T06. See `docs/HANDOFF.md`.
+- Waiting on CI for `1f9e6bd` (M1-T06 to M1-T11). See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -49,11 +56,17 @@
 - Scheduler: a handler that ignores its AbortSignal holds its slot and marker until it returns (JS cannot kill a promise): low. Handlers must honor the signal; pack authors need to know.
 - Packs run in-process: module-level state in a pack is shared across workspaces. Authors must keep state inside `register`. Note for `docs/PACK_AUTHORING.md`: low.
 - ApprovalGate binds the action spec, not the `fn` passed to `execute`. Each act implementation must build `fn` from `approval.action` only; cover each in the bypass hunt as they land: medium.
+- Enabling packs from the UI and editing workspaces are not exposed yet: packs come from `config.json`, changes need a daemon restart: low until M7 onboarding.
+- `VaultWatcher` is not started by the daemon yet, so notes edited outside DeskOS show up in search only after a restart: low until capture and recall (M5/M7).
+- No axe accessibility scan in e2e yet (SPEC 10.5 item 9): planned for M7-T04, the accessibility pass.
+- Pack features cannot address a specific connector yet (only kinds); `pack-hello` assumes a connector named `chat`. Revisit with real connectors in M4.
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. M1-T06 Connector interface, fake connector, secrets store on OS keychain (with test double). The pack host already takes `connectorCapabilities(kind)`; the connector registry should provide it and call `PackHost.reevaluate()` when connectors change. `Capability` and connector kind patterns live in `packages/core/src/capabilities.ts`.
-2. When the daemon lands (M1-T07): persist the workspace's enabled pack list in workspace config and replay it through `PackHost.enable` at boot; claim the approval inbox before any pack loads.
+1. Confirm CI green on all jobs (including macOS and the new e2e job) for `1f9e6bd` or a later commit; flip M1-T06 to M1-T11 to [x] with the run id.
+2. M1 exit check: empty dashboard, workspace switching, approvals inbox, audit log (Playwright covers each), isolation and boundary tests green. Then mark M1 complete in TASKS.md.
+3. Before M2: add mutation testing (Stryker) for ApprovalGate and the connector act path and record thresholds in TESTING.md (SPEC 10.2); gate coverage floors in CI.
+4. M2-T01 `pack-swe` skeleton.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -61,6 +74,14 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+### 2026-12-01 session 4 (continued)
+- Did: M1-T06 (`SecretStore`, `Keychain`, `@deskos/keychain` over `@napi-rs/keyring`, connector contract, `ConnectorHost`, `FakeKeychain`, `FakeConnector`), M1-T07 (daemon: Hono plus `ws` on node:http, token, host and origin checks, API, WebSocket, `WorkspaceRuntime`, kill switch), M1-T08 (ui-core and `apps/web`, Vite 8, React 19, Playwright e2e and CI job), M1-T09 (`OsAdapter`, `os-fake`, `os-system`), M1-T10 (isolation suite, zero-connector workspace; runtime now owns vault, index, jobs), M1-T11 (`pack-hello`, pack toggle suite).
+- Found and fixed: Biome turning `
+` in template literals into raw line breaks (broke raw HTTP refusals); Hono `bodyLimit` needing global Request override (moved the cap to the node layer and kept globals untouched); a gitleaks false positive on the RFC 6455 sample nonce; an interval-trigger test racing the creation-time run.
+- Verified by: `pnpm check` (625 tests), `pnpm audit --audit-level high`, Playwright 7/7 four times, local gitleaks (release binary, checksum verified), real-keychain tests and a real-process daemon smoke run on Windows. CI: M1-T06/T07 code green on all three OSes across runs 46736742665 and 46739641436 (macOS cancelled by GitHub once, gitleaks false positive once).
+- Left off at: waiting for CI on `1f9e6bd`.
+- Decisions: DECISIONS.md entries for M1-T06 to M1-T09 plus web UI (M1-T08). New dependencies: `@napi-rs/keyring`, `hono`, `@hono/node-server`, `ws`, `react`, `react-dom`, `vite` (shared with vitest), `@playwright/test`. One spec deviation: secrets sealed in a per-workspace file with the key in the keychain.
+
 ### 2026-12-01 session 4
 - Did: picked up uncommitted M1-T04 work from session 3 (not recorded in HANDOFF). Reviewed it; fixed a gap where a caller could edit a submitted request's params in memory after submit (inbox would show something other than what was hashed); fixed a flaky 10 ms sleep in a gate test. Pushed, CI green, M1-T04 done. Then M1-T05 pack host: `definePack`, `PackCatalog`, typed extension points (`panel`, `command`), `PackHost` with per-feature load/unload, namespacing, approvals facade, connector needs, register timeout, vocabulary.
 - Verified by: `pnpm check` (481 tests) and `pnpm audit --audit-level high` on Windows; new suites run 15 times under coverage instrumentation without a flake. CI run 46732003561 green for M1-T04.
