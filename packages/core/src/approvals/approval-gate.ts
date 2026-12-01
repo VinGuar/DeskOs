@@ -81,7 +81,8 @@ export interface Rejection {
 
 export type Decision = Approval | Rejection;
 
-export type DenialReason = "not_issued" | "used" | "expired" | "paused" | "mismatch";
+/** `foreign`: a pack feature presented an approval issued for someone else's request. */
+export type DenialReason = "not_issued" | "used" | "expired" | "paused" | "mismatch" | "foreign";
 
 export class ApprovalDeniedError extends Error {
   readonly reason: DenialReason;

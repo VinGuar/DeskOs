@@ -35,6 +35,13 @@ export {
   REDACTED,
   redactSecretKeys,
 } from "./audit/audit-log.ts";
+export {
+  CAPABILITIES,
+  type Capability,
+  CONNECTOR_KIND_PATTERN,
+  capabilitySchema,
+  connectorKindSchema,
+} from "./capabilities.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export {
   type CreateJobInput,
@@ -86,6 +93,49 @@ export {
   type Topic,
   WorkspaceBus,
 } from "./events/bus.ts";
+export {
+  type Contribution,
+  commandPoint,
+  defineExtensionPoint,
+  type ExtensionPoint,
+  ExtensionRegistry,
+  panelPoint,
+} from "./packs/extension-points.ts";
+export {
+  DEFAULT_VOCABULARY,
+  definePack,
+  FEATURE_ID_PATTERN,
+  type FeatureModule,
+  type FeatureNeed,
+  featureNeedSchema,
+  type Label,
+  labelSchema,
+  PACK_ID_PATTERN,
+  type Pack,
+  PackCatalog,
+  type PackInput,
+  type PackManifest,
+  type PackManifestInput,
+  packManifestSchema,
+  RESERVED_PACK_IDS,
+  VOCABULARY_KEYS,
+  type VocabularyKey,
+} from "./packs/pack.ts";
+export {
+  DEFAULT_REGISTER_TIMEOUT_MS,
+  type FeatureContext,
+  type FeatureState,
+  type FeatureStatus,
+  type PackApprovals,
+  type PackBus,
+  PackHost,
+  type PackHostOptions,
+  type PackScheduler,
+  type PackStatus,
+  packDisabledTopic,
+  packEnabledTopic,
+  packFeaturesChangedTopic,
+} from "./packs/pack-host.ts";
 export {
   lastRunSchema,
   MAX_TIMER_MS,

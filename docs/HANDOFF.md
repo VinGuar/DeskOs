@@ -1,12 +1,12 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T04 pushed, CI pending.
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T04 green (run 46732003561), M1-T05 pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0, M1-T01, M1-T02, M1-T03 (last green CI: run 45526634180 on `6057997`).
-- Active task: M1-T04 ApprovalGate, PendingAction, Approval, append-only audit log. Code complete and green locally (435 tests), pushed, waiting on CI.
-- Next step: check CI for the M1-T04 commit. Green: flip TASKS to [x] with the run id, update PROGRESS, start M1-T05 (pack host). Red: read annotations, fix, push once.
+- Done so far: M0, M1-T01 to M1-T04 (last green CI: run 46732003561 on `614d502`).
+- Active task: M1-T05 pack host. Code complete and green locally (481 tests), pushed, waiting on CI.
+- Next step: check CI for the M1-T05 commit. Green: flip TASKS to [x] with the run id, update PROGRESS, start M1-T06 (connectors, fake connector, keychain secrets store). Red: read annotations, fix, push once. M1-T06 should feed `PackHost`'s `connectorCapabilities` and call `reevaluate()` when connectors change.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -22,6 +22,10 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `util/canonical-json.ts`: `canonicalJson` (sorted keys, throws on non-JSON values), `sha256Json`.
 - `audit/audit-log.ts`: `AuditLog` per workspace on `JsonlLog` (`.deskos/audit.jsonl`, daily + 10 MB rotation), key-based secret redaction of `data`.
 - `approvals/approval-gate.ts`: `ApprovalGate` (submit/request/awaitDecision/cancel/execute/pause), `claimInbox()` hands out the only decide capability once. Design: DECISIONS.md "ApprovalGate and audit log (M1-T04)".
+- `capabilities.ts`: `Capability` (`read`/`draft`/`act`), connector kind pattern.
+- `packs/pack.ts`: `definePack` (manifest, features, vocabulary, reserved ids), `PackCatalog`.
+- `packs/extension-points.ts`: `defineExtensionPoint`, `ExtensionRegistry`, core points `panelPoint`, `commandPoint`. Later tasks add their own points (sandbox provider, mode template, context provider, triage signal).
+- `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.
 - `packages/testkit`: fake claude binary, `FakeClock`, fixtures, `makeTempDir` (returns a resolved path).
 - `scripts/`: boundary, em dash, secret scan, env file checks, each with a test.
