@@ -1,10 +1,11 @@
 import path from "node:path";
-import { FAKE_CLOCK_EPOCH, FakeClock, makeTempDir } from "@deskos/testkit";
+import { FAKE_CLOCK_EPOCH, FakeClock, FakeConnector, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ApprovalDeniedError, ApprovalGate, NotPendingError } from "../approvals/approval-gate.ts";
 import { AuditLog } from "../audit/audit-log.ts";
 import type { Capability } from "../capabilities.ts";
+import { ConnectorHost } from "../connectors/connector-host.ts";
 import { type BusEvent, defineTopic, EventBus } from "../events/bus.ts";
 import { Scheduler } from "../scheduler/scheduler.ts";
 import { defineNoteSchema, NoteSchemaRegistry } from "../vault/schema.ts";
@@ -868,5 +869,61 @@ describe("PackHost isolation", () => {
     expect(await host.disable("garden", { purgeSchedules: true })).toBe(true);
     await host.close();
     await host.close();
+  });
+});
+
+describe("PackHost with a ConnectorHost", () => {
+  it("features follow connectors as they are added, lose auth, and are removed", async () => {
+    const mailroom = pack({ id: "mailroom", optional: ["email"] }, [
+      {
+        id: "sorter",
+        needs: [{ connector: "email", capability: "read" }],
+        register(ctx) {
+          ctx.contribute(panelPoint, "unread", { title: "Unread", component: "x" });
+        },
+      },
+    ]);
+    const clock = new FakeClock();
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const audit = new AuditLog({ internalDir: t.dir, workspaceId: "ws-1", clock });
+    let reevaluating: Promise<void> = Promise.resolve();
+    let host: PackHost | null = null;
+    const connectors = new ConnectorHost({
+      workspaceId: "ws-1",
+      audit,
+      clock,
+      onChange: () => {
+        if (host) reevaluating = host.reevaluate();
+      },
+    });
+    host = new PackHost({
+      workspaceId: "ws-1",
+      catalog: new PackCatalog([mailroom]),
+      audit,
+      clock,
+      connectorCapabilities: (kind) => connectors.capabilities(kind),
+    });
+    cleanups.push(() => host?.close());
+    await host.enable("mailroom");
+    expect(host.status()[0]?.features[0]?.state).toBe("unavailable");
+
+    const mail = new FakeConnector({ id: "mail", kind: "email" });
+    await connectors.add(mail);
+    await reevaluating;
+    expect(host.status()[0]?.features[0]?.state).toBe("active");
+
+    mail.failNext("read", "unauthorized");
+    await connectors.read("mail", null).catch(() => {});
+    await reevaluating;
+    expect(host.status()[0]?.features[0]?.state).toBe("unavailable");
+
+    await connectors.read("mail", null);
+    await reevaluating;
+    expect(host.contributions(panelPoint)).toHaveLength(1);
+
+    await connectors.remove("mail");
+    await reevaluating;
+    expect(host.contributions(panelPoint)).toEqual([]);
   });
 });

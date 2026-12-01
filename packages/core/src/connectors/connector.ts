@@ -1,0 +1,146 @@
+import { z } from "zod";
+import type { Approval } from "../approvals/approval-gate.ts";
+import { type Capability, capabilitySchema, connectorKindSchema } from "../capabilities.ts";
+
+/** Generic kinds core knows about. Packs use their own kinds; any valid kind name is accepted. */
+export const CORE_CONNECTOR_KINDS = ["chat", "email", "calendar", "docs", "storage"] as const;
+
+/** Connector ids: lowercase, digits, dashes. No `:`, which separates the id in act targets. */
+export const CONNECTOR_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const DOTTED = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$/;
+const isoInstant = z.iso.datetime({ offset: true });
+
+export const HEALTH_STATUSES = [
+  "unknown",
+  "ok",
+  "degraded",
+  "rate_limited",
+  "unauthorized",
+  "error",
+] as const;
+export type HealthStatus = (typeof HEALTH_STATUSES)[number];
+
+export const healthSchema = z.object({
+  status: z.enum(HEALTH_STATUSES),
+  message: z.string().max(500).optional(),
+  retry_after_ms: z.number().int().nonnegative().optional(),
+});
+export type HealthReport = z.output<typeof healthSchema>;
+export interface Health extends HealthReport {
+  readonly checked_at: string | null;
+}
+
+/** One item from a source. `data` is untrusted third-party content (SPEC 9.4). */
+export const rawItemSchema = z.object({
+  /** The item's id at the source. Stable across syncs, so ingestion stays idempotent. */
+  source_id: z.string().min(1).max(512),
+  /** Dotted item kind, for example `message` or `calendar.event`. */
+  kind: z.string().regex(DOTTED),
+  occurred_at: isoInstant.optional(),
+  data: z.unknown(),
+});
+export type RawItem = z.output<typeof rawItemSchema>;
+
+export const fetchPageSchema = z.object({
+  items: z.array(rawItemSchema),
+  /** Opaque cursor to pass next time. null: start over next time. */
+  next: z.string().max(4096).nullable(),
+  /** More items are available right now. */
+  more: z.boolean().default(false),
+});
+export type FetchPage = z.output<typeof fetchPageSchema>;
+
+export const draftRequestSchema = z.object({
+  type: z.string().regex(DOTTED),
+  target: z.string().min(1),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type DraftRequest = z.output<typeof draftRequestSchema>;
+
+export const draftSchema = z.object({
+  /** Id of the draft at the source, when the source stores drafts. */
+  id: z.string().min(1).optional(),
+  type: z.string().regex(DOTTED),
+  target: z.string().min(1),
+  /** Human-readable rendering for the review screen. */
+  preview: z.string(),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type Draft = z.output<typeof draftSchema>;
+
+export interface ActRequest {
+  readonly type: string;
+  readonly target: string;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
+export const actResultSchema = z.object({
+  /** Reference to what was created or changed at the source. */
+  ref: z.string().min(1).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+export type ActResult = z.output<typeof actResultSchema>;
+
+/**
+ * A source of data and, optionally, drafts and actions (SPEC 4.5). Only
+ * `ConnectorHost` holds connector objects; features never call them directly.
+ */
+export interface Connector {
+  readonly id: string;
+  readonly kind: string;
+  /** Who is on the other end, for example a product name. Shown in the UI. */
+  readonly provider: string;
+  /** What this connector implements. Config decides what is enabled. */
+  readonly capabilities: readonly Capability[];
+  health(signal: AbortSignal): Promise<HealthReport>;
+  fetchSince(cursor: string | null, signal: AbortSignal): Promise<FetchPage>;
+  draft?(req: DraftRequest, signal: AbortSignal): Promise<Draft>;
+  /** Called only inside ApprovalGate.execute, with the approval that allowed it. */
+  act?(req: ActRequest, approval: Approval, signal: AbortSignal): Promise<ActResult>;
+}
+
+/**
+ * Throw from a connector to say what kind of failure happened. Anything else
+ * thrown counts as `error`.
+ */
+export class ConnectorFailure extends Error {
+  readonly status: "unauthorized" | "rate_limited" | "error";
+  readonly retryAfterMs: number | undefined;
+  constructor(
+    status: "unauthorized" | "rate_limited" | "error",
+    message: string,
+    opts: { retryAfterMs?: number } = {},
+  ) {
+    super(message);
+    this.name = "ConnectorFailure";
+    this.status = status;
+    this.retryAfterMs = opts.retryAfterMs;
+  }
+}
+
+/** Per-connector settings from workspace config (SPEC 4.7, 9.1). */
+export const connectorConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  /** Enabled tiers. `act` is off by default, and on top of it each action type must be listed. */
+  capabilities: z.array(capabilitySchema).default(["read", "draft"]),
+  act_types: z.array(z.string().regex(DOTTED)).default([]),
+});
+export type ConnectorConfig = z.output<typeof connectorConfigSchema>;
+export type ConnectorConfigInput = z.input<typeof connectorConfigSchema>;
+
+export function validateConnector(connector: Connector): void {
+  if (!CONNECTOR_ID_PATTERN.test(connector.id)) {
+    throw new Error(`invalid connector id: ${JSON.stringify(connector.id)}`);
+  }
+  connectorKindSchema.parse(connector.kind);
+  if (typeof connector.provider !== "string" || connector.provider.length === 0) {
+    throw new Error(`connector ${connector.id} has no provider`);
+  }
+  z.array(capabilitySchema).parse(connector.capabilities);
+  if (connector.capabilities.includes("draft") && typeof connector.draft !== "function") {
+    throw new Error(`connector ${connector.id} claims draft but has no draft()`);
+  }
+  if (connector.capabilities.includes("act") && typeof connector.act !== "function") {
+    throw new Error(`connector ${connector.id} claims act but has no act()`);
+  }
+}

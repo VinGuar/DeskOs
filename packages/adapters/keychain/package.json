@@ -1,0 +1,19 @@
+{
+  "name": "@deskos/keychain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@deskos/core": "workspace:*",
+    "@napi-rs/keyring": "^2.1.2"
+  },
+  "devDependencies": {
+    "@deskos/testkit": "workspace:*"
+  }
+}

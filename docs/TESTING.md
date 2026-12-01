@@ -4,7 +4,8 @@
 | What | Command | Notes |
 |---|---|---|
 | Everything CI runs locally | `pnpm check` | lint, typecheck, boundary, em dash, secrets, tests |
-| Unit + integration | `pnpm test` | vitest, all `*.test.ts` under `packages/*/src`, `apps/*/src`, `scripts` |
+| Unit + integration | `pnpm test` | vitest, all `*.test.ts` under `packages/*/src`, `packages/adapters/*/src`, `apps/*/src`, `scripts` |
+| Real OS keychain | `DESKOS_TEST_OS_KEYCHAIN=1 pnpm vitest run packages/adapters/keychain` | opt-in, see below |
 | Watch | `pnpm test:watch` | |
 | Coverage | `pnpm test:coverage` | floors from SPEC 10.2 enforced starting M1 |
 | One file | `pnpm vitest run packages/testkit/src/fake-clock.test.ts` | |
@@ -26,6 +27,8 @@
 - `createFixtureLoader(dir)` / `fixtures`: CRLF-normalized text, JSON with optional zod schema, JSONL. Refuses paths outside the fixture dir.
 - `spawnCapture(command, args, opts)`: spawn with arg arrays, capture output, optional timeout kill.
 - `makeTempDir()`.
+- `FakeKeychain`: in-memory `Keychain`. Records calls (accounts only), `locked = true` makes every call reject, `peek`/`poke` simulate a lost or tampered key.
+- `FakeConnector`: scriptable `Connector` with numeric cursors (re-reads never duplicate), `failNext`/`failAlways` faults (`unauthorized`, `rate_limited`, `error`, `malformed`, `hang`), recorded calls, drafts, and `performed` acts so tests can assert nothing was sent.
 
 ## Writing tests
 - Never use real time in logic tests. Take a `Clock`, pass `FakeClock`.
@@ -34,7 +37,10 @@
 - Cross-platform: build paths with `path.join`, compare with `path.resolve`. Never assume `/`.
 
 ## Mutation testing thresholds
-Not set yet. Defined when the safety-critical modules land (M1-T04 onward).
+Not set yet. ApprovalGate (M1-T04) and the connector act path (M1-T06) are the first safety-critical modules; set the Stryker threshold when mutation testing is added (before M1 exit).
+
+## Opt-in tests (skipped by default, not flaky)
+- `packages/adapters/keychain/src/os-keychain.test.ts`, "against the real store": writes to the real OS credential store under a random service name and deletes what it wrote. Skipped unless `DESKOS_TEST_OS_KEYCHAIN=1`, because CI runners have no unlocked store on Linux and may raise an access prompt on macOS. Last verified: Windows 11, 2026-12-01. Run it on a real mac and a Linux desktop as part of the M3-T07 manual checklist.
 
 ## Flaky tests (quarantine list)
 None.

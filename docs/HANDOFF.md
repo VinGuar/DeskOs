@@ -1,12 +1,12 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T05 green (run 46734962336).
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T06 pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1-T01 to M1-T05 (last green CI: run 46734962336 on `7b90fb0`).
-- Active task: M1-T06 connector interface, fake connector, secrets store on OS keychain (with test double).
-- Next step: design is logged in DECISIONS.md "Connectors and secrets (M1-T06)". Build it. Feed `PackHost`'s `connectorCapabilities` and call `reevaluate()` when connectors change.
+- Active task: M1-T06 connector interface, fake connector, secrets store on OS keychain. Code complete and green locally (521 tests, 2 opt-in skipped), pushed, waiting on CI.
+- Next step: check CI. Green: flip TASKS to [x] with the run id, update PROGRESS, start M1-T07 (daemon). Red: read annotations, fix, push once. Watch for the new native dependency (`@napi-rs/keyring`) on each OS; it loads lazily, so only the opt-in tests touch it.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -25,6 +25,10 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `capabilities.ts`: `Capability` (`read`/`draft`/`act`), connector kind pattern.
 - `packs/pack.ts`: `definePack` (manifest, features, vocabulary, reserved ids), `PackCatalog`.
 - `packs/extension-points.ts`: `defineExtensionPoint`, `ExtensionRegistry`, core points `panelPoint`, `commandPoint`. Later tasks add their own points (sandbox provider, mode template, context provider, triage signal).
+- `secrets/secret-store.ts`: `Keychain` interface, `SecretStore` (per workspace, AES-256-GCM sealed `.deskos/secrets.json`, key in keychain).
+- `connectors/`: `Connector` contract and schemas, `ConnectorFailure`, `ConnectorHost` (only holder of connectors; tiers, health, audit, act via gate from the approval's own spec). Design: DECISIONS.md "Connectors and secrets (M1-T06)".
+- `packages/adapters/keychain`: `OsKeychain` over `@napi-rs/keyring`. Real-store tests are opt-in (`DESKOS_TEST_OS_KEYCHAIN=1`).
+- testkit also has `FakeKeychain` and `FakeConnector`.
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.
 - `packages/testkit`: fake claude binary, `FakeClock`, fixtures, `makeTempDir` (returns a resolved path).

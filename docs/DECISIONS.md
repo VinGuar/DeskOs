@@ -166,7 +166,22 @@
 - Limit: packs run in-process. Module-level state in a pack object is shared by every workspace that enables it. Pack authors must keep state on `ctx` or in closures created inside `register`. Documented for `docs/PACK_AUTHORING.md` (M8-T04).
 - Alternatives: static contribution arrays on the manifest (forces M1 to define every later contribution type); a pack-level `activate`/`deactivate` with manual cleanup (leaks on author error); worker isolation per pack (heavy, not needed for first-party packs, revisit with third-party packs).
 
+## 2026-12-01: Connectors and secrets (M1-T06)
+- Secrets layout. One random 256-bit key per workspace lives in the OS keychain (service `deskos`, account `workspace:<id>`). The workspace's secrets live in `.deskos/secrets.json`, each value sealed with AES-256-GCM under that key, with the workspace id and secret name as associated data (an entry copied to another name or workspace fails to open). This is the SPEC 4.2 fallback shape used as the main path. Reasons: Windows Credential Manager caps a credential at 2,560 bytes and OAuth token sets can exceed it; the file gives an enumerable list of names for "delete workspace" and "disconnect" (SPEC 9.8) without platform-specific listing; one keychain read per workspace means one macOS access prompt, not one per token. Plaintext never touches disk; the file alone is useless without the keychain.
+  - A sealed file whose key is missing from the keychain is an error (`SecretsLockedError`), never silently replaced. `reset()` deletes both, after which connectors need to reconnect.
+  - `SecretStore` is per workspace and has no way to name another workspace. `destroy()` removes the key and the file.
+  - Values never appear in errors, logs, or audit data. Names do.
+- `Keychain` interface in core (`get`/`set`/`delete` of small strings by account). Implementations: `FakeKeychain` in testkit (records calls, can be locked to simulate a denied or locked store) and `OsKeychain` in a new adapter package `packages/keychain` over `@napi-rs/keyring`. Core stays free of native code. Real-keychain tests run only with `DESKOS_TEST_OS_KEYCHAIN=1` (CI runners have no unlocked keychain on Linux and may prompt on macOS); verified locally on Windows, listed in `docs/TESTING.md`.
+- Connector contract (`packages/core/src/connectors/`), refined from SPEC 4.5: `{ id, kind, provider, capabilities, health(signal), fetchSince(cursor, signal), draft?(req, signal), act?(req, signal) }`. Read results are zod-checked (`items[]` of `{ source_id, kind, occurred_at?, data }`, `next` cursor, `more`); a malformed page becomes an `error` health state, not a crash. `data` is untrusted (SPEC 9.4) and is never logged.
+- `ConnectorHost`, one per workspace, is the only holder of connector objects. Features never get one. It enforces SPEC 9.1: per connector, `read` and `draft` are on unless config turns them off, `act` is off unless config enables specific action types. Every call is audited by reference (`connector.read` with counts and cursors, `connector.draft`, `connector.act` via the gate). `act` takes an `Approval` and runs only through `ApprovalGate.execute` with the action spec `{ type, target: "<connector id>:<target>", params }`; the host builds `fn` from the approved spec, never from caller input, which closes the gap noted in M1-T04.
+  - `capabilities(kind)` is the union of enabled and implemented capabilities across the workspace's healthy-or-unknown connectors of that kind; `PackHost` reads it, and the host calls an `onChange` hook so the daemon can run `PackHost.reevaluate()`.
+  - `remove(id, { wipeSecrets })` is "disconnect": secrets named `connector/<id>/...` are deleted.
+  - Core kinds: `chat`, `email`, `calendar`, `docs`, `storage`. Any other valid kind is allowed (packs declare their own); validation is by pattern.
+- Not in M1-T06: cursor persistence, backoff, rate-limit handling, token refresh (M4-T07 sync engine); OAuth flows (M4).
+- Alternatives: one keychain entry per secret (size limits, no listing, many prompts); `keytar` (archived); shelling out to `security`/PowerShell/`secret-tool` (three code paths, argv leaks on macOS unless driven over stdin, slow PowerShell start); DPAPI file on Windows only (still needs the other two).
+
 ## Spec deviations
+- 2026-12-01: secrets are sealed in a per-workspace file with the key in the keychain, rather than each secret in the keychain (SPEC 9.6 wording; SPEC 4.2 allows it as the fallback). See "Connectors and secrets (M1-T06)".
 - 2026-11-05: added `docs/HANDOFF.md` beyond the SPEC 11.1 file list (see above).
 - 2026-10-07: Node floor 22, not 20 (see above).
 - 2026-10-07: Boundary check stricter than "word-boundary grep" (see above).
@@ -182,7 +197,10 @@
 - `minisearch` (core, ^7.2.0): in-memory full-text index with snapshot support. Pure JS, zero dependencies. Alternative: flexsearch (see 2026-11-05 index entry).
 - `yaml` (core, ^2.9.1): frontmatter parse/serialize. Pure JS, zero dependencies, YAML 1.2. Alternatives: js-yaml, gray-matter (see 2026-11-05 vault entry).
 
+- `@napi-rs/keyring` (keychain package, ^2.1.2): OS keychain access (macOS Keychain, Windows Credential Manager, Linux Secret Service) via prebuilt napi binaries, no install scripts, no runtime dependencies, MIT. Alternatives: `keytar` (archived), shelling out to OS tools (see M1-T06 entry).
+
 ## Verified external facts (what, source, date verified)
+- `@napi-rs/keyring` 2.1.2 is latest (published 2026-10-19), MIT, optional platform packages for darwin x64/arm64, win32 x64/ia32/arm64, linux gnu/musl x64/arm64 and more. API: `AsyncEntry(service, username)` with `getPassword()` (null when absent), `setPassword()`, `deleteCredential()` (false when absent). Source: npm registry metadata and the package's `index.d.ts` on unpkg, 2026-12-01.
 - Resolved versions on 2026-10-07 (npm registry via pnpm install): typescript 7.0.2, vitest 5.0.3, @biomejs/biome 2.5.15, zod 4.6.5, pnpm 9.15.9. Source: install output.
 - `pnpm audit` works against the registry with pnpm 9.15.9. Source: local run, 2026-10-07.
 - Biome 2.5 deprecates `linter.rules.recommended` in favor of `preset`. Source: `biome check` output, migrated with `biome migrate`, 2026-10-07.

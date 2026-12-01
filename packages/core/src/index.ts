@@ -44,6 +44,40 @@ export {
 } from "./capabilities.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export {
+  type ActRequest,
+  type ActResult,
+  actResultSchema,
+  CONNECTOR_ID_PATTERN,
+  CORE_CONNECTOR_KINDS,
+  type Connector,
+  type ConnectorConfig,
+  type ConnectorConfigInput,
+  ConnectorFailure,
+  connectorConfigSchema,
+  type Draft,
+  type DraftRequest,
+  draftRequestSchema,
+  draftSchema,
+  type FetchPage,
+  fetchPageSchema,
+  HEALTH_STATUSES,
+  type Health,
+  type HealthReport,
+  type HealthStatus,
+  healthSchema,
+  type RawItem,
+  rawItemSchema,
+  validateConnector,
+} from "./connectors/connector.ts";
+export {
+  ConnectorError,
+  type ConnectorErrorCode,
+  ConnectorHost,
+  type ConnectorHostOptions,
+  type ConnectorInfo,
+  DEFAULT_CONNECTOR_CALL_TIMEOUT_MS,
+} from "./connectors/connector-host.ts";
+export {
   type CreateJobInput,
   JOB_STATES,
   type Job,
@@ -190,6 +224,13 @@ export {
   type VaultWatcherOptions,
   type WatchFn,
 } from "./search/vault-watcher.ts";
+export {
+  CorruptSecretsError,
+  type Keychain,
+  SecretStore,
+  type SecretStoreOptions,
+  SecretsLockedError,
+} from "./secrets/secret-store.ts";
 export {
   type AtomicFs,
   type AtomicWriteOptions,

@@ -12,6 +12,14 @@ export {
 } from "./fake-claude/scenario.ts";
 export { FAKE_CLOCK_EPOCH, FakeClock } from "./fake-clock.ts";
 export {
+  FakeConnector,
+  type FakeConnectorCall,
+  type FakeConnectorFault,
+  type FakeConnectorOp,
+  type FakeConnectorOptions,
+} from "./fake-connector.ts";
+export { FakeKeychain, type FakeKeychainCall } from "./fake-keychain.ts";
+export {
   createFixtureLoader,
   type FixtureLoader,
   fixtures,
