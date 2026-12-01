@@ -152,6 +152,16 @@ importers:
         specifier: workspace:*
         version: link:../testkit
 
+  packages/pack-swe:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@deskos/testkit':
+        specifier: workspace:*
+        version: link:../testkit
+
   packages/testkit:
     dependencies:
       '@deskos/core':

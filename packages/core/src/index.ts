@@ -199,6 +199,20 @@ export {
   packFeaturesChangedTopic,
 } from "./packs/pack-host.ts";
 export {
+  CHANGE_STATUSES,
+  type ChangedFile,
+  type ChangeStatus,
+  isInsideRoots,
+  type Sandbox,
+  type SandboxDiff,
+  type SandboxProvider,
+  SandboxScopeError,
+  type SandboxSpec,
+  ScratchSandboxProvider,
+  sandboxDirName,
+  sandboxProviderPoint,
+} from "./sandbox/sandbox.ts";
+export {
   lastRunSchema,
   MAX_TIMER_MS,
   runFailedTopic,
@@ -270,6 +284,12 @@ export { CorruptRecordError, JsonStore } from "./storage/json-store.ts";
 export { JsonlLog, type JsonlLogOptions, type JsonlReadResult } from "./storage/jsonl-log.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
+export {
+  type RunProcessOptions,
+  type RunProcessResult,
+  runProcess,
+  SpawnError,
+} from "./util/run-process.ts";
 export {
   FrontmatterError,
   type ParsedNote,

@@ -28,7 +28,7 @@ Exit: CI green on 3 OSes. A fresh AI session can resume using only the repo docs
 Exit: UI shows an empty dashboard with working workspace switching, approvals inbox, and audit log. All isolation and boundary tests pass. Met: Playwright `apps/web/e2e/shell.spec.ts` and `apps/daemon/src/isolation.test.ts`, green on all OSes in run 46742527891. Prompt isolation is added with the agent runner in M2-T02 (no prompts exist yet).
 
 ## M2: Agent queue (F1) and `pack-swe` foundation
-- [ ] M2-T01 `pack-swe` skeleton, vocabulary, git sandbox provider (worktrees), Windows path tests.
+- [~] local M2-T01 `pack-swe` skeleton, vocabulary, git sandbox provider (worktrees), Windows path tests.
 - [ ] M2-T02 `AgentRunner` for Claude Code headless, with verified CLI flags recorded in DECISIONS.md. Fake claude binary integration tests.
 - [ ] M2-T03 Job state machine, budgets and limits, orphan detection and resume.
 - [ ] M2-T04 Queue UI and review screen (diff view, event log, test results, approve/reject/request changes).

@@ -42,6 +42,8 @@ export const sandboxRecordSchema = z.object({
   provider: z.string().min(1),
   path: z.string().min(1),
   created_at: z.iso.datetime({ offset: true }),
+  /** Provider details, for example the base it was created from. */
+  meta: z.record(z.string(), z.string()).optional(),
 });
 
 export const jobSchema = z.looseObject({

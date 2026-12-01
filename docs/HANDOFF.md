@@ -1,12 +1,12 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: coverage floors and mutation testing pushed, CI pending.
+Last updated: 2026-12-01, Claude Code session 4, after: M2-T01 committed locally.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0 and M1 complete. Last fully green CI: run 46742527891 on `1f9e6bd`.
-- Just pushed: SPEC 10.2 work. Coverage floors (85% for core and daemon) enforced by `pnpm test:coverage` on the ubuntu CI job; Stryker mutation testing (`pnpm test:mutation`, break at 85%, score 88.3%) on ApprovalGate, ConnectorHost, daemon security; `ConnectorFailure.is()` brand check; tests for the survivors that mattered. Waiting on CI for this commit.
-- Next step: CI green on all six jobs (ubuntu now runs coverage) -> start M2-T01 `pack-swe` skeleton. Read SPEC F1 (section 5), M2, 3.1 boundary rules, and 9.5 sandboxing first, and log the M2 design in DECISIONS.md before coding. M2-T02 needs the real Claude Code CLI flags verified from current docs (SPEC 4.2): do not assume them.
+- Done so far: M0 and M1 complete (run 46742527891). SPEC 10.2 coverage floors and mutation testing pushed as `8fab176`; CI was pending at the time of writing.
+- Active task: M2-T01 `pack-swe` skeleton. Committed locally after `8fab176`, green locally (674 tests): core `sandbox/` (SandboxProvider, `sandbox-provider` point, ScratchSandboxProvider, isInsideRoots), core `util/run-process.ts`, `packages/pack-swe` (WorktreeSandboxProvider, vocabulary). Push once `8fab176`'s run is done, then watch the new run (git tests on all three OSes are the risk: macOS `/private/var` paths and Unicode normalization).
+- Next: M2-T02 AgentRunner for Claude Code headless. Verify the real CLI flags and stream-json event shapes from current official docs first and record them in DECISIONS.md "Verified external facts" (SPEC 4.2). Update the fake claude binary presets to match.
 - macOS runners on GitHub were capacity-limited on 2026-12-01: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
@@ -34,6 +34,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
 - `packages/core/src/os/os-adapter.ts`: `OsAdapter`, `OsResult` (never throw for unsupported), `ResolvedMode`, `parseHotkey`. `packages/adapters/os-fake`: `FakeOsAdapter` (ordered call log, capability switches, `press`, `setMonitors`, `failNext`). `packages/adapters/os-system`: `SystemOsAdapter` (config dir per OS; desktop actions unsupported until M3).
 - `packages/pack-hello`: throwaway test pack (vocabulary, panel, commands, note type, scheduled task, connector-gated approval act).
+- `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.
