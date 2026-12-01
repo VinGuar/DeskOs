@@ -1,15 +1,14 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T08 committed, waiting to push.
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T06 to M1-T11 pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1-T01 to M1-T05 (last fully green CI: run 46734962336 on `7b90fb0`).
-- M1-T06 and M1-T07: code green on all three OSes (macOS in run 46739641436, ubuntu and Windows in both runs). Run 46739641436 failed only on gitleaks: a false positive (RFC 6455 sample nonce in a daemon test). Fixed in `c14df66` (pushed). When that run is fully green, mark M1-T06 and M1-T07 [x] with its run id.
-- Active task: M1-T08 web UI shell. Code complete and green locally: 588 vitest tests, 7 Playwright e2e tests (4 runs, no flake), lint, typecheck, boundary, audit, gitleaks. Committed with this HANDOFF; push after `c14df66`'s run finishes (pushing cancels a running run).
-- M1-T09 OsAdapter interface, `os-fake`, `os-system` (config dir moved out of the daemon): committed locally after M1-T08, green locally (614 tests). Push together with M1-T08.
-- M1-T10 isolation suite (`apps/daemon/src/isolation.test.ts`) committed locally; `WorkspaceRuntime` now also owns `vault`, `index` (snapshot saved on close), and `jobs`. Prompt isolation waits for M2-T02.
-- Next: M1-T11 `pack-hello`, then the M1 exit check.
+- M1-T06 to M1-T11 are code complete and green locally (625 vitest, 2 opt-in skipped; 7 Playwright e2e). All pushed together; the run for the newest commit covers all of them, including the new `e2e (ubuntu-latest)` job.
+- CI history this session: M1-T06 and M1-T07 code passed on all three OSes across runs 46736742665 and 46739641436; run 46740156635 (`c14df66`) was green on ubuntu, Windows, gitleaks, audit with macOS stuck in GitHub's queue. macOS runners are capacity-limited right now ("job was not acquired by Runner"). A cancelled macOS job is infrastructure, not a failure, but a task is done only after a run where macOS actually passed.
+- Next step: when the run for HEAD finishes: all green, mark M1-T06 to M1-T11 [x] with its run id and do the M1 exit check (TASKS.md M1 exit line). Red: read annotations (REST API, see below), fix, push once. macOS cancelled again: push the next commit (or ask the owner to re-run the job) and use that run.
+- After M1: M2-T01 `pack-swe` skeleton. Read SPEC section 5 F1 and M2 first.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -35,6 +34,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `packages/ui-core`: `DaemonClient`, `takeToken`, `EventStream`, palette model, `PanelRegistry` (+ `createDefaultPanelRegistry` with `core.text`), `App` and views, `styles.css`. React, class names only (CSP).
 - `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
 - `packages/core/src/os/os-adapter.ts`: `OsAdapter`, `OsResult` (never throw for unsupported), `ResolvedMode`, `parseHotkey`. `packages/adapters/os-fake`: `FakeOsAdapter` (ordered call log, capability switches, `press`, `setMonitors`, `failNext`). `packages/adapters/os-system`: `SystemOsAdapter` (config dir per OS; desktop actions unsupported until M3).
+- `packages/pack-hello`: throwaway test pack (vocabulary, panel, commands, note type, scheduled task, connector-gated approval act).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.
