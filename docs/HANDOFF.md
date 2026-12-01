@@ -1,12 +1,12 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T04 green (run 46732003561), M1-T05 pushed, CI pending.
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T05 green (run 46734962336).
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0, M1-T01 to M1-T04 (last green CI: run 46732003561 on `614d502`).
-- Active task: M1-T05 pack host. Code complete and green locally (481 tests), pushed, waiting on CI.
-- Next step: check CI for the M1-T05 commit. Green: flip TASKS to [x] with the run id, update PROGRESS, start M1-T06 (connectors, fake connector, keychain secrets store). Red: read annotations, fix, push once. M1-T06 should feed `PackHost`'s `connectorCapabilities` and call `reevaluate()` when connectors change.
+- Done so far: M0, M1-T01 to M1-T05 (last green CI: run 46734962336 on `7b90fb0`).
+- Active task: M1-T06 connector interface, fake connector, secrets store on OS keychain (with test double).
+- Next step: design is logged in DECISIONS.md "Connectors and secrets (M1-T06)". Build it. Feed `PackHost`'s `connectorCapabilities` and call `reevaluate()` when connectors change.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)

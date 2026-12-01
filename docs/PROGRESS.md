@@ -1,9 +1,9 @@
 # Progress (last updated: 2026-12-01 by Claude Code session 4)
 
 ## Status
-- Current milestone: M1 Core engine. M0, M1-T01 to M1-T04 complete (last green CI run 46732003561). M1-T05 code complete locally, CI pending.
+- Current milestone: M1 Core engine. M0, M1-T01 to M1-T05 complete (last green CI run 46734962336). Next: M1-T06.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 435/435 on all three OSes at M1-T04; 481 locally with M1-T05. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage measured ad hoc with `pnpm test:coverage`, not gated in CI yet: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%.
+- Test summary: vitest 481/481 on all three OSes. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage measured ad hoc with `pnpm test:coverage`, not gated in CI yet: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -26,8 +26,10 @@
 
 - `AuditLog` (append, redaction of secret-looking keys, filters, workspace check, daily rotation): `packages/core/src/audit/audit-log.test.ts`. `ApprovalGate` (hash-bound single-use expiring approvals, inbox claimed once, bypass hunt, kill switch, restart, audit-failure fail-closed, caller cannot edit a submitted request): `packages/core/src/approvals/approval-gate.test.ts`. `canonicalJson`/`sha256Json`: `packages/core/src/util/canonical-json.test.ts`.
 
+- `definePack`/`PackCatalog`, extension points, `PackHost` (load, unload, rollback, timeout, connector needs, namespacing, approvals facade, vocabulary, two-workspace isolation): `packages/core/src/packs/*.test.ts`.
+
 ## In progress
-- M1-T05 pack host: `packages/core/src/packs/` (`definePack`, `PackCatalog`, extension points, `PackHost`). Green locally (481 tests), waiting on CI. See `docs/HANDOFF.md`.
+- M1-T06. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -50,9 +52,8 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green for M1-T05, flip it to [x].
-2. M1-T06 Connector interface, fake connector, secrets store on OS keychain (with test double). The pack host already takes `connectorCapabilities(kind)`; the connector registry should provide it and call `PackHost.reevaluate()` when connectors change. `Capability` and connector kind patterns live in `packages/core/src/capabilities.ts`.
-3. When the daemon lands (M1-T07): persist the workspace's enabled pack list in workspace config and replay it through `PackHost.enable` at boot; claim the approval inbox before any pack loads.
+1. M1-T06 Connector interface, fake connector, secrets store on OS keychain (with test double). The pack host already takes `connectorCapabilities(kind)`; the connector registry should provide it and call `PackHost.reevaluate()` when connectors change. `Capability` and connector kind patterns live in `packages/core/src/capabilities.ts`.
+2. When the daemon lands (M1-T07): persist the workspace's enabled pack list in workspace config and replay it through `PackHost.enable` at boot; claim the approval inbox before any pack loads.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -63,7 +64,7 @@
 ### 2026-12-01 session 4
 - Did: picked up uncommitted M1-T04 work from session 3 (not recorded in HANDOFF). Reviewed it; fixed a gap where a caller could edit a submitted request's params in memory after submit (inbox would show something other than what was hashed); fixed a flaky 10 ms sleep in a gate test. Pushed, CI green, M1-T04 done. Then M1-T05 pack host: `definePack`, `PackCatalog`, typed extension points (`panel`, `command`), `PackHost` with per-feature load/unload, namespacing, approvals facade, connector needs, register timeout, vocabulary.
 - Verified by: `pnpm check` (481 tests) and `pnpm audit --audit-level high` on Windows; new suites run 15 times under coverage instrumentation without a flake. CI run 46732003561 green for M1-T04.
-- Left off at: M1-T05 pushed, waiting on CI.
+- Left off at: M1-T05 green (CI run 46734962336), starting M1-T06.
 - Decisions: DECISIONS.md "ApprovalGate and audit log (M1-T04)" additions and "Pack host (M1-T05)". No new dependencies.
 
 ### 2026-11-24 session 3
