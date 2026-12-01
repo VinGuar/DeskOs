@@ -1,4 +1,17 @@
 export {
+  type AgentEvent,
+  type AgentOutcome,
+  type AgentRunner,
+  type AgentRunRequest,
+  agentEnv,
+  ClaudeCodeRunner,
+  type ClaudeCodeRunnerOptions,
+  claudeArgs,
+  DEFAULT_DISALLOWED_TOOLS,
+  MAX_LINE_BYTES,
+  SANDBOX_RULES,
+} from "./agents/agent-runner.ts";
+export {
   type ActionSpec,
   type ActionSpecInput,
   type Approval,

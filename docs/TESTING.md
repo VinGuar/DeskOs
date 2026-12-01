@@ -24,6 +24,7 @@
 - Isolation (SPEC 10.3 item 3, `apps/daemon/src/isolation.test.ts`): two workspaces in one daemon across notes, search, vault path guard, jobs, schedules, approvals (list, decide, execute), audit (including a forged foreign line), secrets (separate keys, copied file refused), bus events, panels, packs, and connectors. Plus a workspace with zero connectors doing notes, search, jobs, approvals, audit, and scheduled work. Prompt isolation is added with the agent runner (M2-T02): assert on what the fake claude binary received.
 - Pack API proof (M1-T11, `apps/daemon/src/pack-hello.test.ts`): `packages/pack-hello` (non-SWE vocabulary) through the whole daemon: vocabulary, panels, commands, note types, scheduled tasks, bus events, audit, a connector-gated feature, and an approval-gated act. Also the pack toggle suite (SPEC 10.3 item 11): disable withdraws its requests, leaves notes readable and schedules dormant, and re-enable restores everything with a fresh context.
 - Real git (`packages/pack-swe/src/worktree-provider.test.ts`): three jobs on one repository (F1 AC1), every diff status, destroy and repeat destroy (AC5), scope refusals, spaces and non-ASCII paths, and paths over 260 characters. Test repositories use an empty `GIT_CONFIG_GLOBAL` file (Git for Windows rejects the null device there) so no user config leaks in.
+- Agent runner (`packages/core/src/agents/agent-runner.test.ts`): every fake claude preset (success, partial, malformed, crash, hanging and timeout, cancel, slow, huge output, a 2 MB single line, permission denial, budget and turn limits, unknown message types, missing binary), the exact CLI arguments (never bypass modes), and prompt isolation: cwd is the sandbox, the prompt arrives on stdin and not argv, and only allowlisted environment variables reach the agent.
 - Repo checks as tests: the real repo has no boundary violations, no em dashes, no secrets, and fixtures name no real hosts.
 
 ## Test doubles (packages/testkit)
@@ -58,3 +59,8 @@ None.
 
 ## Manual checklist (real machines)
 Filled in M3-T07. Record date, OS version, and result for each item.
+
+Owner checks before M2 exit (the fake claude binary cannot prove these):
+- [ ] Real `claude` CLI accepts the prompt on stdin with `-p` and no prompt argument (`echo "say hi" | claude -p --output-format stream-json --verbose`). If not, switch `ClaudeCodeRunner` to `--input-format stream-json`.
+- [ ] A real run's stream-json lines parse with no `malformed` events (`init`, `assistant`, `user`, `result`).
+- [ ] In `acceptEdits` mode with no `--allowedTools`, a shell command the agent tries is denied and shows up in `permission_denials`.

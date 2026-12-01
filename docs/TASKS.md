@@ -29,7 +29,7 @@ Exit: UI shows an empty dashboard with working workspace switching, approvals in
 
 ## M2: Agent queue (F1) and `pack-swe` foundation
 - [~] local M2-T01 `pack-swe` skeleton, vocabulary, git sandbox provider (worktrees), Windows path tests.
-- [ ] M2-T02 `AgentRunner` for Claude Code headless, with verified CLI flags recorded in DECISIONS.md. Fake claude binary integration tests.
+- [~] local M2-T02 `AgentRunner` for Claude Code headless, with verified CLI flags recorded in DECISIONS.md. Fake claude binary integration tests.
 - [ ] M2-T03 Job state machine, budgets and limits, orphan detection and resume.
 - [ ] M2-T04 Queue UI and review screen (diff view, event log, test results, approve/reject/request changes).
 - [ ] M2-T05 Post-run test execution in sandbox with configurable command, captured results.

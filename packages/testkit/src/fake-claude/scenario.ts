@@ -78,18 +78,22 @@ export function prepareFakeClaude(
   };
 }
 
-// Event shapes below approximate `claude -p --output-format stream-json`.
-// UNVERIFIED: M2-T02 must check them against the current CLI docs and update
-// these presets, then log the result in docs/DECISIONS.md.
+// Event shapes follow `claude -p --output-format stream-json --verbose` as
+// documented on 2026-12-01 (DECISIONS.md "Verified external facts"). Only the
+// fields the runner reads, plus enough context to look real.
 const SESSION = "fake-session-0001";
 
 const init = (sessionId: string) => ({
   emit: {
     type: "system",
     subtype: "init",
+    uuid: "00000000-0000-4000-8000-000000000001",
     session_id: sessionId,
+    cwd: ".",
     model: "fake-model",
-    tools: [],
+    permissionMode: "acceptEdits",
+    tools: ["Read", "Edit", "Write"],
+    mcp_servers: [],
   },
 });
 
@@ -100,22 +104,35 @@ const assistantText = (text: string, sessionId: string) => ({
 });
 
 const result = (
-  opts: { text: string; costUsd: number; sessionId: string; isError?: boolean },
-  extra: Record<string, unknown> = {},
-) => ({
-  emit: {
-    type: "result",
-    subtype: opts.isError ? "error_during_execution" : "success",
-    is_error: opts.isError ?? false,
-    result: opts.text,
-    session_id: opts.sessionId,
-    num_turns: 1,
-    duration_ms: 1,
-    total_cost_usd: opts.costUsd,
-    usage: { input_tokens: 10, output_tokens: 20 },
-    ...extra,
+  opts: {
+    text: string;
+    costUsd: number;
+    sessionId: string;
+    subtype?: "success" | "error_during_execution" | "error_max_turns" | "error_max_budget_usd";
   },
-});
+  extra: Record<string, unknown> = {},
+) => {
+  const subtype = opts.subtype ?? "success";
+  const ok = subtype === "success";
+  return {
+    emit: {
+      type: "result",
+      subtype,
+      uuid: "00000000-0000-4000-8000-000000000002",
+      is_error: !ok,
+      ...(ok ? { result: opts.text } : { errors: [opts.text] }),
+      session_id: opts.sessionId,
+      num_turns: 1,
+      duration_ms: 1,
+      duration_api_ms: 1,
+      stop_reason: ok ? "end_turn" : null,
+      total_cost_usd: opts.costUsd,
+      usage: { input_tokens: 10, output_tokens: 20 },
+      permission_denials: [],
+      ...extra,
+    },
+  };
+};
 
 /** Ready-made scenarios covering the cases in SPEC Section 10.4. */
 export const fakeClaudeScenarios = {
@@ -219,9 +236,46 @@ export const fakeClaudeScenarios = {
         },
         result(
           { text: "Could not write the file.", costUsd: 0.01, sessionId: SESSION },
-          { permission_denials: [{ tool_name: "Write", tool_input: { file_path: filePath } }] },
+          {
+            permission_denials: [
+              { tool_name: "Write", tool_use_id: toolUseId, tool_input: { file_path: filePath } },
+            ],
+          },
         ),
       ],
+    };
+  },
+
+  /** The CLI stopped at --max-budget-usd. */
+  budgetExceeded(costUsd = 5): FakeClaudeScenario {
+    return {
+      steps: [
+        init(SESSION),
+        { emit: assistantText("Working on it", SESSION) },
+        result({
+          text: "Budget limit reached",
+          costUsd,
+          sessionId: SESSION,
+          subtype: "error_max_budget_usd",
+        }),
+      ],
+      exitCode: 1,
+    };
+  },
+
+  /** The CLI stopped at --max-turns. */
+  maxTurns(): FakeClaudeScenario {
+    return {
+      steps: [
+        init(SESSION),
+        result({
+          text: "Reached maximum number of turns",
+          costUsd: 0.2,
+          sessionId: SESSION,
+          subtype: "error_max_turns",
+        }),
+      ],
+      exitCode: 1,
     };
   },
 } as const;

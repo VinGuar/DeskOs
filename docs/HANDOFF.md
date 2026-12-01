@@ -1,12 +1,13 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M2-T01 committed locally.
+Last updated: 2026-12-01, Claude Code session 4, after: M2-T02 committed locally.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0 and M1 complete (run 46742527891). SPEC 10.2 coverage floors and mutation testing pushed as `8fab176`; CI was pending at the time of writing.
 - Active task: M2-T01 `pack-swe` skeleton. Committed locally after `8fab176`, green locally (674 tests): core `sandbox/` (SandboxProvider, `sandbox-provider` point, ScratchSandboxProvider, isInsideRoots), core `util/run-process.ts`, `packages/pack-swe` (WorktreeSandboxProvider, vocabulary). Push once `8fab176`'s run is done, then watch the new run (git tests on all three OSes are the risk: macOS `/private/var` paths and Unicode normalization).
-- Next: M2-T02 AgentRunner for Claude Code headless. Verify the real CLI flags and stream-json event shapes from current official docs first and record them in DECISIONS.md "Verified external facts" (SPEC 4.2). Update the fake claude binary presets to match.
+- M2-T02 AgentRunner committed locally after M2-T01, green locally (691 tests): `packages/core/src/agents/agent-runner.ts` (`ClaudeCodeRunner`, `claudeArgs`, `agentEnv`), fake claude presets updated to the verified shapes. CLI facts verified from docs and logged in DECISIONS.md. Owner must run the three real-CLI checks in TESTING.md before M2 exit.
+- Next: M2-T03 job state machine, budgets and limits (pause and approval on overrun, F1 AC3), orphan detection and resume (AC2), job event log as JSONL per job.
 - macOS runners on GitHub were capacity-limited on 2026-12-01: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
