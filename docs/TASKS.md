@@ -20,7 +20,7 @@ Exit: CI green on 3 OSes. A fresh AI session can resume using only the repo docs
 - [x] M1-T04 (CI run 46732003561) ApprovalGate, PendingAction, Approval, and append-only audit log.
 - [x] M1-T05 (CI run 46734962336) Pack host: load, enable/disable per workspace, register features/panels/jobs/providers; unload cleanly.
 - [~] local M1-T06 Connector interface, fake connector, secrets store on OS keychain (with test double).
-- [ ] M1-T07 Daemon HTTP + WebSocket, bound to 127.0.0.1, random per-install token, origin checks.
+- [~] local M1-T07 Daemon HTTP + WebSocket, bound to 127.0.0.1, random per-install token, origin checks.
 - [ ] M1-T08 Web UI shell, panel framework, workspace switcher, command palette skeleton, theme.
 - [ ] M1-T09 OsAdapter interface and `os-fake`.
 - [ ] M1-T10 Isolation tests: two workspaces never leak data through repos, search, jobs, prompts, or panels. Test a workspace with zero company connectors.

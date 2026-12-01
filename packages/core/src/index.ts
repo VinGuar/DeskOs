@@ -234,6 +234,7 @@ export {
 export {
   type AtomicFs,
   type AtomicWriteOptions,
+  errorCode,
   nodeAtomicFs,
   writeFileAtomic,
 } from "./storage/atomic.ts";

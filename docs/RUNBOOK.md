@@ -27,10 +27,20 @@ This also sets `core.hooksPath` to `.githooks`, which turns on the pre-commit se
 - If the hook is not running: `git config core.hooksPath` should print `.githooks`. Re-run `pnpm install`.
 
 ## Reset local state
-Nothing to reset yet. From M1 on, each workspace keeps operational state in `<workspace>/.deskos/`. The index snapshot there is safe to delete.
+- Each workspace keeps operational state in `<workspace>/.deskos/`: `audit.jsonl` (and rotated segments), `approvals/`, `schedules/`, `secrets.json`, the index snapshot. The index snapshot is safe to delete. Deleting `approvals/` drops pending requests. Deleting `secrets.json` disconnects every connector in that workspace.
+- The keychain holds one key per workspace (service `deskos`, account `workspace:<id>`) and the daemon token (account `daemon:token`). If a workspace key is lost, its `secrets.json` cannot be opened: delete that file and reconnect the connectors.
+- Install-level files live in the user config dir (`DESKOS_HOME` overrides): `config.json` (workspaces) and `daemon.json` (pid and port of the running daemon, no token).
 
 ## Running the app
-Not runnable yet. The daemon arrives in M1-T07, the web UI in M1-T08.
+- Config: create `config.json` in the user config dir (`%APPDATA%\DeskOS` on Windows, `~/Library/Application Support/DeskOS` on macOS, `$XDG_CONFIG_HOME/deskos` or `~/.config/deskos` on Linux, or set `DESKOS_HOME`):
+  ```json
+  { "workspaces": [{ "id": "side-1", "name": "My project", "type": "side-project", "path": "/absolute/path/to/folder", "packs": [] }] }
+  ```
+- Start: `pnpm --filter @deskos/daemon start` (optionally `-- --port 0` for a free port). Listens on `127.0.0.1:47821` by default.
+- In an interactive terminal it prints `Open: http://127.0.0.1:<port>/#token=...`. Use that link; the token never goes to logs. The web UI arrives in M1-T08; for now `/` is a placeholder page.
+- API: every `/api/*` call needs `Authorization: Bearer <token>`. Example: `curl -H "Authorization: Bearer <token>" http://127.0.0.1:47821/api/workspaces`.
+- Dev and smoke runs: set `DESKOS_KEYCHAIN_SERVICE=deskos-dev` (or any name) and `DESKOS_HOME` to a scratch folder so the run never touches the real keychain entries or config.
+- Kill switch: `POST /api/automation/pause` (and `/resume`).
 
 ## Troubleshooting
 - `EPERM` during `pnpm install` on Windows inside OneDrive: OneDrive may be locking files in `node_modules`. Pause sync or move the repo outside OneDrive (recommended, see PROGRESS.md).

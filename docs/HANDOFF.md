@@ -1,12 +1,13 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T06 pushed, CI pending.
+Last updated: 2026-12-01, Claude Code session 4, after: M1-T07 committed locally; M1-T06 CI still running.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1-T01 to M1-T05 (last green CI: run 46734962336 on `7b90fb0`).
-- Active task: M1-T06 connector interface, fake connector, secrets store on OS keychain. Code complete and green locally (521 tests, 2 opt-in skipped), pushed, waiting on CI.
-- Next step: check CI. Green: flip TASKS to [x] with the run id, update PROGRESS, start M1-T07 (daemon). Red: read annotations, fix, push once. Watch for the new native dependency (`@napi-rs/keyring`) on each OS; it loads lazily, so only the opt-in tests touch it.
+- In flight: M1-T06 pushed as `f8bba9c`, CI run 46736742665 (was queued). M1-T07 daemon is committed locally on top, green locally (564 tests, 2 opt-in skipped), NOT pushed yet so it does not cancel the M1-T06 run.
+- Next step: when run 46736742665 finishes: green, flip M1-T06 to [x]; red, fix first. Then push M1-T07 and watch its run. Watch the new native dependency (`@napi-rs/keyring`) on each OS; it loads lazily, so only opt-in tests touch it.
+- After M1-T07: M1-T08 web UI shell (React + Vite per SPEC 4.2, Playwright e2e). The UI reads `#token=` from the URL fragment into sessionStorage and sends `Authorization: Bearer`; WebSocket offers subprotocols `deskos.v1` and `deskos.token.<token>`.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -29,6 +30,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `connectors/`: `Connector` contract and schemas, `ConnectorFailure`, `ConnectorHost` (only holder of connectors; tiers, health, audit, act via gate from the approval's own spec). Design: DECISIONS.md "Connectors and secrets (M1-T06)".
 - `packages/adapters/keychain`: `OsKeychain` over `@napi-rs/keyring`. Real-store tests are opt-in (`DESKOS_TEST_OS_KEYCHAIN=1`).
 - testkit also has `FakeKeychain` and `FakeConnector`.
+- `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
 - `index.ts`: public exports. Add new modules here.
 - `packages/testkit`: fake claude binary, `FakeClock`, fixtures, `makeTempDir` (returns a resolved path).
@@ -56,6 +58,10 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `pnpm format` (Biome) rewrites `\uXXXX` escapes in strings to literal characters. Harmless. It sometimes needs two passes to settle; run it until "No fixes applied".
 - `exactOptionalPropertyTypes` is on: pass optional options with a conditional spread, not `key: maybeUndefined`.
 - Scheduler tests mix the fake clock (scheduler time) with real fs. Pattern: `await clock.tick(ms); await s.idle();`. For blocked handlers use `until(cond)` (real-time poll) and wait for the marker on disk, not `s.running`, before simulating a crash.
+- Biome turns `
+` escapes inside template literals into raw line breaks, which JS then reads as `
+`. Build protocol line breaks with `String.fromCharCode(13, 10)` (see `apps/daemon/src/server.ts`).
+- Interval triggers with no `anchor` fire at creation. Tests that count runs per tick must anchor them.
 - PowerShell shows pnpm stderr as `NativeCommandError` noise. Check the real output and exit code.
 - pnpm warns about a core/testkit workspace cycle. Expected, see DECISIONS.md.
 - The pre-commit hook runs the secret scan on staged files; it prints `scan-secrets: ok` on commit.

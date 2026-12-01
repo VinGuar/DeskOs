@@ -180,6 +180,21 @@
 - Not in M1-T06: cursor persistence, backoff, rate-limit handling, token refresh (M4-T07 sync engine); OAuth flows (M4).
 - Alternatives: one keychain entry per secret (size limits, no listing, many prompts); `keytar` (archived); shelling out to `security`/PowerShell/`secret-tool` (three code paths, argv leaks on macOS unless driven over stdin, slow PowerShell start); DPAPI file on Windows only (still needs the other two).
 
+## 2026-12-01: Daemon HTTP and WebSocket (M1-T07)
+- Stack: Hono on `@hono/node-server`'s `getRequestListener`, mounted on a plain `node:http` server the daemon owns, plus `ws` in `noServer` mode for `/ws`. All three have zero runtime dependencies. Owning the server means host, origin, and token checks run before routing and before any WebSocket upgrade. Fastify was the other SPEC option; it pulls 15 runtime dependencies for features we do not need.
+- Binding: `127.0.0.1` only, never `0.0.0.0` or `::`. Default port 47821, `0` in tests.
+- Token: 32 random bytes, base64url, created once per install and kept in the OS keychain (account `daemon:token`) through the same `Keychain` interface as secrets. Required on every `/api/*` request as `Authorization: Bearer <token>`, compared in constant time.
+  - Browser UI: the daemon prints `http://127.0.0.1:<port>/#token=<token>` to an interactive terminal only. The fragment never reaches the server or logs; the page moves it to `sessionStorage` and strips it from the address bar (M1-T08). No cookies: a cookie on `127.0.0.1` is sent to every port on that host, and a bearer header cannot be attached by a cross-site page without a CORS preflight, which the daemon never answers.
+  - WebSocket: browsers cannot set headers, so the token travels as a subprotocol: the client offers `deskos.v1` and `deskos.token.<token>`; the server checks the token and selects `deskos.v1`. Non-browser clients may send the bearer header instead.
+- DNS rebinding and origin: every request and upgrade must have `Host` equal to `127.0.0.1:<port>` or `localhost:<port>` (else 421). An `Origin` header, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (else 403). Upgrades from browsers always carry `Origin`, so a foreign page cannot open the socket. No CORS headers are ever sent; `OPTIONS` gets 405.
+- Response hardening: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cache-Control: no-store` on API responses, a strict CSP on HTML. Request bodies capped at 64 KB, WebSocket messages at 64 KB.
+- The static shell at `/` needs no token (it holds no data and is how the UI gets the fragment). Everything under `/api` and `/ws` does. SPEC 9.7 "token on every request" is read as every data request.
+- The approvals inbox is claimed by each workspace runtime at boot, before packs load, and is reachable only through the authenticated `POST /api/workspaces/:id/approvals/:pid/approve|reject` routes, deciding as `{ type: "user", id: "owner" }`. The signed owner CLI (SPEC 9.2) uses the same routes with the bearer token.
+- `WorkspaceRuntime` composes one workspace's core parts (audit log, gate, scheduler, pack host, connector host, secret store) with workspace-scoped wiring. `Daemon` owns the runtimes and the server. Kill switch: `POST /api/automation/pause` pauses every gate and scheduler (SPEC 9.9).
+- WebSocket protocol: the client sends `{ type: "subscribe", workspace_id, topics }`; the server forwards matching bus events from that workspace only, as `{ type: "event", event }`. Unknown workspaces and malformed messages get an error frame; repeated bad frames close the socket.
+- User config dir (`DESKOS_HOME`, else `%APPDATA%\DeskOS`, `~/Library/Application Support/DeskOS`, or `$XDG_CONFIG_HOME/deskos`) is resolved in the daemon entry point for now and moves behind the OsAdapter in M1-T09.
+- Alternatives: cookies plus CSRF tokens (port-shared cookies, more moving parts); token in the query string (ends up in logs and history); Fastify (dependency weight); `@hono/node-ws` (hides the upgrade, harder to reject before handshake).
+
 ## Spec deviations
 - 2026-12-01: secrets are sealed in a per-workspace file with the key in the keychain, rather than each secret in the keychain (SPEC 9.6 wording; SPEC 4.2 allows it as the fallback). See "Connectors and secrets (M1-T06)".
 - 2026-11-05: added `docs/HANDOFF.md` beyond the SPEC 11.1 file list (see above).
@@ -199,7 +214,10 @@
 
 - `@napi-rs/keyring` (keychain package, ^2.1.2): OS keychain access (macOS Keychain, Windows Credential Manager, Linux Secret Service) via prebuilt napi binaries, no install scripts, no runtime dependencies, MIT. Alternatives: `keytar` (archived), shelling out to OS tools (see M1-T06 entry).
 
+- `hono` (daemon, ^4.13.23), `@hono/node-server` (daemon, ^2.1.11), `ws` (daemon, ^8.23.1), `@types/ws` (daemon dev): daemon HTTP and WebSocket. All MIT, zero runtime dependencies. Alternatives: Fastify and `@fastify/websocket` (see M1-T07 entry).
+
 ## Verified external facts (what, source, date verified)
+- `hono` 4.13.23 (2026-11-26), `@hono/node-server` 2.1.11 (2026-11-20, Node >= 20, exports `getRequestListener(fetch)`, `serve`, `createAdaptorServer`), `ws` 8.23.1 (2026-11-27). Source: npm registry metadata and `@hono/node-server`'s `dist/index.d.mts` on unpkg, 2026-12-01.
 - `@napi-rs/keyring` 2.1.2 is latest (published 2026-10-19), MIT, optional platform packages for darwin x64/arm64, win32 x64/ia32/arm64, linux gnu/musl x64/arm64 and more. API: `AsyncEntry(service, username)` with `getPassword()` (null when absent), `setPassword()`, `deleteCredential()` (false when absent). Source: npm registry metadata and the package's `index.d.ts` on unpkg, 2026-12-01.
 - Resolved versions on 2026-10-07 (npm registry via pnpm install): typescript 7.0.2, vitest 5.0.3, @biomejs/biome 2.5.15, zod 4.6.5, pnpm 9.15.9. Source: install output.
 - `pnpm audit` works against the registry with pnpm 9.15.9. Source: local run, 2026-10-07.
