@@ -119,7 +119,10 @@ describe("ConnectorHost read", () => {
     const s = await setup();
     await s.host.add(s.mail);
     s.mail.failNext("read", "rate_limited");
-    await expect(s.host.read("mail", null)).rejects.toBeInstanceOf(ConnectorFailure);
+    await expect(s.host.read("mail", null)).rejects.toMatchObject({
+      name: "ConnectorFailure",
+      status: "rate_limited",
+    });
     expect(s.host.get("mail")?.health).toMatchObject({
       status: "rate_limited",
       retry_after_ms: 30_000,
@@ -362,6 +365,20 @@ describe("ConnectorHost act", () => {
   });
 });
 
+describe("ConnectorFailure.is", () => {
+  it("recognizes failures from another copy of the module, and nothing else", () => {
+    expect(ConnectorFailure.is(new ConnectorFailure("error", "x"))).toBe(true);
+    // What a second bundled copy of core would produce: same brand, different class.
+    const foreign = Object.assign(new Error("y"), { status: "unauthorized" });
+    Object.defineProperty(foreign, Symbol.for("deskos.ConnectorFailure"), { value: true });
+    expect(ConnectorFailure.is(foreign)).toBe(true);
+    expect(ConnectorFailure.is(new Error("z"))).toBe(false);
+    expect(ConnectorFailure.is({ name: "ConnectorFailure", status: "error" })).toBe(false);
+    expect(ConnectorFailure.is(null)).toBe(false);
+    expect(ConnectorFailure.is("ConnectorFailure")).toBe(false);
+  });
+});
+
 describe("ConnectorHost lifecycle", () => {
   it("add, configure, and remove are audited config changes", async () => {
     const s = await setup();
@@ -455,5 +472,125 @@ describe("ConnectorHost lifecycle", () => {
     });
     await host.add(s.mail);
     expect(errors).toEqual([expect.objectContaining({ message: "listener broke" })]);
+  });
+});
+
+describe("ConnectorHost edges found by mutation testing", () => {
+  const send = { type: "email.send", target: "thread-9", params: { body: "Shipped" } };
+
+  it("disconnect keeps secrets unless asked to wipe them", async () => {
+    const s = await setup();
+    await s.host.add(s.mail);
+    await s.secrets.set("connector/mail/token", "a");
+    await s.host.remove("mail");
+    expect(await s.secrets.names()).toEqual(["connector/mail/token"]);
+  });
+
+  it("reports changes on configure and remove, and not when nothing effective changed", async () => {
+    const s = await setup();
+    await s.host.add(s.mail);
+    const afterAdd = s.changes();
+    await s.host.checkHealth("mail");
+    await s.host.checkHealth("mail");
+    expect(s.changes()).toBe(afterAdd);
+    await s.host.configure("mail", { capabilities: ["read"] });
+    expect(s.changes()).toBe(afterAdd + 1);
+    await s.host.remove("mail");
+    expect(s.changes()).toBe(afterAdd + 2);
+  });
+
+  it("lists connectors with what they implement and what is in effect", async () => {
+    const s = await setup();
+    await s.host.add(s.mail, { capabilities: ["read"] });
+    expect(s.host.list()).toEqual([
+      expect.objectContaining({
+        id: "mail",
+        kind: "email",
+        provider: "fake",
+        implemented: ["read", "draft", "act"],
+        effective: ["read"],
+      }),
+    ]);
+  });
+
+  it("act targets without a connector prefix, or with an empty one, are refused", async () => {
+    const s = await setup();
+    await s.host.add(s.mail, { capabilities: ["act"], act_types: ["email.send"] });
+    const real = await approve(s, "mail", send);
+    for (const target of ["thread-9", ":thread-9", "nope:thread-9"]) {
+      const forged = { ...real, action: { ...real.action, target } } as Approval;
+      await expect(s.host.act(forged)).rejects.toMatchObject({ reason: "not_issued" });
+    }
+    const noParams = { ...real, action: { type: "email.send", target: "mail:thread-9" } };
+    await expect(s.host.act(noParams as Approval)).rejects.toMatchObject({ reason: "not_issued" });
+    const nullParams = { ...real, action: { ...real.action, params: null } };
+    await expect(s.host.act(nullParams as unknown as Approval)).rejects.toMatchObject({
+      reason: "not_issued",
+    });
+    expect(s.mail.performed).toEqual([]);
+    const denied = await s.entries("act.denied");
+    expect(denied.map((e) => e.data?.reason)).toEqual([
+      "unknown_connector",
+      "unknown_connector",
+      "unknown_connector",
+      "not_issued",
+      "not_issued",
+    ]);
+    expect(denied[0]?.data?.type).toBe("email.send");
+    expect(denied[3]?.data?.type).toBeNull();
+  });
+
+  it("a plain error from a connector becomes a ConnectorError, with the message in the audit", async () => {
+    const s = await setup();
+    const broken = new FakeConnector({ id: "mail", kind: "email" });
+    broken.fetchSince = async () => {
+      throw new Error("socket hang up");
+    };
+    await s.host.add(broken);
+    await expect(s.host.read("mail", null)).rejects.toMatchObject({
+      name: "ConnectorError",
+      code: "failed",
+    });
+    const [entry] = await s.entries("connector.read");
+    expect(entry?.data).toMatchObject({ error: "socket hang up" });
+    expect(s.host.get("mail")?.health).toMatchObject({
+      status: "error",
+      message: "socket hang up",
+    });
+  });
+
+  it("timeouts say so in health, and a finished call leaves no timer behind", async () => {
+    const s = await setup();
+    await s.host.add(s.mail);
+    await s.host.read("mail", null);
+    await s.clock.tick(120_000);
+    expect(s.host.get("mail")?.health.status).toBe("ok");
+    s.mail.failNext("read", "hang");
+    const reading = s.host.read("mail", null).catch((e: unknown) => e);
+    await s.clock.tick(60_000);
+    await reading;
+    expect(s.host.get("mail")?.health.message).toMatch(/took longer than 60000 ms/);
+  });
+
+  it("long failure messages are cut to 500 characters and retry hints kept", async () => {
+    const s = await setup();
+    const noisy = new FakeConnector({ id: "mail", kind: "email" });
+    noisy.fetchSince = async () => {
+      throw new ConnectorFailure("error", "x".repeat(2000));
+    };
+    await s.host.add(noisy);
+    await s.host.read("mail", null).catch(() => {});
+    expect(s.host.get("mail")?.health.message).toHaveLength(500);
+    expect(s.host.get("mail")?.health).not.toHaveProperty("retry_after_ms");
+  });
+
+  it("drafts with no id at the source carry no output reference", async () => {
+    const s = await setup();
+    const local = new FakeConnector({ id: "mail", kind: "email" });
+    local.draft = async (req) => ({ type: req.type, target: req.target, preview: "p", params: {} });
+    await s.host.add(local);
+    await s.host.draft("mail", { type: "email.reply", target: "t", params: {} });
+    const [entry] = await s.entries("connector.draft");
+    expect(entry).not.toHaveProperty("refs");
   });
 });

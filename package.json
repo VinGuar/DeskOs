@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "pnpm --filter @deskos/web test:e2e",
+    "test:mutation": "stryker run",
     "build": "pnpm --filter @deskos/web build",
     "check:boundary": "node scripts/boundary.mjs",
     "check:em-dash": "node scripts/no-em-dash.mjs",
@@ -23,6 +24,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^22.20.5",
     "@vitest/coverage-v8": "^5.0.3",
     "typescript": "^7.0.2",

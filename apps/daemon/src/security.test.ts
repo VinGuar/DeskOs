@@ -83,3 +83,31 @@ describe("daemon security checks", () => {
     expect(csp).not.toContain("unsafe");
   });
 });
+
+describe("daemon security checks: edge cases", () => {
+  it("tokens must be exactly the token, with nothing before or after", () => {
+    const t = newToken();
+    expect(isWellFormedToken(`x${t}`)).toBe(false);
+    expect(isWellFormedToken(`${t}x`)).toBe(false);
+    expect(isWellFormedToken(` ${t}`)).toBe(false);
+  });
+
+  it("bearer parsing is anchored and tolerates surrounding whitespace only", () => {
+    expect(bearerToken("  Bearer abc  ")).toBe("abc");
+    expect(bearerToken("xBearer abc")).toBeNull();
+    expect(bearerToken("Token Bearer abc")).toBeNull();
+  });
+
+  it("an explicit null origin is treated as absent, the string null is not", () => {
+    expect(originAllowed(null, 4000)).toBe(true);
+    expect(originAllowed("null", 4000)).toBe(false);
+  });
+
+  it("drops empty and padded entries from the offered protocols", () => {
+    expect(offeredProtocols(" , deskos.v1 ,, deskos.token.a ")).toEqual([
+      "deskos.v1",
+      "deskos.token.a",
+    ]);
+    expect(protocolToken(offeredProtocols(" deskos.token.abc ,"))).toBe("abc");
+  });
+});

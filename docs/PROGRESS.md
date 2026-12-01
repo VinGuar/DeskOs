@@ -1,9 +1,9 @@
 # Progress (last updated: 2026-12-01 by Claude Code session 4)
 
 ## Status
-- Current milestone: M1 Core engine. M0, M1-T01 to M1-T05 complete (last fully green CI run 46734962336). M1-T06 to M1-T11 code complete, green locally, pushed as `1f9e6bd`; waiting for a CI run where macOS gets a runner (GitHub macOS capacity problems today).
+- Current milestone: M1 complete (CI run 46742527891 on `1f9e6bd`, all six jobs green: ubuntu, macOS, Windows, e2e, gitleaks, audit). Coverage floors and mutation testing added after M1 (88.3% mutation score). Next: M2-T01.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 625 passed and 2 opt-in skipped locally (481 confirmed on all three OSes at M1-T05); Playwright e2e 7/7 locally. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage measured ad hoc with `pnpm test:coverage`, not gated in CI yet: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
+- Test summary: vitest 625 passed and 2 opt-in skipped on all three OSes; Playwright e2e 7/7 on ubuntu CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -36,7 +36,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- Waiting on CI for `1f9e6bd` (M1-T06 to M1-T11). See `docs/HANDOFF.md`.
+- None. Waiting on CI for the SPEC 10.2 commit. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -63,10 +63,7 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green on all jobs (including macOS and the new e2e job) for `1f9e6bd` or a later commit; flip M1-T06 to M1-T11 to [x] with the run id.
-2. M1 exit check: empty dashboard, workspace switching, approvals inbox, audit log (Playwright covers each), isolation and boundary tests green. Then mark M1 complete in TASKS.md.
-3. Before M2: add mutation testing (Stryker) for ApprovalGate and the connector act path and record thresholds in TESTING.md (SPEC 10.2); gate coverage floors in CI.
-4. M2-T01 `pack-swe` skeleton.
+1. M2-T01 `pack-swe` skeleton.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -79,7 +76,7 @@
 - Found and fixed: Biome turning `
 ` in template literals into raw line breaks (broke raw HTTP refusals); Hono `bodyLimit` needing global Request override (moved the cap to the node layer and kept globals untouched); a gitleaks false positive on the RFC 6455 sample nonce; an interval-trigger test racing the creation-time run.
 - Verified by: `pnpm check` (625 tests), `pnpm audit --audit-level high`, Playwright 7/7 four times, local gitleaks (release binary, checksum verified), real-keychain tests and a real-process daemon smoke run on Windows. CI: M1-T06/T07 code green on all three OSes across runs 46736742665 and 46739641436 (macOS cancelled by GitHub once, gitleaks false positive once).
-- Left off at: waiting for CI on `1f9e6bd`.
+- Left off at: M1 complete (run 46742527891). Adding coverage floors and mutation testing.
 - Decisions: DECISIONS.md entries for M1-T06 to M1-T09 plus web UI (M1-T08). New dependencies: `@napi-rs/keyring`, `hono`, `@hono/node-server`, `ws`, `react`, `react-dom`, `vite` (shared with vitest), `@playwright/test`. One spec deviation: secrets sealed in a per-workspace file with the key in the keychain.
 
 ### 2026-12-01 session 4

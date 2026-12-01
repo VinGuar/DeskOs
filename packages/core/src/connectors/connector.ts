@@ -103,9 +103,20 @@ export interface Connector {
  * Throw from a connector to say what kind of failure happened. Anything else
  * thrown counts as `error`.
  */
+const FAILURE_BRAND = Symbol.for("deskos.ConnectorFailure");
+
 export class ConnectorFailure extends Error {
   readonly status: "unauthorized" | "rate_limited" | "error";
   readonly retryAfterMs: number | undefined;
+
+  /**
+   * True for any ConnectorFailure, including one created by another copy of
+   * this module (a connector package that bundles its own core). Use this,
+   * not `instanceof`.
+   */
+  static is(err: unknown): err is ConnectorFailure {
+    return typeof err === "object" && err !== null && FAILURE_BRAND in err;
+  }
   constructor(
     status: "unauthorized" | "rate_limited" | "error",
     message: string,
@@ -115,6 +126,7 @@ export class ConnectorFailure extends Error {
     this.name = "ConnectorFailure";
     this.status = status;
     this.retryAfterMs = opts.retryAfterMs;
+    Object.defineProperty(this, FAILURE_BRAND, { value: true });
   }
 }
 

@@ -36,6 +36,10 @@ jobs:
       - run: pnpm check:em-dash
       - run: pnpm check:secrets
       - run: pnpm test
+        if: matrix.os != 'ubuntu-latest'
+      # Coverage floors (SPEC 10.2) are enforced once, on ubuntu.
+      - run: pnpm test:coverage
+        if: matrix.os == 'ubuntu-latest'
 
   e2e:
     # SPEC 10.7: e2e required on ubuntu. Chromium only for now.

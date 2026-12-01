@@ -477,7 +477,7 @@ function readSpec(approval: unknown): ActionSpec | null {
 }
 
 function healthFromError(err: unknown): HealthReport {
-  if (err instanceof ConnectorFailure) {
+  if (ConnectorFailure.is(err)) {
     return {
       status: err.status,
       message: err.message.slice(0, 500),
@@ -491,7 +491,7 @@ function healthFromError(err: unknown): HealthReport {
 }
 
 function wrap(id: string, err: unknown): unknown {
-  if (err instanceof ConnectorError || err instanceof ConnectorFailure) return err;
+  if (err instanceof ConnectorError || ConnectorFailure.is(err)) return err;
   return new ConnectorError(id, "failed", errorMessage(err));
 }
 

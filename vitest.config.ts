@@ -12,7 +12,20 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["packages/*/src/**", "packages/adapters/*/src/**", "apps/*/src/**"],
-      exclude: ["**/*.test.ts", "**/*.test.tsx"],
+      // Entry points only wire things together; their parts are tested.
+      exclude: [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "apps/daemon/src/main.ts",
+        "apps/web/src/main.tsx",
+        "packages/testkit/src/fake-claude/bin.mjs",
+      ],
+      // SPEC 10.2 floors. CI runs coverage on ubuntu. Safety-critical modules
+      // also get mutation testing (pnpm test:mutation, thresholds in TESTING.md).
+      thresholds: {
+        "packages/core/src/**": { lines: 85, branches: 85, functions: 85, statements: 85 },
+        "apps/daemon/src/**": { lines: 85, branches: 85, functions: 85, statements: 85 },
+      },
     },
   },
 });

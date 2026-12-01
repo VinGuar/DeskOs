@@ -768,3 +768,118 @@ describe("ApprovalGate edges", () => {
     expect(gate.list().map((p) => p.title)).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("ApprovalGate edges found by mutation testing", () => {
+  it("every entry point refuses to run before start", async () => {
+    const { internalDir, audit } = setup();
+    const gate = new ApprovalGate({ internalDir, workspaceId: "ws-1", audit });
+    expect(() => gate.awaitDecision("x")).toThrow(/start/);
+    await expect(gate.cancel("x", feature)).rejects.toThrow(/start/);
+    await expect(gate.execute({} as Approval, send, async () => 1)).rejects.toThrow(/start/);
+    const inbox = gate.claimInbox();
+    await expect(inbox.approve("x", { by: owner })).rejects.toThrow(/start/);
+    await expect(inbox.reject("x", { by: owner })).rejects.toThrow(/start/);
+  });
+
+  it("a stored record that cannot be read for other reasons stops start", async () => {
+    const { internalDir, audit } = setup();
+    mkdirSync(path.join(internalDir, "approvals", "x.json"), { recursive: true });
+    const gate = new ApprovalGate({ internalDir, workspaceId: "ws-1", audit });
+    await expect(gate.start()).rejects.toThrow();
+  });
+
+  it("close stops the sweep timer", async () => {
+    const { make, clock } = setup();
+    const gate = await make();
+    await gate.submit(input({ ttlMs: 1000 }));
+    gate.close();
+    await clock.tick(SWEEP_INTERVAL_MS * 2);
+    expect(gate.list()).toHaveLength(1);
+  });
+
+  it("lists by creation time first, then id", async () => {
+    const { internalDir, audit, clock } = setup();
+    const ids = ["id-b", "id-a", "id-c"];
+    const gate = new ApprovalGate({
+      internalDir,
+      workspaceId: "ws-1",
+      audit,
+      clock,
+      newId: () => ids.shift() as string,
+    });
+    gates.push(gate);
+    await gate.start();
+    await gate.submit(input({ title: "first" }));
+    await clock.tick(1000);
+    await gate.submit(input({ title: "second" }));
+    await gate.submit(input({ title: "third" }));
+    expect(gate.list().map((p) => p.title)).toEqual(["first", "second", "third"]);
+    expect(gate.list().map((p) => p.id)).toEqual(["id-b", "id-a", "id-c"]);
+  });
+
+  it("a fresh decision survives a sweep and is still returned to a late waiter", async () => {
+    const { make, clock } = setup();
+    const gate = await make();
+    const inbox = gate.claimInbox();
+    const { pending } = await approved(gate, inbox);
+    await clock.tick(SWEEP_INTERVAL_MS);
+    expect(await gate.awaitDecision(pending.id)).toMatchObject({ kind: "approval" });
+  });
+
+  it("rejecting exactly at the expiry instant counts as expired", async () => {
+    const { make, clock } = setup();
+    const gate = await make();
+    const inbox = gate.claimInbox();
+    gate.close();
+    const pending = await gate.submit(input({ ttlMs: 5000 }));
+    clock.setTime(Date.parse(pending.expires_at));
+    await expect(inbox.reject(pending.id, { by: owner })).rejects.toBeInstanceOf(NotPendingError);
+    expect(await gate.awaitDecision(pending.id)).toMatchObject({ reason: "expired" });
+  });
+
+  it("decision audit entries reference the request and, for approvals, the approval", async () => {
+    const { make, audit } = setup();
+    const gate = await make();
+    const inbox = gate.claimInbox();
+    const { pending, approval } = await approved(gate, inbox);
+    const second = await gate.submit(input());
+    await inbox.reject(second.id, { by: owner, note: "later" });
+    const [ok] = (await audit.read({ action: "approval.approved" })).entries;
+    expect(ok?.refs).toEqual({ inputs: [pending.id], outputs: [approval.id] });
+    expect(ok?.data).toMatchObject({ approval_id: approval.id });
+    const [no] = (await audit.read({ action: "approval.rejected" })).entries;
+    expect(no?.refs).toEqual({ inputs: [second.id] });
+    expect(no?.data).toMatchObject({ note: "later" });
+    expect(no?.data).not.toHaveProperty("approval_id");
+    expect(no?.data).not.toHaveProperty("expires_at");
+    const [req] = (await audit.read({ action: "approval.requested" })).entries;
+    expect(req?.refs).toEqual({ outputs: [pending.id] });
+  });
+
+  it("denials record what was attempted, read defensively", async () => {
+    const { make, audit } = setup();
+    const gate = await make();
+    const forged = { id: "forged-1" } as unknown as Approval;
+    await expect(gate.execute(forged, send, async () => 1)).rejects.toBeInstanceOf(
+      ApprovalDeniedError,
+    );
+    await expect(
+      gate.execute(null as unknown as Approval, { type: 5, target: "" } as never, async () => 1),
+    ).rejects.toBeInstanceOf(ApprovalDeniedError);
+    const denied = (await audit.read({ action: "act.denied" })).entries;
+    expect(denied[0]).toMatchObject({
+      target: "chat:team-room",
+      data: { reason: "not_issued", approval_id: "forged-1", type: "message.send" },
+    });
+    expect(denied[1]).not.toHaveProperty("target");
+    expect(denied[1]?.data).toMatchObject({ approval_id: null, type: null });
+  });
+
+  it("action types and stored hashes are matched whole, not by prefix", async () => {
+    const { make } = setup();
+    const gate = await make();
+    for (const type of ["message.send!", "message.", "message..send", "Message.send"]) {
+      await expect(gate.submit(input({ action: { ...send, type } }))).rejects.toThrow();
+    }
+  });
+});

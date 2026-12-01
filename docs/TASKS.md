@@ -13,19 +13,19 @@ A task is `[x]` only when its tests are green in CI on all three OSes (SPEC 10.9
 - [x] M0-T06 Secret scanning in CI (gitleaks) and a pre-commit hook.
 Exit: CI green on 3 OSes. A fresh AI session can resume using only the repo docs. Met.
 
-## M1: Core engine and generalization foundations
+## M1: Core engine and generalization foundations (complete 2026-12-01, CI run 46742527891)
 - [x] M1-T01 (CI run 42084790274) Vault engine: frontmatter schemas per entity type (zod), atomic file read/write, file watcher, in-memory index builder plus snapshot persistence, rebuild-from-scratch tests, operational JSON/JSONL storage with atomic writes.
 - [x] M1-T02 (CI run 42087947882) Core entity schemas (zod) and repositories for all entities in 3.2.
 - [x] M1-T03 (CI run 45526634180) Event bus and job scheduler (persistent, restart-safe).
 - [x] M1-T04 (CI run 46732003561) ApprovalGate, PendingAction, Approval, and append-only audit log.
 - [x] M1-T05 (CI run 46734962336) Pack host: load, enable/disable per workspace, register features/panels/jobs/providers; unload cleanly.
-- [~] local M1-T06 Connector interface, fake connector, secrets store on OS keychain (with test double).
-- [~] local M1-T07 Daemon HTTP + WebSocket, bound to 127.0.0.1, random per-install token, origin checks.
-- [~] local M1-T08 Web UI shell, panel framework, workspace switcher, command palette skeleton, theme.
-- [~] local M1-T09 OsAdapter interface and `os-fake`.
-- [~] local M1-T10 Isolation tests: two workspaces never leak data through repos, search, jobs, prompts, or panels. Test a workspace with zero company connectors.
-- [~] local M1-T11 A tiny throwaway `pack-hello` (non-SWE vocabulary) used only in tests to prove the pack API.
-Exit: UI shows an empty dashboard with working workspace switching, approvals inbox, and audit log. All isolation and boundary tests pass.
+- [x] M1-T06 (CI run 46742527891) Connector interface, fake connector, secrets store on OS keychain (with test double).
+- [x] M1-T07 (CI run 46742527891) Daemon HTTP + WebSocket, bound to 127.0.0.1, random per-install token, origin checks.
+- [x] M1-T08 (CI run 46742527891) Web UI shell, panel framework, workspace switcher, command palette skeleton, theme.
+- [x] M1-T09 (CI run 46742527891) OsAdapter interface and `os-fake`.
+- [x] M1-T10 (CI run 46742527891) Isolation tests: two workspaces never leak data through repos, search, jobs, prompts, or panels. Test a workspace with zero company connectors.
+- [x] M1-T11 (CI run 46742527891) A tiny throwaway `pack-hello` (non-SWE vocabulary) used only in tests to prove the pack API.
+Exit: UI shows an empty dashboard with working workspace switching, approvals inbox, and audit log. All isolation and boundary tests pass. Met: Playwright `apps/web/e2e/shell.spec.ts` and `apps/daemon/src/isolation.test.ts`, green on all OSes in run 46742527891. Prompt isolation is added with the agent runner in M2-T02 (no prompts exist yet).
 
 ## M2: Agent queue (F1) and `pack-swe` foundation
 - [ ] M2-T01 `pack-swe` skeleton, vocabulary, git sandbox provider (worktrees), Windows path tests.

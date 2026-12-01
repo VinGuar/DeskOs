@@ -41,7 +41,13 @@
 - Cross-platform: build paths with `path.join`, compare with `path.resolve`. Never assume `/`.
 
 ## Mutation testing thresholds
-Not set yet. ApprovalGate (M1-T04) and the connector act path (M1-T06) are the first safety-critical modules; set the Stryker threshold when mutation testing is added (before M1 exit).
+- Run: `pnpm test:mutation` (Stryker, `stryker.config.json`, focused suites in `vitest.stryker.config.ts`). About 5 minutes. Run before closing a milestone and after changing a listed module. HTML report in `reports/mutation/`.
+- Modules: `packages/core/src/approvals/approval-gate.ts`, `packages/core/src/connectors/connector-host.ts`, `apps/daemon/src/security.ts`. Add sandbox providers, redaction, and workspace isolation code as they land (SPEC 10.2).
+- Threshold: the run fails below 85% (`thresholds.break`). Score on 2026-12-01: 88.3% overall (gate 87.7%, connector host 89.0%, daemon security 88.2%), up from 80.0% after adding tests for the survivors that mattered (secret wipe on disconnect, act target parsing, regex anchors, pre-start calls, sweep after close, audit refs).
+- Remaining survivors are mostly error-message strings and equivalent mutants (for example freezing checks on primitives). Do not lower the threshold to get a run through; add tests.
+
+## Coverage floors
+- `pnpm test:coverage` enforces 85% lines, branches, functions, and statements for `packages/core/src/**` and `apps/daemon/src/**` (SPEC 10.2). CI runs it on ubuntu.
 
 ## Opt-in tests (skipped by default, not flaky)
 - `packages/adapters/keychain/src/os-keychain.test.ts`, "against the real store": writes to the real OS credential store under a random service name and deletes what it wrote. Skipped unless `DESKOS_TEST_OS_KEYCHAIN=1`, because CI runners have no unlocked store on Linux and may raise an access prompt on macOS. Last verified: Windows 11, 2026-12-01. Run it on a real mac and a Linux desktop as part of the M3-T07 manual checklist.

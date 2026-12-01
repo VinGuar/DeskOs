@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { definePack, PackCatalog, panelPoint } from "@deskos/core";
+import { definePack, EventBus, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { Daemon, readDaemonConfig, TOKEN_ACCOUNT } from "./daemon.ts";
 import { WS_PROTOCOL, WS_TOKEN_PREFIX } from "./security.ts";
+import { DaemonServer } from "./server.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: parsed JSON in assertions; the expectations check the shapes.
 type Loose = any;
@@ -202,6 +203,25 @@ describe("Daemon startup", () => {
   });
 });
 
+describe("DaemonServer lifecycle", () => {
+  it("refuses a second start and tolerates a second stop", async () => {
+    const server = new DaemonServer({
+      token: "t".repeat(43),
+      port: 0,
+      bus: new EventBus(),
+      workspaces: () => new Map(),
+      automation: { pause: async () => {}, resume: async () => {}, isPaused: () => false },
+      version: "x",
+    });
+    expect(server.address).toBeNull();
+    await server.start();
+    expect(server.address).toBe("127.0.0.1");
+    await expect(server.start()).rejects.toThrow(/already started/);
+    await server.stop();
+    await server.stop();
+  });
+});
+
 describe("Daemon HTTP security", () => {
   it("requires the token on every API request", async () => {
     const { daemon } = await setup();
@@ -368,12 +388,19 @@ describe("Daemon API", () => {
     // A request from one workspace cannot be decided through another.
     const cross = await request(daemon, "POST", `/api/workspaces/ws-b/approvals/${two.id}/reject`);
     expect(cross.status).toBe(404);
-    const rejected = await request(
-      daemon,
-      "POST",
-      `/api/workspaces/ws-a/approvals/${two.id}/reject`,
-    );
-    expect(rejected.json().rejection).toMatchObject({ reason: "rejected", by: { id: "owner" } });
+    const rejectUrl = `/api/workspaces/ws-a/approvals/${two.id}/reject`;
+    const badReject = await request(daemon, "POST", rejectUrl, {
+      body: JSON.stringify({ note: 5 }),
+    });
+    expect(badReject.status).toBe(400);
+    const rejected = await request(daemon, "POST", rejectUrl, {
+      body: JSON.stringify({ note: "not now" }),
+    });
+    expect(rejected.json().rejection).toMatchObject({
+      reason: "rejected",
+      by: { id: "owner" },
+      note: "not now",
+    });
   });
 
   it("reads the audit log with filters and a limit", async () => {
@@ -482,6 +509,19 @@ describe("Daemon UI files", () => {
     }
     expect((await request(daemon, "GET", "/api/nope", { auth: false })).status).toBe(401);
     expect((await request(daemon, "GET", "/api/nope")).status).toBe(404);
+  });
+
+  it("serves root-level files without long caching, and the placeholder without index.html", async () => {
+    const dir = site();
+    writeFileSync(path.join(dir, "favicon.ico"), "icon");
+    const { daemon } = await setup({ staticDir: dir });
+    const icon = await request(daemon, "GET", "/favicon.ico", { auth: false });
+    expect(icon.status).toBe(200);
+    expect(icon.headers["cache-control"]).toBe("no-cache");
+    rmSync(path.join(dir, "index.html"));
+    expect((await request(daemon, "GET", "/", { auth: false })).body).toContain(
+      "The daemon is running",
+    );
   });
 
   it("falls back to the placeholder page without a build", async () => {
@@ -619,6 +659,13 @@ describe("Daemon WebSocket", () => {
 });
 
 describe("config", () => {
+  it("a config.json that cannot be read is an error, not an empty config", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    mkdirSync(path.join(t.dir, "config.json"));
+    await expect(readDaemonConfig(t.dir)).rejects.toThrow();
+  });
+
   it("validates config.json", async () => {
     const t = makeTempDir();
     cleanups.push(t.cleanup);

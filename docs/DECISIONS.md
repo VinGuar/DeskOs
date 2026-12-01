@@ -213,6 +213,13 @@
 - `FakeOsAdapter` (`packages/adapters/os-fake`): records every call in order (F2 AC1), scriptable monitors and monitor changes, `press(combo)` fires hotkey callbacks, capabilities can be switched off to exercise the unsupported path, and failures can be injected. It is also what unsupported platforms get.
 - Install-level paths moved out of the daemon: `packages/adapters/os-system` provides `createSystemOsAdapter()`, which knows the per-OS config dir today and reports everything else unsupported until the M3 adapters land. Its tests run the pure path logic for all three platforms on every OS.
 
+## 2026-12-01: Coverage floors and mutation testing (SPEC 10.2)
+- Coverage floors are enforced by vitest thresholds: 85% lines, branches, functions, and statements for `packages/core/src/**` and `apps/daemon/src/**`. CI runs `pnpm test:coverage` on ubuntu (once is enough; macOS and Windows run plain `pnpm test`). Entry points (`apps/daemon/src/main.ts`, `apps/web/src/main.tsx`, the fake claude `bin.mjs`) are excluded: they only wire tested parts together.
+- Mutation testing with Stryker (`pnpm test:mutation`, `stryker.config.json`) on the safety-critical modules that exist so far: `ApprovalGate`, `ConnectorHost` (the act path), and the daemon's `security.ts`. A focused `vitest.stryker.config.ts` runs only their suites. Run on demand and before closing a milestone, not on every push (minutes per run). Threshold in `docs/TESTING.md`; sandbox and workspace isolation and redaction join the list as they land.
+- pnpm keeps plugins out of Stryker's reach, so `stryker.config.json` names the vitest runner by path.
+- Stryker's sandbox loads a second copy of `@deskos/core` through `node_modules`, which exposed that `ConnectorHost` recognized `ConnectorFailure` with `instanceof`. It now uses `ConnectorFailure.is()`, a `Symbol.for` brand that works across copies (a connector package that bundles its own core would have hit the same bug).
+- `@stryker-mutator/core` brings six moderate advisories (`qs` via its dashboard client, `minimatch`). Dev-only, never fed untrusted input; accepted under the audit policy (high and critical fail). Revisit when Stryker updates them.
+
 ## Spec deviations
 - 2026-12-01: secrets are sealed in a per-workspace file with the key in the keychain, rather than each secret in the keychain (SPEC 9.6 wording; SPEC 4.2 allows it as the fallback). See "Connectors and secrets (M1-T06)".
 - 2026-11-05: added `docs/HANDOFF.md` beyond the SPEC 11.1 file list (see above).
@@ -235,6 +242,8 @@
 - `hono` (daemon, ^4.13.23), `@hono/node-server` (daemon, ^2.1.11), `ws` (daemon, ^8.23.1), `@types/ws` (daemon dev): daemon HTTP and WebSocket. All MIT, zero runtime dependencies. Alternatives: Fastify and `@fastify/websocket` (see M1-T07 entry).
 
 - `react`, `react-dom` (ui-core and web, ^19.3.1), `@types/react`, `@types/react-dom` (dev): SPEC 4.2 UI stack. `vite` (web dev, ^8.3.3, the copy vitest already uses): UI build. `@playwright/test` (web dev, ^1.65.2): SPEC 10.1 e2e tier. Alternatives: see M1-T08 entry.
+
+- `@stryker-mutator/core`, `@stryker-mutator/vitest-runner` (root dev, ^10.1.1): SPEC 10.2 mutation testing. Supports vitest >= 2. Alternatives: none maintained for vitest.
 
 ## Verified external facts (what, source, date verified)
 - react 19.3.1, vite 8.4.0 (8.3.3 pinned to share vitest's copy), `@playwright/test` 1.65.2, `@vitejs/plugin-react` 6.3.0 (not used). Vite 8 transforms JSX with Oxc and the automatic runtime by default (`runtime` default `'automatic'` in rolldown's transform options). Source: npm registry metadata and the installed type definitions, 2026-12-01.

@@ -1,14 +1,13 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M1-T06 to M1-T11 pushed, CI pending.
+Last updated: 2026-12-01, Claude Code session 4, after: coverage floors and mutation testing pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0, M1-T01 to M1-T05 (last fully green CI: run 46734962336 on `7b90fb0`).
-- M1-T06 to M1-T11 are code complete and green locally (625 vitest, 2 opt-in skipped; 7 Playwright e2e). All pushed together; the run for the newest commit covers all of them, including the new `e2e (ubuntu-latest)` job.
-- CI history this session: M1-T06 and M1-T07 code passed on all three OSes across runs 46736742665 and 46739641436; run 46740156635 (`c14df66`) was green on ubuntu, Windows, gitleaks, audit with macOS stuck in GitHub's queue. macOS runners are capacity-limited right now ("job was not acquired by Runner"). A cancelled macOS job is infrastructure, not a failure, but a task is done only after a run where macOS actually passed.
-- Next step: when the run for HEAD finishes: all green, mark M1-T06 to M1-T11 [x] with its run id and do the M1 exit check (TASKS.md M1 exit line). Red: read annotations (REST API, see below), fix, push once. macOS cancelled again: push the next commit (or ask the owner to re-run the job) and use that run.
-- After M1: M2-T01 `pack-swe` skeleton. Read SPEC section 5 F1 and M2 first.
+- Done so far: M0 and M1 complete. Last fully green CI: run 46742527891 on `1f9e6bd`.
+- Just pushed: SPEC 10.2 work. Coverage floors (85% for core and daemon) enforced by `pnpm test:coverage` on the ubuntu CI job; Stryker mutation testing (`pnpm test:mutation`, break at 85%, score 88.3%) on ApprovalGate, ConnectorHost, daemon security; `ConnectorFailure.is()` brand check; tests for the survivors that mattered. Waiting on CI for this commit.
+- Next step: CI green on all six jobs (ubuntu now runs coverage) -> start M2-T01 `pack-swe` skeleton. Read SPEC F1 (section 5), M2, 3.1 boundary rules, and 9.5 sandboxing first, and log the M2 design in DECISIONS.md before coding. M2-T02 needs the real Claude Code CLI flags verified from current docs (SPEC 4.2): do not assume them.
+- macOS runners on GitHub were capacity-limited on 2026-12-01: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
