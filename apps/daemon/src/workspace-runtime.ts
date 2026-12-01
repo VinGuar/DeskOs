@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
   type Approval,
@@ -8,7 +9,10 @@ import {
   type Clock,
   ConnectorHost,
   type EventBus,
+  JobRepository,
   type Keychain,
+  loadIndex,
+  type NoteIndex,
   NoteSchemaRegistry,
   type PackCatalog,
   PackHost,
@@ -17,6 +21,8 @@ import {
   registerCoreNoteTypes,
   Scheduler,
   SecretStore,
+  saveIndexSnapshot,
+  Vault,
 } from "@deskos/core";
 import { z } from "zod";
 
@@ -65,6 +71,11 @@ export class WorkspaceRuntime {
   readonly connectors: ConnectorHost;
   readonly packs: PackHost;
   readonly notes: NoteSchemaRegistry;
+  /** The workspace folder: notes on disk, path-guarded to this folder. */
+  readonly vault: Vault;
+  /** Search over this workspace's notes only. */
+  readonly index: NoteIndex;
+  readonly jobs: JobRepository;
   readonly #inbox: ApprovalInbox;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
@@ -79,6 +90,9 @@ export class WorkspaceRuntime {
     connectors: ConnectorHost;
     packs: PackHost;
     notes: NoteSchemaRegistry;
+    vault: Vault;
+    index: NoteIndex;
+    jobs: JobRepository;
     onError: (err: unknown) => void;
   }) {
     this.config = Object.freeze(parts.config);
@@ -90,6 +104,9 @@ export class WorkspaceRuntime {
     this.connectors = parts.connectors;
     this.packs = parts.packs;
     this.notes = parts.notes;
+    this.vault = parts.vault;
+    this.index = parts.index;
+    this.jobs = parts.jobs;
     this.#onError = parts.onError;
   }
 
@@ -104,6 +121,7 @@ export class WorkspaceRuntime {
     const onError = opts.onError ?? (() => {});
     const clock = opts.clock;
     const withClock = clock ? { clock } : {};
+    await mkdir(config.path, { recursive: true });
     const audit = new AuditLog({ internalDir, workspaceId, ...withClock });
     const approvals = new ApprovalGate({
       internalDir,
@@ -132,6 +150,9 @@ export class WorkspaceRuntime {
     }
     const notes = new NoteSchemaRegistry();
     registerCoreNoteTypes(notes);
+    const vault = new Vault({ root: config.path, schemas: notes, ...withClock });
+    const { index } = await loadIndex(vault);
+    const jobs = new JobRepository({ internalDir, workspaceId, ...withClock });
     const secrets = new SecretStore({ internalDir, workspaceId, keychain: opts.keychain });
     let runtime: WorkspaceRuntime | null = null;
     const connectors = new ConnectorHost({
@@ -167,6 +188,9 @@ export class WorkspaceRuntime {
       connectors,
       packs,
       notes,
+      vault,
+      index,
+      jobs,
       onError,
     });
     for (const id of config.packs) {
@@ -216,6 +240,7 @@ export class WorkspaceRuntime {
     await this.packs.close();
     await this.scheduler.stop(graceMs);
     this.approvals.close();
+    await saveIndexSnapshot(this.vault, this.index).catch((err: unknown) => this.#onError(err));
   }
 
   #scheduleReevaluate(): void {

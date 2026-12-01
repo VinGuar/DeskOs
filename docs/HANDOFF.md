@@ -8,7 +8,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - M1-T06 and M1-T07: code green on all three OSes (macOS in run 46739641436, ubuntu and Windows in both runs). Run 46739641436 failed only on gitleaks: a false positive (RFC 6455 sample nonce in a daemon test). Fixed in `c14df66` (pushed). When that run is fully green, mark M1-T06 and M1-T07 [x] with its run id.
 - Active task: M1-T08 web UI shell. Code complete and green locally: 588 vitest tests, 7 Playwright e2e tests (4 runs, no flake), lint, typecheck, boundary, audit, gitleaks. Committed with this HANDOFF; push after `c14df66`'s run finishes (pushing cancels a running run).
 - M1-T09 OsAdapter interface, `os-fake`, `os-system` (config dir moved out of the daemon): committed locally after M1-T08, green locally (614 tests). Push together with M1-T08.
-- Next: M1-T10 isolation tests (two workspaces, zero company connectors), then M1-T11 `pack-hello`.
+- M1-T10 isolation suite (`apps/daemon/src/isolation.test.ts`) committed locally; `WorkspaceRuntime` now also owns `vault`, `index` (snapshot saved on close), and `jobs`. Prompt isolation waits for M2-T02.
+- Next: M1-T11 `pack-hello`, then the M1 exit check.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
