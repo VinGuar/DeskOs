@@ -542,3 +542,64 @@ describe("post-run tests in the UI (M2-T05)", () => {
     expect(html).toContain("Run no tests");
   });
 });
+
+describe("approve in the review (M2-T06)", () => {
+  const review = (j: JobView, modes: { id: string; label: string }[] = []) =>
+    renderToString(
+      <JobReview
+        job={j}
+        modes={modes}
+        log={[]}
+        logTotal={0}
+        diff={{ status: "none" }}
+        labels={labels}
+        busy={false}
+        onBack={noop}
+        onAction={noop}
+        onRequestChanges={noop}
+        onOpenApprovals={noop}
+        onApprove={noop}
+      />,
+    );
+
+  it("says what approving will do, and that it asks first", () => {
+    const one = review(job(), [{ id: "publish", label: "Publish to the shelf" }]);
+    expect(one).toContain(">Approve<");
+    expect(one).toContain(
+      "Approving asks you to confirm in Approvals, then: Publish to the shelf.",
+    );
+    expect(one).not.toContain("<select");
+    const two = review(job(), [
+      { id: "publish", label: "Publish to the shelf" },
+      { id: "copy", label: "Copy out" },
+    ]);
+    expect(two).toContain('id="job-delivery"');
+    expect(two).toContain("Copy out");
+    expect(review(job())).toContain("then marks it approved. The work stays where it is.");
+    expect(review(job({ state: "running" }))).not.toContain(">Approve<");
+  });
+
+  it("shows a waiting request and the result", () => {
+    const waiting = review(
+      job({
+        delivery: {
+          pending_approval: "p1",
+          mode: "publish",
+          summary: "Publish draft 3 to the shelf",
+        },
+      }),
+    );
+    expect(waiting).toContain(
+      "Waiting for your decision in Approvals: Publish draft 3 to the shelf",
+    );
+    expect(waiting).toContain("Decide in Approvals");
+    expect(waiting).not.toContain(">Approve<");
+    const done = review(
+      job({
+        state: "approved",
+        delivered: { mode: "publish", summary: "Published to the shelf as v3", at },
+      }),
+    );
+    expect(done).toContain("Approved. Published to the shelf as v3");
+  });
+});

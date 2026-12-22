@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import type {
+  DeliveryModeView,
   JobAction,
   JobLogEntryView,
   JobView,
@@ -475,6 +476,9 @@ export type DiffState =
 
 export function JobReview(props: {
   job: JobView;
+  /** Delivery modes for a job in review; empty when approving only marks it approved. */
+  modes?: readonly DeliveryModeView[];
+  onApprove?: (mode: string | undefined) => void;
   log: readonly JobLogEntryView[];
   logTotal: number;
   diff: DiffState;
@@ -558,6 +562,13 @@ export function JobReview(props: {
         </section>
       ) : null}
       <TestsSection job={job} log={props.log} />
+      <ApproveSection
+        job={job}
+        modes={props.modes ?? []}
+        busy={props.busy}
+        onApprove={props.onApprove ?? (() => {})}
+        onOpenApprovals={props.onOpenApprovals}
+      />
       <JobActions
         actions={actions}
         busy={props.busy}
@@ -585,6 +596,77 @@ export function JobReview(props: {
           </>
         )}
       </section>
+    </section>
+  );
+}
+
+/**
+ * Approve only asks (F1 AC4): it puts a request in Approvals naming exactly
+ * what will be delivered, and nothing moves until the owner approves it there.
+ */
+function ApproveSection(props: {
+  job: JobView;
+  modes: readonly DeliveryModeView[];
+  busy: boolean;
+  onApprove: (mode: string | undefined) => void;
+  onOpenApprovals: () => void;
+}): ReactNode {
+  const { job, modes } = props;
+  const [picked, setPicked] = useState<string>("");
+  if (job.delivered) {
+    return (
+      <section aria-label="Approval" className="dk-card">
+        <p data-testid="delivered">{`Approved. ${job.delivered.summary}`}</p>
+      </section>
+    );
+  }
+  if (job.delivery) {
+    return (
+      <section aria-label="Approval" className="dk-banner" role="status">
+        <p>{`Waiting for your decision in Approvals: ${job.delivery.summary}`}</p>
+        <button type="button" className="dk-button" onClick={props.onOpenApprovals}>
+          Decide in Approvals
+        </button>
+      </section>
+    );
+  }
+  if (job.state !== "review") return null;
+  const mode = picked || modes[0]?.id;
+  const chosen = modes.find((m) => m.id === mode);
+  return (
+    <section aria-label="Approval" className="dk-card">
+      {modes.length > 1 ? (
+        <>
+          <label htmlFor="job-delivery">When approved</label>
+          <select
+            id="job-delivery"
+            className="dk-input"
+            value={mode}
+            onChange={(e) => setPicked(e.target.value)}
+          >
+            {modes.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : null}
+      <p className="dk-muted">
+        {chosen
+          ? `Approving asks you to confirm in Approvals, then: ${chosen.label}.`
+          : "Approving asks you to confirm in Approvals, then marks it approved. The work stays where it is."}
+      </p>
+      <div className="dk-actions">
+        <button
+          type="button"
+          className="dk-button dk-primary"
+          disabled={props.busy}
+          onClick={() => props.onApprove(chosen?.id)}
+        >
+          Approve
+        </button>
+      </div>
     </section>
   );
 }

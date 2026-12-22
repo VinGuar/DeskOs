@@ -123,6 +123,25 @@ export const jobSchema = z.looseObject({
     .optional(),
   /** Pending approval request for continuing past a limit. */
   pending_approval: z.string().optional(),
+  /** Approve asked for (F1 review): the request in Approvals and exactly what it would deliver. */
+  delivery: z
+    .object({
+      pending_approval: z.string(),
+      /** Provider's delivery mode; null when the provider delivers nothing (the job is just approved). */
+      mode: z.string().nullable(),
+      params: z.record(z.string(), z.string()),
+      summary: z.string(),
+    })
+    .optional(),
+  /** What approving did. */
+  delivered: z
+    .object({
+      mode: z.string().nullable(),
+      summary: z.string(),
+      at: z.iso.datetime({ offset: true }),
+      meta: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
 });
 export type Job = z.output<typeof jobSchema>;
 

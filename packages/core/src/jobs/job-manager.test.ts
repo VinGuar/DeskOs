@@ -22,7 +22,14 @@ import { type Job, JobRepository, type JobState } from "../entities/jobs.ts";
 import { type BusEvent, EventBus } from "../events/bus.ts";
 import { type SandboxProvider, ScratchSandboxProvider } from "../sandbox/sandbox.ts";
 import { JsonlLog } from "../storage/jsonl-log.ts";
-import { CONTINUE_PROMPT, JobBusyError, JobManager, NoSuchJobError, raise } from "./job-manager.ts";
+import {
+  CONTINUE_PROMPT,
+  DeliveryRefusedError,
+  JobBusyError,
+  JobManager,
+  NoSuchJobError,
+  raise,
+} from "./job-manager.ts";
 import {
   assertTransition,
   canTransition,
@@ -1434,5 +1441,239 @@ describe("JobManager post-run tests (M2-T05)", () => {
     expect((await s.audit.read({ action: "sandbox.tests" })).entries[0]?.data).toMatchObject({
       outcome: "stopped",
     });
+  });
+});
+
+describe("JobManager approve and delivery (M2-T06)", () => {
+  /** A scratch folder that can be "delivered", recording every call. */
+  class DeliveringProvider extends ScratchSandboxProvider {
+    readonly prepared: string[] = [];
+    readonly delivered: Record<string, string>[] = [];
+    failDeliver: string | null = null;
+    failPrepare: string | null = null;
+    deliveryModes() {
+      return [{ id: "copy", label: "Copy out" }];
+    }
+    async prepare(_sandbox: unknown, opts: { mode: string; message: string }) {
+      if (this.failPrepare) throw new Error(this.failPrepare);
+      this.prepared.push(opts.message);
+      return { params: { token: `t${this.prepared.length}` }, summary: "Copy the notes out" };
+    }
+    async deliver(
+      _sandbox: unknown,
+      opts: { mode: string; params: Readonly<Record<string, string>> },
+    ) {
+      if (this.failDeliver) throw new Error(this.failDeliver);
+      this.delivered.push({ mode: opts.mode, ...opts.params });
+      return { summary: "Copied", meta: { where: "out" } };
+    }
+  }
+
+  const ready = async (s: Awaited<ReturnType<typeof setup>>, title = "Tidy notes") => {
+    const job = await s.create(title);
+    await s.waitFor(job.id, "review");
+    return job;
+  };
+  /** Waits until the manager has acted on the decision (the job record changed). */
+  const settled = async (
+    s: Awaited<ReturnType<typeof setup>>,
+    id: string,
+    test: (j: Job) => boolean,
+  ) => {
+    for (let i = 0; i < 500; i++) {
+      await s.manager.idle();
+      const j = (await s.jobs.get(id)) as Job;
+      if (test(j)) return j;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`job ${id} never settled`);
+  };
+
+  it("without delivery modes, approving in Approvals marks the job approved and keeps its sandbox", async () => {
+    const s = await setup(new ScriptedRunner(ok));
+    const job = await ready(s);
+    expect(await s.manager.deliveryModes(job.id)).toEqual([]);
+    const pending = await s.manager.approve(job.id, {}, owner);
+    expect(pending).toMatchObject({
+      title: 'Approve "Tidy notes"',
+      summary: "Mark it approved. Its sandbox is kept as it is.",
+      action: { type: "job.deliver", target: `job:${job.id}`, params: { mode: null } },
+    });
+    expect(s.inbox.list().map((p) => p.id)).toEqual([pending.id]);
+    expect((await s.jobs.get(job.id))?.delivery?.pending_approval).toBe(pending.id);
+    await s.inbox.approve(pending.id, { by: owner });
+    await s.waitFor(job.id, "approved");
+    const done = await settled(s, job.id, (j) => j.delivered !== undefined);
+    expect(done).toMatchObject({
+      state: "approved",
+      delivered: { mode: null, summary: "The work stays in its sandbox." },
+    });
+    expect(done.delivery).toBeUndefined();
+    expect(existsSync(done.sandbox?.path as string)).toBe(true);
+  });
+
+  it("with a mode, the request binds the prepared work and only the approval delivers it", async () => {
+    const provider = new DeliveringProvider();
+    const s = await setup(new ScriptedRunner(ok), { provider });
+    const job = await ready(s);
+    expect(await s.manager.deliveryModes(job.id)).toEqual([{ id: "copy", label: "Copy out" }]);
+    const pending = await s.manager.approve(job.id, {}, owner);
+    expect(provider.prepared).toEqual(["Tidy notes"]);
+    expect(pending.summary).toBe("Copy the notes out");
+    expect(pending.action.params).toEqual({
+      mode: "copy",
+      provider: "core.scratch",
+      delivery: { token: "t1" },
+    });
+    // Nothing is delivered until the owner decides.
+    await s.manager.idle();
+    expect(provider.delivered).toEqual([]);
+    await s.inbox.approve(pending.id, { by: owner });
+    await s.waitFor(job.id, "approved");
+    const done = await settled(s, job.id, (j) => j.sandbox === undefined);
+    expect(provider.delivered).toEqual([{ mode: "copy", token: "t1" }]);
+    expect(done.delivered).toMatchObject({
+      mode: "copy",
+      summary: "Copied",
+      meta: { where: "out" },
+    });
+    const actions = (await s.audit.read()).entries.map((e) => e.action);
+    expect(actions).toEqual(
+      expect.arrayContaining(["act.executed", "job.delivered", "sandbox.destroyed"]),
+    );
+  });
+
+  it("a rejected request leaves the job in review, with nothing delivered", async () => {
+    const provider = new DeliveringProvider();
+    const s = await setup(new ScriptedRunner(ok), { provider });
+    const job = await ready(s);
+    const pending = await s.manager.approve(job.id, {}, owner);
+    await s.inbox.reject(pending.id, { by: owner });
+    const after = await settled(s, job.id, (j) => j.delivery === undefined);
+    expect(after.state).toBe("review");
+    expect(after.error).toBeUndefined();
+    expect(provider.delivered).toEqual([]);
+    // It can be asked again.
+    await s.manager.approve(job.id, {}, owner);
+  });
+
+  it("refuses wrong states, a second request, unknown modes, and work that cannot be prepared", async () => {
+    const provider = new DeliveringProvider();
+    const s = await setup(new ScriptedRunner(ok, "hang"), { provider });
+    const job = await ready(s);
+    await expect(s.manager.approve(job.id, { mode: "upload" }, owner)).rejects.toThrow(
+      DeliveryRefusedError,
+    );
+    provider.failPrepare = "there is nothing to deliver";
+    await expect(s.manager.approve(job.id, {}, owner)).rejects.toThrow(/nothing to deliver/);
+    expect(s.inbox.list()).toEqual([]);
+    provider.failPrepare = null;
+    await s.manager.approve(job.id, {}, owner);
+    await expect(s.manager.approve(job.id, {}, owner)).rejects.toThrow(/already waiting/);
+    await expect(s.manager.approve("nope", {}, owner)).rejects.toThrow(NoSuchJobError);
+    const running = await s.create("Still going");
+    await s.waitFor(running.id, "running");
+    await expect(s.manager.approve(running.id, {}, owner)).rejects.toThrow(IllegalTransitionError);
+
+    const plain = await setup(new ScriptedRunner(ok));
+    const other = await ready(plain);
+    await expect(plain.manager.approve(other.id, { mode: "copy" }, owner)).rejects.toThrow(
+      /no delivery modes/,
+    );
+  });
+
+  it("a failed delivery keeps the job in review with the reason and its sandbox", async () => {
+    const provider = new DeliveringProvider();
+    provider.failDeliver = "the changes conflict";
+    const s = await setup(new ScriptedRunner(ok), { provider });
+    const job = await ready(s);
+    const pending = await s.manager.approve(job.id, {}, owner);
+    await s.inbox.approve(pending.id, { by: owner });
+    const after = await settled(s, job.id, (j) => j.delivery === undefined);
+    expect(after.state).toBe("review");
+    expect(after.error).toBe("could not deliver: the changes conflict");
+    expect(after.sandbox).toBeDefined();
+    expect((await s.audit.read({ action: "job.delivery_failed" })).entries).toHaveLength(1);
+  });
+
+  it("request changes or reject withdraws a waiting request", async () => {
+    const provider = new DeliveringProvider();
+    const s = await setup(new ScriptedRunner(ok), { provider });
+    const a = await ready(s, "First");
+    const b = await ready(s, "Second");
+    await s.manager.approve(a.id, {}, owner);
+    await s.manager.approve(b.id, {}, owner);
+    expect(s.inbox.list()).toHaveLength(2);
+    await s.manager.requestChanges(a.id, "Also the index", owner);
+    await s.manager.reject(b.id, owner);
+    expect(s.inbox.list()).toEqual([]);
+    await s.waitFor(a.id, "review");
+    expect((await s.jobs.get(a.id))?.delivery).toBeUndefined();
+    expect(provider.delivered).toEqual([]);
+  });
+
+  it("an approval granted under the kill switch is held and used when it lifts", async () => {
+    const provider = new DeliveringProvider();
+    const s = await setup(new ScriptedRunner(ok), { provider });
+    const job = await ready(s);
+    const pending = await s.manager.approve(job.id, {}, owner);
+    s.approvals.pause();
+    await s.manager.pause();
+    await s.inbox.approve(pending.id, { by: owner });
+    // The gate refused it while paused; the manager holds the approval.
+    for (let i = 0; i < 500; i++) {
+      if ((await s.audit.read({ action: "act.denied" })).entries.length > 0) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await s.manager.idle();
+    expect((await s.audit.read({ action: "act.denied" })).entries[0]?.data).toMatchObject({
+      reason: "paused",
+    });
+    expect(provider.delivered).toEqual([]);
+    expect((await s.jobs.get(job.id))?.state).toBe("review");
+    s.approvals.resume();
+    s.manager.unpause();
+    await s.waitFor(job.id, "approved");
+    expect(provider.delivered).toHaveLength(1);
+  });
+
+  it("a waiting request survives a restart", async () => {
+    const provider = new DeliveringProvider();
+    const first = await setup(new ScriptedRunner(ok), { provider });
+    const job = await ready(first);
+    const pending = await first.manager.approve(job.id, {}, owner);
+    await first.manager.close();
+    first.approvals.close();
+    const again = await setup(new ScriptedRunner(ok), { provider, dir: first.dir });
+    expect(again.inbox.list().map((p) => p.id)).toEqual([pending.id]);
+    await again.inbox.approve(pending.id, { by: owner });
+    await again.waitFor(job.id, "approved");
+    expect(provider.delivered).toEqual([{ mode: "copy", token: "t1" }]);
+  });
+
+  it("only the job's own request delivers it: a lookalike request does nothing (F1 AC4)", async () => {
+    const provider = new DeliveringProvider();
+    const s = await setup(new ScriptedRunner(ok), { provider });
+    const job = await ready(s);
+    const real = await s.manager.approve(job.id, {}, owner);
+    const fake = await s.approvals.submit({
+      title: "Looks the same",
+      summary: "x",
+      action: {
+        type: "job.deliver",
+        target: `job:${job.id}`,
+        params: { mode: "copy", provider: "core.scratch", delivery: { token: "evil" } },
+      },
+      requested_by: { type: "feature", id: "other" },
+      source: "test",
+    });
+    await s.inbox.approve(fake.id, { by: owner });
+    await new Promise((r) => setTimeout(r, 50));
+    await s.manager.idle();
+    expect(provider.delivered).toEqual([]);
+    expect((await s.jobs.get(job.id))?.delivery?.pending_approval).toBe(real.id);
+    await s.inbox.approve(real.id, { by: owner });
+    await s.waitFor(job.id, "approved");
+    expect(provider.delivered).toEqual([{ mode: "copy", token: "t1" }]);
   });
 });

@@ -3,6 +3,7 @@ import {
   type AuditEntryView,
   type DaemonClient,
   DaemonError,
+  type DeliveryModeView,
   type JobAction,
   type JobLogEntryView,
   type JobView,
@@ -32,6 +33,7 @@ interface ReviewState {
   log: JobLogEntryView[];
   logTotal: number;
   diff: DiffState;
+  modes?: DeliveryModeView[];
 }
 
 export interface AppProps {
@@ -149,8 +151,12 @@ export function App(props: AppProps): ReactNode {
                 : { status: "error" };
           }
         }
+        let modes: DeliveryModeView[] = [];
+        if (job.state === "review" && !job.delivery && job.sandbox) {
+          modes = await client.jobDeliveryModes(ws, id);
+        }
         if (openJob.current !== id) return;
-        setReview({ job, log: log.entries, logTotal: log.total, diff });
+        setReview({ job, log: log.entries, logTotal: log.total, diff, modes });
       } catch (err) {
         fail(err);
       }
@@ -449,6 +455,10 @@ export function App(props: AppProps): ReactNode {
               void actOnJob(review.job.id, (ws) =>
                 client.requestChanges(ws, review.job.id, feedback),
               )
+            }
+            modes={review.modes ?? []}
+            onApprove={(mode) =>
+              void actOnJob(review.job.id, (ws) => client.approveJob(ws, review.job.id, mode))
             }
             onOpenApprovals={() => setView("approvals")}
           />

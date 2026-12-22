@@ -137,6 +137,10 @@ describe("DaemonClient", () => {
       if (url.includes("/log"))
         return { status: 200, body: { entries: [{ kind: "text", at: "x" }], total: 1 } };
       if (url.endsWith("/diff")) return { status: 200, body: { diff: null } };
+      if (url.endsWith("/delivery-modes"))
+        return { status: 200, body: { modes: [{ id: "publish", label: "Publish to the shelf" }] } };
+      if (url.endsWith("/approve"))
+        return { status: 202, body: { job: jobRecord, pending_id: "p1" } };
       if (url.endsWith("/job-defaults"))
         return { status: 200, body: { test_command: ["pnpm", "test"] } };
       return { status: 200, body: { job: jobRecord } };
@@ -153,6 +157,11 @@ describe("DaemonClient", () => {
     await client.jobAction("w", "j/1", "reject");
     await client.requestChanges("w", "j/1", "More");
     expect(await client.jobDefaults("w")).toEqual({ test_command: ["pnpm", "test"] });
+    expect(await client.jobDeliveryModes("w", "j/1")).toEqual([
+      { id: "publish", label: "Publish to the shelf" },
+    ]);
+    expect((await client.approveJob("w", "j/1", "publish")).pending_id).toBe("p1");
+    await client.approveJob("w", "j/1");
     expect(seen.map((x) => `${x.init.method} ${x.url}`)).toEqual([
       "GET /api/workspaces/w/vocabulary",
       "GET /api/workspaces/w/sandbox-providers",
@@ -164,7 +173,12 @@ describe("DaemonClient", () => {
       "POST /api/workspaces/w/jobs/j%2F1/reject",
       "POST /api/workspaces/w/jobs/j%2F1/request-changes",
       "GET /api/workspaces/w/job-defaults",
+      "GET /api/workspaces/w/jobs/j%2F1/delivery-modes",
+      "POST /api/workspaces/w/jobs/j%2F1/approve",
+      "POST /api/workspaces/w/jobs/j%2F1/approve",
     ]);
+    expect(seen[11]?.init.body).toBe(JSON.stringify({ mode: "publish" }));
+    expect(seen[12]?.init.body).toBe("{}");
     expect(seen[4]?.init.body).toBe(
       JSON.stringify({ title: "T", instructions: "I", provider: "core.scratch" }),
     );

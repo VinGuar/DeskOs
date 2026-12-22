@@ -112,6 +112,12 @@ export const jobViewSchema = z.looseObject({
     .optional(),
   pending_approval: z.string().optional(),
   test_command: z.array(z.string()).optional(),
+  delivery: z
+    .looseObject({ pending_approval: z.string(), mode: z.string().nullable(), summary: z.string() })
+    .optional(),
+  delivered: z
+    .looseObject({ mode: z.string().nullable(), summary: z.string(), at: z.string() })
+    .optional(),
   test_run: z
     .looseObject({
       command: z.array(z.string()),
@@ -143,6 +149,8 @@ export const sandboxDiffSchema = z.looseObject({
 export type SandboxDiffView = z.output<typeof sandboxDiffSchema>;
 
 export const providerSchema = z.looseObject({ id: z.string(), label: z.string() });
+export const deliveryModeSchema = z.looseObject({ id: z.string(), label: z.string() });
+export type DeliveryModeView = z.output<typeof deliveryModeSchema>;
 export type SandboxProviderView = z.output<typeof providerSchema>;
 
 const labelSchema = z.object({ singular: z.string(), plural: z.string() });
@@ -356,6 +364,30 @@ export class DaemonClient {
       {},
     );
     return r.job;
+  }
+
+  /** Ways the job's work can be delivered once approved. Empty: approving only marks it approved. */
+  async jobDeliveryModes(workspaceId: string, jobId: string): Promise<DeliveryModeView[]> {
+    const r = await this.#call(
+      "GET",
+      `${job(workspaceId, jobId)}/delivery-modes`,
+      z.object({ modes: z.array(deliveryModeSchema) }),
+    );
+    return r.modes;
+  }
+
+  /** Puts an approve request in Approvals. Nothing is delivered until the owner approves it there. */
+  async approveJob(
+    workspaceId: string,
+    jobId: string,
+    mode?: string,
+  ): Promise<{ job: JobView; pending_id: string }> {
+    return this.#call(
+      "POST",
+      `${job(workspaceId, jobId)}/approve`,
+      z.object({ job: jobViewSchema, pending_id: z.string() }),
+      mode === undefined ? {} : { mode },
+    );
   }
 
   async requestChanges(workspaceId: string, jobId: string, feedback: string): Promise<JobView> {

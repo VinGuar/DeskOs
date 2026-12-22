@@ -1,4 +1,5 @@
 import {
+  DeliveryRefusedError,
   IllegalTransitionError,
   JobBusyError,
   NoSuchJobError,
@@ -41,6 +42,7 @@ export const createJobBody = z
   .strict();
 
 const feedbackBody = z.object({ feedback: z.string().trim().min(1).max(20_000) }).strict();
+const approveBody = z.object({ mode: z.string().min(1).max(100).optional() }).strict();
 const emptyBody = z.object({}).strict();
 const logQuery = z.object({ limit: z.coerce.number().int().min(1).max(5000).default(1000) });
 
@@ -56,8 +58,9 @@ type WithWorkspace = (
 
 /**
  * Queue and review routes (F1, M2-T04) under `/api/workspaces/:ws/jobs`.
- * Every action is the owner's, from the UI. Approve (merge or open a PR) is
- * not here: it goes through the approval gate (M2-T06).
+ * Every action is the owner's, from the UI. Approve only asks: it puts a
+ * request in Approvals, and the work is delivered once the owner approves it
+ * there, through the gate (M2-T06, F1 AC4).
  */
 export function registerJobRoutes(
   api: Hono,
@@ -143,6 +146,22 @@ export function registerJobRoutes(
   action("discard", (w, id) => w.jobQueue.discard(id, OWNER));
   action("reject", (w, id) => w.jobQueue.reject(id, OWNER));
 
+  api.get("/workspaces/:ws/jobs/:id/delivery-modes", (c) =>
+    withJob(c, withWorkspace, async (w, id) =>
+      c.json({ modes: await w.jobQueue.deliveryModes(id) }),
+    ),
+  );
+
+  api.post("/workspaces/:ws/jobs/:id/approve", (c) =>
+    withJob(c, withWorkspace, async (w, id) => {
+      const body = await readBody(c, approveBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      const opts = body.value.mode === undefined ? {} : { mode: body.value.mode };
+      const pending = await w.jobQueue.approve(id, opts, OWNER);
+      return c.json({ job: await w.jobQueue.get(id), pending_id: pending.id }, 202);
+    }),
+  );
+
   api.post("/workspaces/:ws/jobs/:id/request-changes", (c) =>
     withJob(c, withWorkspace, async (w, id) => {
       const body = await readBody(c, feedbackBody);
@@ -173,6 +192,9 @@ async function withJob(
         return c.json({ error: "illegal_transition", from: err.from, to: err.to }, 409);
       }
       if (err instanceof JobBusyError) return c.json({ error: "job_running" }, 409);
+      if (err instanceof DeliveryRefusedError) {
+        return c.json({ error: "cannot_approve", detail: err.message }, 409);
+      }
       throw err;
     }
   });

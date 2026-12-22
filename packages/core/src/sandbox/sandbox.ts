@@ -48,12 +48,49 @@ export interface SandboxDiff {
   truncated: boolean;
 }
 
+/** One way a provider can hand the work over, for example into the folder it came from. */
+export interface DeliveryMode {
+  id: string;
+  label: string;
+}
+
+/**
+ * What one delivery will do, fixed before the owner is asked. `params` goes
+ * into the approval request, so the approval binds exactly this work.
+ */
+export interface PreparedDelivery {
+  params: Readonly<Record<string, string>>;
+  /** One line for the approval request. */
+  summary: string;
+}
+
+export interface DeliveryResult {
+  summary: string;
+  meta?: Readonly<Record<string, string>>;
+}
+
 export interface SandboxProvider {
   label: string;
   create(spec: SandboxSpec, signal: AbortSignal): Promise<Sandbox>;
   diff(sandbox: Sandbox, opts: { maxPatchBytes: number }): Promise<SandboxDiff>;
   /** Removes everything the provider created. Safe to call twice. */
   destroy(sandbox: Sandbox): Promise<void>;
+  /**
+   * Ways this sandbox's work can be delivered. Absent or empty: approving a
+   * job only marks it approved and keeps the sandbox.
+   */
+  deliveryModes?(sandbox: Sandbox): readonly DeliveryMode[];
+  /** Fixes the work for one mode (no agent is running). Throws if there is nothing to deliver. */
+  prepare?(sandbox: Sandbox, opts: { mode: string; message: string }): Promise<PreparedDelivery>;
+  /**
+   * Delivers what `prepare` described. DeskOS calls it only inside
+   * ApprovalGate.execute, with the approved params. Must refuse if the work
+   * no longer matches them. After success DeskOS destroys the sandbox.
+   */
+  deliver?(
+    sandbox: Sandbox,
+    opts: { mode: string; params: Readonly<Record<string, string>> },
+  ): Promise<DeliveryResult>;
 }
 
 /**

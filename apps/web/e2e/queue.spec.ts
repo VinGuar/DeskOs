@@ -102,3 +102,38 @@ test("a job's own test command runs instead, and a failure shows its output", as
   await expect(tests).toContainText("beds missing");
   expect(violations).toEqual([]);
 });
+
+test("approve asks in Approvals first; deciding there approves the job", async ({ page }) => {
+  const violations = await open(page);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
+  await page.getByRole("button", { name: "Queue" }).click();
+  await page.getByText("New job").click();
+  await page.getByLabel("Title").fill("Plan the beds");
+  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
+  await page.getByRole("button", { name: "Start job" }).click();
+  await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
+
+  const approval = page.getByRole("region", { name: "Approval" });
+  await expect(approval).toContainText("then marks it approved");
+  await approval.getByRole("button", { name: "Approve" }).click();
+  // Nothing is approved yet: the request waits in Approvals.
+  await expect(
+    page.getByRole("status").filter({ hasText: "Waiting for your decision" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("job-state")).toHaveText("Ready for review");
+  await page.getByRole("button", { name: "Decide in Approvals" }).click();
+
+  const request = page.locator("[data-pending-id]", { hasText: 'Approve "Plan the beds"' });
+  await expect(request).toContainText("job.deliver");
+  await request.getByRole("button", { name: "Approve" }).click();
+  await expect(request).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Queue" }).click();
+  const row = page.locator("tr", { hasText: "Plan the beds" });
+  await expect(row).toContainText("Approved");
+  await row.getByRole("button", { name: "Plan the beds" }).click();
+  await expect(page.getByTestId("delivered")).toHaveText(
+    "Approved. The work stays in its sandbox.",
+  );
+  expect(violations).toEqual([]);
+});

@@ -5,7 +5,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  type AgentEvent,
   type AgentRunner,
+  type AgentRunRequest,
   type BusEvent,
   ClaudeCodeRunner,
   CONTINUE_PROMPT,
@@ -13,7 +15,7 @@ import {
   PackCatalog,
   runProcess,
 } from "@deskos/core";
-import { swePack } from "@deskos/pack-swe";
+import { createSwePack, swePack } from "@deskos/pack-swe";
 import {
   type FakeClaudeScenario,
   FakeKeychain,
@@ -56,7 +58,7 @@ function runnerFor(scenario: FakeClaudeScenario, dir: string, name: string): Age
   return new ClaudeCodeRunner({ command: fake.command, prefixArgs: fake.args, env: fake.env });
 }
 
-async function start(dir: string, runner: AgentRunner) {
+async function start(dir: string, runner: AgentRunner, catalog = new PackCatalog([swePack])) {
   const configDir = path.join(dir, "config");
   mkdirSync(configDir, { recursive: true });
   const space = path.join(dir, "eng");
@@ -70,7 +72,7 @@ async function start(dir: string, runner: AgentRunner) {
   const daemon = await Daemon.start({
     configDir,
     keychain: new FakeKeychain(),
-    catalog: new PackCatalog([swePack]),
+    catalog,
     port: 0,
     agentRunner: runner,
     onError: (e) => errors.push(e),
@@ -284,5 +286,132 @@ describe("jobs through the daemon", () => {
     expect((await b.jobQueue.get(foreign.id))?.error).toMatch(
       /no sandbox provider swe.git-worktree/,
     );
+  });
+});
+
+describe("approve and deliver through the daemon (M2-T06)", () => {
+  /** Writes one file named after the job's first instruction word, then succeeds. */
+  class FileRunner implements AgentRunner {
+    run(req: AgentRunRequest): AsyncIterable<AgentEvent> {
+      const at = new Date().toISOString();
+      return (async function* () {
+        yield { kind: "started", at, session_id: "s", model: null } as AgentEvent;
+        const name = req.prompt.split(" ")[0] ?? "out";
+        writeFileSync(path.join(req.cwd, `${name}.md`), `${name} from the agent\n`);
+        yield {
+          kind: "finished",
+          at,
+          outcome: "success",
+          subtype: null,
+          session_id: "s",
+          cost_usd: 0.01,
+          tokens: { input: 1, output: 1 },
+          turns: 1,
+          exit_code: 0,
+          result: `Wrote ${name}.md`,
+          errors: [],
+        } as AgentEvent;
+      })();
+    }
+  }
+
+  it("three parallel jobs on one repository, each approved from Approvals, all land on main (M2 exit)", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const env = gitEnv(t.dir);
+    const gitOnly = Object.fromEntries(
+      Object.entries(env).filter(([k]) => k.startsWith("GIT_")),
+    ) as Record<string, string>;
+    const s = await start(
+      t.dir,
+      new FileRunner(),
+      new PackCatalog([createSwePack({ env: gitOnly })]),
+    );
+    const repo = await makeRepo(s.space, env);
+    const call = async (method: string, p: string, body?: unknown) => {
+      const res = await fetch(`${s.daemon.url}/api/workspaces/eng${p}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${s.daemon.token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      // biome-ignore lint/suspicious/noExplicitAny: parsed JSON checked by the assertions.
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    const ids: string[] = [];
+    for (const name of ["alpha", "beta", "gamma"]) {
+      const r = await call("POST", "/jobs", {
+        title: `Write ${name}`,
+        instructions: `${name} please`,
+        provider: WORKTREE,
+        target: repo,
+      });
+      expect(r.status).toBe(201);
+      ids.push(r.json.job.id);
+    }
+    for (const id of ids) await s.waitFor(id, "review");
+    expect((await call("GET", `/jobs/${ids[0]}/delivery-modes`)).json.modes).toEqual([
+      { id: "merge", label: "Merge into main" },
+    ]);
+    for (const [i, id] of ids.entries()) {
+      const asked = await call("POST", `/jobs/${id}/approve`, { mode: "merge" });
+      expect(asked.status).toBe(202);
+      expect(asked.json.job.delivery).toMatchObject({ mode: "merge" });
+      // Approve only asks: nothing has moved yet.
+      const title = `Write ${["alpha", "beta", "gamma"][i]}`;
+      expect(await git(["log", "--format=%s", "main"], repo, env)).not.toContain(title);
+      const inbox = (await call("GET", "/approvals")).json.pending as { id: string }[];
+      expect(inbox.map((p) => p.id)).toContain(asked.json.pending_id);
+      expect((await call("POST", `/approvals/${asked.json.pending_id}/approve`, {})).status).toBe(
+        200,
+      );
+      await s.waitFor(id, "approved");
+      await s.w.jobQueue.idle();
+    }
+    for (const name of ["alpha", "beta", "gamma"]) {
+      expect(readFileSync(path.join(repo, `${name}.md`), "utf8").replace(/\r\n/g, "\n")).toBe(
+        `${name} from the agent\n`,
+      );
+    }
+    const subjects = (await git(["log", "--format=%s", "main"], repo, env)).trim().split("\n");
+    expect(subjects).toEqual(expect.arrayContaining(["Write alpha", "Write beta", "Write gamma"]));
+    // Sandboxes and their branches are gone; only main is left.
+    expect((await git(["branch", "--format=%(refname:short)"], repo, env)).trim()).toBe("main");
+    for (const id of ids) {
+      const job = (await call("GET", `/jobs/${id}`)).json.job;
+      expect(job.sandbox).toBeUndefined();
+      expect(job.delivered.summary).toMatch(/^Merged into main at [0-9a-f]{12}$/);
+    }
+    expect(s.errors).toEqual([]);
+  });
+
+  it("refuses to approve twice or in the wrong state, and maps it to 409", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const s = await start(t.dir, new FileRunner());
+    const job = await s.w.jobQueue.create(
+      {
+        title: "Scratch",
+        instructions: "note please",
+        source: "test",
+        provider: SCRATCH_PROVIDER_ID,
+      },
+      OWNER,
+    );
+    await s.waitFor(job.id, "review");
+    const post = (p: string, body: unknown) =>
+      fetch(`${s.daemon.url}/api/workspaces/eng/jobs/${job.id}/${p}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${s.daemon.token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await post("approve", { mode: "merge" })).status).toBe(409);
+    expect((await post("approve", { extra: 1 })).status).toBe(400);
+    expect((await post("approve", {})).status).toBe(202);
+    const again = await post("approve", {});
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "cannot_approve" });
   });
 });

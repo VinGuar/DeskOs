@@ -7,6 +7,7 @@ import {
   type ApprovalGate,
   type Decision,
   NotPendingError,
+  type PendingAction,
 } from "../approvals/approval-gate.ts";
 import type { AuditActor, AuditLog } from "../audit/audit-log.ts";
 import { type Clock, systemClock } from "../clock.ts";
@@ -44,6 +45,17 @@ export class NoSuchJobError extends Error {
   constructor(id: string) {
     super(`no such job: ${id}`);
     this.name = "NoSuchJobError";
+  }
+}
+
+/** A job changed without changing state (an approve request made or answered). */
+export const jobUpdatedTopic = defineTopic("job.updated", z.object({ job_id: z.string() }));
+
+/** Approve was asked for a job that cannot be delivered that way. */
+export class DeliveryRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DeliveryRefusedError";
   }
 }
 
@@ -114,7 +126,10 @@ export class JobManager {
   readonly #active = new Map<string, Active>();
   readonly #watching = new Set<string>();
   /** Approvals that arrived while the gate's kill switch was on, by job id. */
-  readonly #deferred = new Map<string, { pendingId: string; approval: Approval }>();
+  readonly #deferred = new Map<
+    string,
+    { kind: "continue" | "deliver"; pendingId: string; approval: Approval }
+  >();
   readonly #background = new Set<Promise<unknown>>();
   readonly #reportedInvalid = new Set<string>();
   #started = false;
@@ -159,6 +174,8 @@ export class JobManager {
           if (job.pending_approval) this.#watch(job.id, job.pending_approval);
           // Stopped between parking the job and asking: ask now.
           else if (job.limit_hit) await this.#askToContinue(job.id);
+        } else if (job.state === "review" && job.delivery) {
+          this.#watchDelivery(job.id, job.delivery.pending_approval);
         }
       } catch (err) {
         // One bad record must not keep the rest of the queue from starting.
@@ -235,15 +252,222 @@ export class JobManager {
       if (!after || after.state === "cancelled" || !canTransition(after.state, "cancelled")) return;
     }
     const before = await this.#o.jobs.get(id);
-    await this.#transition(id, "cancelled", { pending_approval: undefined }, by);
+    await this.#transition(
+      id,
+      "cancelled",
+      { pending_approval: undefined, delivery: undefined },
+      by,
+    );
     this.#deferred.delete(id);
-    if (before?.pending_approval) {
-      // Take the continue request out of the inbox; nothing is left to continue.
-      await this.#o.approvals.cancel(before.pending_approval, by).catch((err: unknown) => {
-        if (!(err instanceof NotPendingError)) this.#report(err);
-      });
-    }
+    // Take the continue or approve request out of the inbox; nothing is left to decide.
+    await this.#withdraw(before?.pending_approval, by);
+    await this.#withdraw(before?.delivery?.pending_approval, by);
     await this.#destroySandbox(id);
+  }
+
+  async #withdraw(pendingId: string | undefined, by: AuditActor): Promise<void> {
+    if (!pendingId) return;
+    await this.#o.approvals.cancel(pendingId, by).catch((err: unknown) => {
+      if (!(err instanceof NotPendingError)) this.#report(err);
+    });
+  }
+
+  /** Delivery modes the job's sandbox offers. Empty: approving only marks it approved. */
+  async deliveryModes(id: string): Promise<{ id: string; label: string }[]> {
+    const job = await this.#o.jobs.get(id);
+    if (!job) throw new NoSuchJobError(id);
+    const provider = job.provider ? this.#o.providers(job.provider) : undefined;
+    if (!job.sandbox || !provider?.deliveryModes) return [];
+    return provider
+      .deliveryModes(job.sandbox as Sandbox)
+      .map((m) => ({ id: m.id, label: m.label }));
+  }
+
+  /**
+   * From review: ask the owner to approve the job (F1). With a mode, the
+   * provider first fixes the work (for example as one recorded change), and
+   * the request names exactly that; once approved in Approvals it is
+   * delivered through the gate (F1 AC4: no other path delivers). Without
+   * modes, approving marks the job approved and keeps its sandbox.
+   */
+  async approve(
+    id: string,
+    opts: { mode?: string } = {},
+    by: AuditActor = SYSTEM,
+  ): Promise<PendingAction> {
+    const pending = await this.#lock.run(id, async () => {
+      const job = await this.#o.jobs.get(id);
+      if (!job) throw new NoSuchJobError(id);
+      if (job.state !== "review") throw new IllegalTransitionError(job.state, "approved");
+      if (job.delivery)
+        throw new DeliveryRefusedError("an approve request is already waiting in Approvals");
+      const provider = job.provider ? this.#o.providers(job.provider) : undefined;
+      const sandbox = job.sandbox as Sandbox | undefined;
+      const modes = sandbox && provider?.deliveryModes ? provider.deliveryModes(sandbox) : [];
+      let mode: string | null = null;
+      let params: Record<string, string> = {};
+      let summary = "Mark it approved. Its sandbox is kept as it is.";
+      if (modes.length > 0) {
+        const chosen = opts.mode ?? (modes.length === 1 ? modes[0]?.id : undefined);
+        if (!chosen || !modes.some((m) => m.id === chosen)) {
+          throw new DeliveryRefusedError(`choose one of: ${modes.map((m) => m.id).join(", ")}`);
+        }
+        if (!provider?.prepare || !provider.deliver || !sandbox) {
+          throw new DeliveryRefusedError(`provider ${job.provider} cannot deliver`);
+        }
+        let prepared: Awaited<ReturnType<NonNullable<SandboxProvider["prepare"]>>>;
+        try {
+          prepared = await provider.prepare(sandbox, { mode: chosen, message: job.title });
+        } catch (err) {
+          throw new DeliveryRefusedError(errorMessage(err));
+        }
+        mode = chosen;
+        params = { ...prepared.params };
+        summary = prepared.summary;
+      } else if (opts.mode !== undefined) {
+        throw new DeliveryRefusedError("this job's sandbox has no delivery modes");
+      }
+      const request = await this.#o.approvals.submit({
+        title: `Approve "${job.title}"`,
+        summary,
+        action: {
+          type: "job.deliver",
+          target: `job:${id}`,
+          params: { mode, provider: job.provider ?? null, delivery: params },
+        },
+        requested_by: by,
+        source: "jobs",
+      });
+      await this.#o.jobs.update(id, {
+        delivery: { pending_approval: request.id, mode, params, summary },
+        error: undefined,
+      });
+      return request;
+    });
+    this.#updated(id);
+    this.#watchDelivery(id, pending.id);
+    return pending;
+  }
+
+  #updated(id: string): void {
+    if (!this.#bus) return;
+    this.#bus.publish(jobUpdatedTopic, { job_id: id }).catch((e: unknown) => this.#report(e));
+  }
+
+  #watchDelivery(id: string, pendingId: string): void {
+    if (this.#watching.has(pendingId)) return;
+    this.#watching.add(pendingId);
+    // Not tracked by idle(): it waits on a person.
+    void (async () => {
+      try {
+        const decision = await this.#o.approvals.awaitDecision(pendingId).catch((err: unknown) => {
+          if (err instanceof NotPendingError) return null;
+          throw err;
+        });
+        if (this.#closed) return;
+        // Waiting was untracked; acting on the answer is tracked, so idle() and close() wait for it.
+        const work = this.#decideDelivery(id, pendingId, decision);
+        this.#track(work);
+        await work;
+      } finally {
+        this.#watching.delete(pendingId);
+      }
+    })().catch((err: unknown) => this.#report(err));
+  }
+
+  /**
+   * The owner answered an approve request. Delivery runs inside the gate's
+   * execute, from the approved action's own params, under the job's lock
+   * so nothing else (request changes, reject) can run at the same time.
+   */
+  async #decideDelivery(id: string, pendingId: string, decision: Decision | null): Promise<void> {
+    const job = await this.#o.jobs.get(id);
+    if (job?.state !== "review" || job.delivery?.pending_approval !== pendingId) return;
+    if (decision?.kind !== "approval") {
+      const why =
+        decision === null
+          ? "the approve request was decided before a restart; approve again"
+          : decision.reason === "rejected"
+            ? undefined
+            : `the approve request ended (${decision.reason})`;
+      await this.#clearDelivery(id, pendingId, why);
+      return;
+    }
+    let delivered = false;
+    try {
+      await this.#o.approvals.execute(decision, decision.action, () =>
+        this.#lock.run(id, async () => {
+          const current = await this.#o.jobs.get(id);
+          if (current?.state !== "review" || current.delivery?.pending_approval !== pendingId) {
+            throw new DeliveryRefusedError("the job changed after the approve request");
+          }
+          const { mode, delivery } = approvedDelivery(decision.action.params);
+          const provider = current.provider ? this.#o.providers(current.provider) : undefined;
+          let result: { summary: string; meta?: Readonly<Record<string, string>> } = {
+            summary: "The work stays in its sandbox.",
+          };
+          if (mode !== null) {
+            if (!provider?.deliver || !current.sandbox) {
+              throw new DeliveryRefusedError(`provider ${current.provider} cannot deliver`);
+            }
+            result = await provider.deliver(current.sandbox as Sandbox, { mode, params: delivery });
+          }
+          await this.#applyTransition(id, "approved", {
+            delivery: undefined,
+            delivered: {
+              mode,
+              summary: result.summary,
+              at: iso(this.#clock.now()),
+              ...(result.meta ? { meta: { ...result.meta } } : {}),
+            },
+          });
+          await this.#o.audit.record({
+            actor: SYSTEM,
+            action: "job.delivered",
+            outcome: "ok",
+            target: id,
+            data: {
+              mode,
+              summary: result.summary,
+              ...(result.meta ? { meta: { ...result.meta } } : {}),
+            },
+          });
+          delivered = mode !== null;
+        }),
+      );
+    } catch (err) {
+      if (err instanceof ApprovalDeniedError && err.reason === "paused") {
+        this.#deferred.set(id, { kind: "deliver", pendingId, approval: decision });
+        if (!this.#o.approvals.paused && !this.#paused && !this.#closed) this.#retryDeferred();
+        return;
+      }
+      const why =
+        err instanceof ApprovalDeniedError
+          ? `the approval could not be used (${err.reason}); approve again`
+          : `could not deliver: ${errorMessage(err)}`;
+      await this.#o.audit
+        .record({
+          actor: SYSTEM,
+          action: "job.delivery_failed",
+          outcome: "error",
+          target: id,
+          data: { error: why },
+        })
+        .catch((e: unknown) => this.#report(e));
+      await this.#clearDelivery(id, pendingId, why);
+      return;
+    }
+    // The work now lives where it was delivered; the sandbox is no longer needed.
+    if (delivered) await this.#destroySandbox(id);
+  }
+
+  async #clearDelivery(id: string, pendingId: string, error: string | undefined): Promise<void> {
+    await this.#lock.run(id, async () => {
+      const job = await this.#o.jobs.get(id);
+      if (job?.delivery?.pending_approval !== pendingId) return;
+      await this.#o.jobs.update(id, { delivery: undefined, ...(error ? { error } : {}) });
+    });
+    this.#updated(id);
   }
 
   /** Re-queue an interrupted job; it resumes its agent session. */
@@ -263,15 +487,24 @@ export class JobManager {
   /** From review: send the agent back with feedback, in the same session. */
   async requestChanges(id: string, feedback: string, by: AuditActor = SYSTEM): Promise<void> {
     if (feedback.trim().length === 0) throw new Error("feedback is required");
-    await this.#transition(id, "queued", { next_prompt: feedback, error: undefined }, by, [
-      "review",
-    ]);
+    const before = await this.#o.jobs.get(id);
+    await this.#transition(
+      id,
+      "queued",
+      { next_prompt: feedback, error: undefined, delivery: undefined },
+      by,
+      ["review"],
+    );
+    // The work is about to change: an approve request for it no longer applies.
+    await this.#withdraw(before?.delivery?.pending_approval, by);
     this.#kick();
   }
 
   /** From review: drop the work and the sandbox. */
   async reject(id: string, by: AuditActor = SYSTEM): Promise<void> {
-    await this.#transition(id, "rejected", {}, by, ["review"]);
+    const before = await this.#o.jobs.get(id);
+    await this.#transition(id, "rejected", { delivery: undefined }, by, ["review"]);
+    await this.#withdraw(before?.delivery?.pending_approval, by);
     await this.#destroySandbox(id);
   }
 
@@ -290,9 +523,13 @@ export class JobManager {
   }
 
   #retryDeferred(): void {
-    for (const [id, { pendingId, approval }] of [...this.#deferred]) {
+    for (const [id, { kind, pendingId, approval }] of [...this.#deferred]) {
       this.#deferred.delete(id);
-      this.#track(this.#decide(id, pendingId, approval));
+      this.#track(
+        kind === "deliver"
+          ? this.#decideDelivery(id, pendingId, approval)
+          : this.#decide(id, pendingId, approval),
+      );
     }
   }
 
@@ -741,7 +978,7 @@ export class JobManager {
     } catch (err) {
       if (err instanceof ApprovalDeniedError && err.reason === "paused") {
         // Kill switch on: hold the owner's approval and use it when it is lifted.
-        this.#deferred.set(id, { pendingId, approval: decision });
+        this.#deferred.set(id, { kind: "continue", pendingId, approval: decision });
         // It may have been lifted while this was being denied.
         if (!this.#o.approvals.paused && !this.#paused && !this.#closed) this.#retryDeferred();
         return;
@@ -766,27 +1003,35 @@ export class JobManager {
     by: AuditActor = SYSTEM,
     onlyFrom?: readonly JobState[],
   ): Promise<Job> {
-    return this.#lock.run(id, async () => {
-      const job = await this.#o.jobs.get(id);
-      if (!job) throw new NoSuchJobError(id);
-      if (onlyFrom && !onlyFrom.includes(job.state))
-        throw new IllegalTransitionError(job.state, to);
-      assertTransition(job.state, to);
-      const updated = await this.#o.jobs.update(id, { ...patch, state: to });
-      await this.#o.audit.record({
-        actor: by,
-        action: "job.transition",
-        outcome: "info",
-        target: id,
-        data: { from: job.state, to },
-      });
-      if (this.#bus) {
-        this.#bus
-          .publish(jobStateTopic, { job_id: id, from: job.state, to })
-          .catch((e: unknown) => this.#report(e));
-      }
-      return updated;
+    return this.#lock.run(id, () => this.#applyTransition(id, to, patch, by, onlyFrom));
+  }
+
+  /** The transition itself. Callers hold the job's lock. */
+  async #applyTransition(
+    id: string,
+    to: JobState,
+    patch: JobPatch = {},
+    by: AuditActor = SYSTEM,
+    onlyFrom?: readonly JobState[],
+  ): Promise<Job> {
+    const job = await this.#o.jobs.get(id);
+    if (!job) throw new NoSuchJobError(id);
+    if (onlyFrom && !onlyFrom.includes(job.state)) throw new IllegalTransitionError(job.state, to);
+    assertTransition(job.state, to);
+    const updated = await this.#o.jobs.update(id, { ...patch, state: to });
+    await this.#o.audit.record({
+      actor: by,
+      action: "job.transition",
+      outcome: "info",
+      target: id,
+      data: { from: job.state, to },
     });
+    if (this.#bus) {
+      this.#bus
+        .publish(jobStateTopic, { job_id: id, from: job.state, to })
+        .catch((e: unknown) => this.#report(e));
+    }
+    return updated;
   }
 
   async #destroySandbox(id: string): Promise<void> {
@@ -859,6 +1104,24 @@ function overrunBeforeRun(job: Job): Overrun | null {
     return { limit: "max_tokens", used: job.tokens_total, allowed: tokens };
   }
   return null;
+}
+
+/** The delivery the owner approved, read back from the approved action only. */
+function approvedDelivery(params: Readonly<Record<string, unknown>>): {
+  mode: string | null;
+  delivery: Record<string, string>;
+} {
+  const mode = params.mode;
+  const raw = params.delivery;
+  if (mode !== null && typeof mode !== "string")
+    throw new DeliveryRefusedError("malformed approval");
+  if (typeof raw !== "object" || raw === null) throw new DeliveryRefusedError("malformed approval");
+  const delivery: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== "string") throw new DeliveryRefusedError("malformed approval");
+    delivery[k] = v;
+  }
+  return { mode, delivery };
 }
 
 function toRecord(s: Sandbox): NonNullable<Job["sandbox"]> {

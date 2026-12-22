@@ -67,4 +67,5 @@ Owner checks before M2 exit (the fake claude binary cannot prove these):
 - [ ] Real `claude` CLI accepts the prompt on stdin with `-p` and no prompt argument (`echo "say hi" | claude -p --output-format stream-json --verbose`). If not, switch `ClaudeCodeRunner` to `--input-format stream-json`.
 - [ ] A real run's stream-json lines parse with no `malformed` events (`init`, `assistant`, `user`, `result`).
 - [ ] In `acceptEdits` mode with no `--allowedTools`, a shell command the agent tries is denied and shows up in `permission_denials`.
+- [ ] M2 exit demo on a real project: three jobs in parallel on one repository (pack-swe, target the repository folder), each reviewed, approved on review and then in Approvals; all three land on the branch you had checked out, worktrees and `deskos/` branches gone afterwards. If you sign commits (`commit.gpgsign`), check the signing prompt does not block DeskOS's commit.
 - [ ] Windows: a workspace with `"jobs": { "test_command": ["pnpm", "test"] }` on a real project runs the tests after a job and the review screen shows the result (the `.cmd` route through `cmd.exe`). CI covers this with a generated `.cmd` file only.

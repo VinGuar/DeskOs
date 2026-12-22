@@ -1,9 +1,9 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 5)
 
 ## Status
-- Current milestone: M2. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05 pushed, CI pending. Next: M2-T06.
+- Current milestone: M2. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05 and M2-T06 pushed, CI pending. Next: the owner's M2 exit demo, then M2b.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 810 passed and 2 opt-in skipped locally on Windows (CI pending for the M2-T05 commit); Playwright e2e 10/10. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
+- Test summary: vitest 832 passed and 2 opt-in skipped locally on Windows (CI pending); Playwright e2e 11/11. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -36,10 +36,11 @@
 - Job queue (F1): state table, limits parking jobs with an approval request, restart recovery including a real killed process, kill switch, three real worktrees through the daemon: `packages/core/src/jobs/job-manager.test.ts`, `apps/daemon/src/jobs.test.ts`. Reads no longer make atomic writes fail on Windows: `packages/core/src/storage/atomic.test.ts`.
 - Queue and review UI (M2-T04): `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, Playwright `apps/web/e2e/queue.spec.ts`.
 - Post-run tests (M2-T05): `packages/core/src/jobs/test-run.test.ts`, the "post-run tests" suite in `job-manager.test.ts` (cwd, env allowlist, pass, fail, timeout, cannot start, cancel and kill switch mid-test, owner-only command), `packages/core/src/util/resolve-command.test.ts` (Windows lookup rules on every OS, a real `.cmd` on Windows), daemon routes and config, UI, e2e (default command passes, typed command fails with output).
+- Approve and delivery (M2-T06): `packages/pack-swe/src/delivery.test.ts` (real repos: fast-forward, target moved, conflict, work changed after approval, branch not checked out, owner's uncommitted edits, no hooks, no identity), the "approve and delivery" suite in `job-manager.test.ts` (asks first, binds prepared params, reject, failure, withdraw, kill switch, restart, lookalike request), `apps/daemon/src/jobs.test.ts` (three parallel jobs on one repository approved through the HTTP inbox all land on main: the M2 exit flow), UI and e2e.
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M2-T05: CI for the latest commit. See `docs/HANDOFF.md`.
+- M2-T05 and M2-T06: CI for the latest commit. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -65,7 +66,9 @@
 - Windows: renaming a folder while the watcher is reading a file inside fails once with EPERM. Inherent to Windows; reads are short.
 - Scheduler: a handler that ignores its AbortSignal holds its slot and marker until it returns (JS cannot kill a promise): low. Handlers must honor the signal; pack authors need to know.
 - Packs run in-process: module-level state in a pack is shared across workspaces. Authors must keep state inside `register`. Note for `docs/PACK_AUTHORING.md`: low.
-- ApprovalGate binds the action spec, not the `fn` passed to `execute`. Each act implementation must build `fn` from `approval.action` only; cover each in the bypass hunt as they land: medium.
+- ApprovalGate binds the action spec, not the `fn` passed to `execute`. Each act implementation must build `fn` from `approval.action` only; cover each in the bypass hunt as they land: medium. Covered so far: connector act (M1-T06), job continue (M2-T03), job delivery (M2-T06).
+- Delivery pins the work by commit id, but `deliver` merges the target branch in first when it moved, so what lands is the approved work plus the owner's own newer commits: by design, noted in DECISIONS.md.
+- Open PR delivery waits for the GitHub connector (M4-T01, M4-T06): spec deviation logged.
 - Enabling packs from the UI and editing workspaces are not exposed yet: packs come from `config.json`, changes need a daemon restart: low until M7 onboarding.
 - `VaultWatcher` is not started by the daemon yet, so notes edited outside DeskOS show up in search only after a restart: low until capture and recall (M5/M7).
 - No axe accessibility scan in e2e yet (SPEC 10.5 item 9): planned for M7-T04, the accessibility pass.
@@ -73,9 +76,9 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green on the M2-T05 commit (all six jobs), flip M2-T05 to `[x]`.
-2. M2-T06 approve path behind the gate, then the M2 exit demo.
-3. M2b Ask chat basics (SPEC F13, new, owner request).
+1. Confirm CI green on the latest commit (all six jobs), flip M2-T05 and M2-T06 to `[x]`.
+2. Owner: M2 exit demo and the real-machine checks in TESTING.md. M2 is complete only after that.
+3. M2b Ask chat basics (SPEC F13, owner request), starting with M2b-T01.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -89,7 +92,8 @@
 - Then: CI run 51139642322 green on `319a3ab` (M2-T01 to T03 done; a Windows-only race in the deferred approval path was found by CI and fixed with a deterministic test). Built M2-T04: job API, vocabulary route, ui-core client, queue and review views, e2e. Fixed the scratch provider counting a trailing line break as a line.
 - Then: M2-T04 green (run 51144118727). Built M2-T05: post-run test command (workspace default or owner-set per job), run in the sandbox after a successful agent run, result on the job and output tail in the log, Tests section on review, Windows `.cmd` route through `cmd.exe` with refused metacharacters. Found while building: Windows env names need case-insensitive lookup; a bare program name must never resolve from the sandbox folder.
 - Verified by: `pnpm check` (810 tests), coverage floors, `pnpm test:e2e` 10/10, `pnpm audit --audit-level high`, all on Windows.
-- Left off at: M2-T05 pushed, CI pending.
+- Then: M2-T05 CI green except macOS, which sat in GitHub's queue (run 51147801307); pushed M2-T06 on top for a fresh run. Built M2-T06: approve asks through the gate, provider `prepare` / `deliver`, pack-swe merge (fast-forward only, target merged in first when it moved, conflicts abort), hooks off for DeskOS git calls, Approval section on review.
+- Left off at: M2-T05 and M2-T06 pushed, CI pending.
 - Decisions: DECISIONS.md "Job state machine, limits, and recovery (M2-T03)" rewritten. No new external dependencies; `@deskos/pack-swe` added as a daemon dev dependency; vite 8.3.3 to 8.4.5.
 
 ### 2026-12-01 session 4 (continued)

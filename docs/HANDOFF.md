@@ -1,17 +1,18 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 5, after: M2-T05 post-run tests pushed, CI pending.
+Last updated: 2026-12-22, Claude Code session 5, after: M2-T06 approve and delivery pushed on top of M2-T05, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
-- Active task: M2-T05 post-run tests, all code pushed (see `git log`). Green locally on Windows: `pnpm check`, coverage floors, e2e 10/10, audit. Next step: check the CI run for the latest commit; when all six jobs are green, flip M2-T05 to `[x]` with the run id. Commit `1f3844f` (a docs-only message) accidentally holds an early half of M2-T05 from a parallel session; its CI run may fail, which is expected; judge by the newest commit.
-- M2-T04 done: run 51144118727 on `d6e43cd`, all six jobs green.
-- What M2-T05 added: `packages/core/src/jobs/test-run.ts` (`runTests`, never throws), `util/resolve-command.ts` (PATH/PATHEXT lookup, Windows `.cmd` via `cmd.exe` with refused metacharacters), `runProcess` `keep: "tail"` and `windowsVerbatimArguments`, `sandboxEnv` in `agents/agent-runner.ts`. Job record: `test_command` (owner-only override, `[]` = none), `test_run` (summary); log entries `test_started` / `test_finished` (output tail). `JobManager` options `testCommand`, `testTimeoutMs`, `testEnv`. Daemon: workspace config `jobs.test_command` / `jobs.test_timeout_ms`, `GET /workspaces/:ws/job-defaults`, `test_command` on create. UI: form field plus "Run no tests", Tests section on review. Design: DECISIONS.md "Post-run tests (M2-T05)".
-- Then: M2-T06 approve path (merge or PR) behind the gate, then M2 exit demo.
+- Active task: M2-T05 and M2-T06, all code pushed (see `git log`). Green locally on Windows: `pnpm check` (832 tests), coverage floors, e2e 11/11, audit. Next step: check the CI run for the newest commit; when all six jobs are green, flip both to `[x]` with the run id. M2-T05's own run 51147801307 was green except macOS, which never left GitHub's queue. Commit `1f3844f` holds half of M2-T05 from a parallel session; its red run is expected.
+- M2-T04 done: run 51144118727 on `d6e43cd`.
+- M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
+- M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".
+- Then: owner runs the M2 exit demo and the real-machine checks in TESTING.md (M2 completes after that). Meanwhile start M2b-T01.
 - Two other Claude sessions were open on this folder (one committed while this one was mid-task). Before committing, run `git status` and check that only your own files are staged.
 - After M2: new milestone M2b, Ask chat basics (SPEC F13, added 2026-12-22 at the owner's request; DECISIONS.md "Ask chat added to the spec (F13)"). Chat view plus a panel over any view, read and draft only, plus a job chat transcript.
-- Owner must run the four real-machine checks in TESTING.md before M2 exit (three real-CLI, one Windows `pnpm test` through a job).
+- Owner must run the five real-machine checks in TESTING.md before M2 exit (three real-CLI, the exit demo, one Windows `pnpm test` through a job).
 - macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
@@ -41,6 +42,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `packages/pack-hello`: throwaway test pack (vocabulary, panel, commands, note type, scheduled task, connector-gated approval act).
 - `packages/ui-core/src/shell/jobs.tsx`: queue and review views (incl. Tests section). `apps/daemon/src/job-routes.ts`: job API.
 - `packages/core/src/jobs/test-run.ts` and `util/resolve-command.ts`: post-run tests and safe program lookup (Windows `.cmd`).
+- `packages/pack-swe/src/worktree-provider.ts`: worktree create, diff, destroy, and delivery (`prepare`, `deliver`, `MERGE_MODE`).
 - `packages/core/src/jobs/`: `JobManager` (queue, limits, approvals to continue, restart recovery, kill switch), `job-states.ts` (transition table), `crash-child.fixture.ts` (child process for the kill test). `packages/core/src/agents/agent-runner.ts`: `ClaudeCodeRunner`.
 - `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".

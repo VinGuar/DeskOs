@@ -9,8 +9,11 @@ import { type WorktreeProviderOptions, WorktreeSandboxProvider } from "./worktre
 export {
   BRANCH_PREFIX,
   GitError,
+  MERGE_MODE,
+  MergeConflictError,
   parseNameStatus,
   parseNumstat,
+  WorkChangedError,
   type WorktreeProviderOptions,
   WorktreeSandboxProvider,
 } from "./worktree-provider.ts";
