@@ -11,5 +11,8 @@
   },
   "dependencies": {
     "@deskos/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@deskos/os-contract": "workspace:*"
   }
 }

@@ -114,17 +114,34 @@ importers:
         specifier: workspace:*
         version: link:../../testkit
 
+  packages/adapters/os-contract:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
+      vitest:
+        specifier: ^5.0.3
+        version: 5.0.3(@types/node@22.20.5)(@vitest/coverage-v8@5.0.3)(vite@8.4.5(@types/node@22.20.5)(yaml@2.9.1))
+
   packages/adapters/os-fake:
     dependencies:
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
+    devDependencies:
+      '@deskos/os-contract':
+        specifier: workspace:*
+        version: link:../os-contract
 
   packages/adapters/os-system:
     dependencies:
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
+    devDependencies:
+      '@deskos/os-contract':
+        specifier: workspace:*
+        version: link:../os-contract
 
   packages/core:
     dependencies:

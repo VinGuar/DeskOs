@@ -50,7 +50,7 @@ Exit: F13 AC met for notes, work items, and jobs.
 - [ ] M3-T02 `os-mac` adapter.
 - [ ] M3-T03 `os-windows` adapter.
 - [ ] M3-T04 `os-linux` best-effort adapter.
-- [ ] M3-T05 Adapter contract test suite run against every adapter.
+- [~] M3-T05 Adapter contract test suite run against every adapter.
 - [ ] M3-T06 Modes UI: create, edit, save current layout, hotkey binding.
 - [ ] M3-T07 Manual test checklist for real machines in `docs/TESTING.md`.
 Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (owner verifies).
