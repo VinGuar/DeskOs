@@ -7,7 +7,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
 - Active: CI for the newest commit covers M2-T05, M2-T06, and M2b-T01. Run 51150884043 (M2-T06 commit `4f9910c`) was green on ubuntu, Windows, e2e, gitleaks, audit; GitHub cancelled macOS in the queue. When all six jobs are green on the newest commit, flip M2-T05, M2-T06, M2b-T01 to `[x]` with the run id.
 - M2b-T01 (Ask chat engine): `packages/core/src/chat/` (`ChatModel`, `ClaudeCodeChatModel` with every tool off and fail-closed tool check, `ConversationStore` in `.deskos/chats/`, `ChatEngine`, prompt flattening with a random boundary). `FakeChatModel` in testkit. Workspace config `ai` (`enabled`, unset = off for employer; `chat_model`; `chat_timeout_ms`). `WorkspaceRuntime.chat`, routes in `apps/daemon/src/chat-routes.ts`, tests in `apps/daemon/src/chat.test.ts`. DECISIONS.md "Ask chat engine (M2b-T01)".
-- Next: make the job queue honor the AI switch (an employer workspace with AI off must not start agents, SPEC 9.8), then M2b-T02 context sources.
+- Job queue honors the AI switch (commit after `2c2c2d8`): employer workspaces need `"ai": { "enabled": true }` to run agents. Tell the owner before the M2 exit demo.
+- Next: M2b-T02 context sources.
 - M2-T04 done: run 51144118727 on `d6e43cd`.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
 - M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".
@@ -91,6 +92,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Do not poll job records from tests at high rate without the guarded read path: on Windows an open reader makes the atomic rename fail. Wait on `job.state` bus events.
 - ui-core tests count as `packages/ui-core` for the boundary check: no domain words even in test labels (use neutral words like "Workbench").
 - Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4).
+- `pnpm -s typecheck` can hide a failing package; run `pnpm typecheck` or `pnpm check` and read the exit code.
 - Windows: Node will not spawn `.cmd` / `.bat` without a shell (EINVAL). Use `resolveCommand` before `runProcess` for any owner-supplied program.
 
 ## Open questions for the owner

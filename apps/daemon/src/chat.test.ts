@@ -1,7 +1,7 @@
 /** M2b-T01: Ask over a real daemon: AI switch, streaming, workspace scope, delete. */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PackCatalog } from "@deskos/core";
+import { type AgentEvent, type AgentRunner, PackCatalog } from "@deskos/core";
 import { FakeChatModel, FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -38,6 +38,26 @@ function writeConfig(dir: string) {
   return configDir;
 }
 
+/** Never the real CLI: a job here finishes at once with no changes. */
+const quietRunner: AgentRunner = {
+  run: () =>
+    (async function* () {
+      yield {
+        kind: "finished",
+        at: new Date(0).toISOString(),
+        outcome: "success",
+        subtype: "success",
+        session_id: "s",
+        cost_usd: 0,
+        tokens: null,
+        turns: 1,
+        exit_code: 0,
+        result: "Nothing to do.",
+        errors: [],
+      } as AgentEvent;
+    })(),
+};
+
 async function start(configDir: string, model: FakeChatModel, keychain: FakeKeychain) {
   const daemon = await Daemon.start({
     configDir,
@@ -45,6 +65,7 @@ async function start(configDir: string, model: FakeChatModel, keychain: FakeKeyc
     catalog: new PackCatalog([]),
     port: 0,
     chatModel: model,
+    agentRunner: quietRunner,
   });
   let stopped = false;
   cleanups.push(() => (stopped ? undefined : daemon.stop(0)));
@@ -140,6 +161,15 @@ describe("Ask API: AI switch (F13 AC4)", () => {
       enabled: true,
       model: "haiku",
     });
+  });
+
+  it("an employer workspace with AI off starts no agent job either", async () => {
+    const { call } = await setup();
+    const job = { title: "T", instructions: "Do it", provider: "core.scratch" };
+    const refused = await call("POST", "/workspaces/job/jobs", job);
+    expect(refused).toMatchObject({ status: 409, json: { error: "ai_disabled" } });
+    expect((await call("GET", "/workspaces/job/jobs")).json.jobs).toEqual([]);
+    expect((await call("POST", "/workspaces/job-ai/jobs", job)).status).toBe(201);
   });
 
   it("rejects a bad ai block in config.json", async () => {

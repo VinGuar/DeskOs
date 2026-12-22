@@ -1,6 +1,8 @@
 import {
+  AiDisabledError,
   DeliveryRefusedError,
   IllegalTransitionError,
+  type Job,
   JobBusyError,
   NoSuchJobError,
   WorkspaceMismatchError,
@@ -90,19 +92,27 @@ export function registerJobRoutes(
       if (!w.sandboxProviders().some((p) => p.id === provider)) {
         return c.json({ error: "unknown_provider" }, 400);
       }
-      const job = await w.jobQueue.create(
-        {
-          title,
-          instructions,
-          provider,
-          source: "user",
-          ...(target === undefined ? {} : { target }),
-          ...(model === undefined ? {} : { model }),
-          ...(budget === undefined ? {} : { budget }),
-          ...(test_command === undefined ? {} : { test_command: [...test_command] }),
-        },
-        OWNER,
-      );
+      let job: Job;
+      try {
+        job = await w.jobQueue.create(
+          {
+            title,
+            instructions,
+            provider,
+            source: "user",
+            ...(target === undefined ? {} : { target }),
+            ...(model === undefined ? {} : { model }),
+            ...(budget === undefined ? {} : { budget }),
+            ...(test_command === undefined ? {} : { test_command: [...test_command] }),
+          },
+          OWNER,
+        );
+      } catch (err) {
+        if (err instanceof AiDisabledError) {
+          return c.json({ error: "ai_disabled", detail: err.message }, 409);
+        }
+        throw err;
+      }
       return c.json({ job }, 201);
     }),
   );
@@ -192,6 +202,9 @@ async function withJob(
         return c.json({ error: "illegal_transition", from: err.from, to: err.to }, 409);
       }
       if (err instanceof JobBusyError) return c.json({ error: "job_running" }, 409);
+      if (err instanceof AiDisabledError) {
+        return c.json({ error: "ai_disabled", detail: err.message }, 409);
+      }
       if (err instanceof DeliveryRefusedError) {
         return c.json({ error: "cannot_approve", detail: err.message }, 409);
       }

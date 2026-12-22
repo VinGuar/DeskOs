@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AiDisabledError } from "../ai-switch.ts";
 import type { AuditActor, AuditLog } from "../audit/audit-log.ts";
 import { type Clock, systemClock } from "../clock.ts";
 import { defineTopic, type EventBus, type Topic, type WorkspaceBus } from "../events/bus.ts";
@@ -35,17 +36,6 @@ export const chatDeletedTopic = defineTopic(
   "chat.deleted",
   z.object({ conversation_id: z.string() }),
 );
-
-/** The workspace's AI switch is off (SPEC 9.8). No model was called. */
-export class AiDisabledError extends Error {
-  readonly code = "ai_disabled";
-  constructor() {
-    super(
-      "AI is off for this workspace, so Ask sends nothing to a model. Turn AI on for this workspace to use it.",
-    );
-    this.name = "AiDisabledError";
-  }
-}
 
 export class InvalidQuestionError extends Error {
   constructor(message: string) {
@@ -137,7 +127,7 @@ export class ChatEngine {
     const enabled = this.#o.aiEnabled();
     return {
       enabled,
-      reason: enabled ? null : new AiDisabledError().message,
+      reason: enabled ? null : new AiDisabledError("Ask").message,
       to: this.#o.model.label,
       model: this.#o.modelName ?? null,
     };
@@ -176,7 +166,7 @@ export class ChatEngine {
         ...(input.conversationId ? { target: `chat:${input.conversationId}` } : {}),
         data: { reason: "ai_disabled" },
       });
-      throw new AiDisabledError();
+      throw new AiDisabledError("Ask");
     }
 
     // Claimed before the first await, so two questions cannot race into one conversation.

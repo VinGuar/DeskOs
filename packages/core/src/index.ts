@@ -12,6 +12,7 @@ export {
   SANDBOX_RULES,
   sandboxEnv,
 } from "./agents/agent-runner.ts";
+export { AiDisabledError } from "./ai-switch.ts";
 export {
   type ActionSpec,
   type ActionSpecInput,
@@ -57,7 +58,6 @@ export {
   connectorKindSchema,
 } from "./capabilities.ts";
 export {
-  AiDisabledError,
   type AskHandle,
   type AskInput,
   ChatBusyError,

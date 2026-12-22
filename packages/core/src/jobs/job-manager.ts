@@ -1,6 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { type AgentEvent, type AgentRunner, sandboxEnv } from "../agents/agent-runner.ts";
+import { AiDisabledError } from "../ai-switch.ts";
 import {
   type Approval,
   ApprovalDeniedError,
@@ -93,6 +94,12 @@ export interface JobManagerOptions {
   testTimeoutMs?: number;
   /** Environment the test command's allowlist is taken from. Default: this process's. */
   testEnv?: Readonly<Record<string, string | undefined>>;
+  /**
+   * The workspace's AI switch (SPEC 9.8), read before every agent run. Off:
+   * no job is created, resumed, or sent back, and a queued job does not start.
+   * Default: on.
+   */
+  aiEnabled?: () => boolean;
   onError?: (err: unknown) => void;
 }
 
@@ -190,6 +197,7 @@ export class JobManager {
     by: AuditActor = SYSTEM,
   ): Promise<Job> {
     this.#requireOpen();
+    await this.#requireAi(by, "create");
     if (input.test_command !== undefined && by.type !== "user") {
       // A command is code DeskOS runs. Features build jobs from ingested content (SPEC 9.4).
       throw new Error("only the owner can set a job's test command");
@@ -472,6 +480,7 @@ export class JobManager {
 
   /** Re-queue an interrupted job; it resumes its agent session. */
   async resume(id: string, by: AuditActor = SYSTEM): Promise<void> {
+    await this.#requireAi(by, "resume", id);
     await this.#transition(id, "queued", { next_prompt: CONTINUE_PROMPT, error: undefined }, by, [
       "interrupted",
     ]);
@@ -487,6 +496,7 @@ export class JobManager {
   /** From review: send the agent back with feedback, in the same session. */
   async requestChanges(id: string, feedback: string, by: AuditActor = SYSTEM): Promise<void> {
     if (feedback.trim().length === 0) throw new Error("feedback is required");
+    await this.#requireAi(by, "request_changes", id);
     const before = await this.#o.jobs.get(id);
     await this.#transition(
       id,
@@ -563,6 +573,23 @@ export class JobManager {
     await Promise.allSettled(running.map((a) => a.done));
   }
 
+  #aiEnabled(): boolean {
+    return this.#o.aiEnabled ? this.#o.aiEnabled() : true;
+  }
+
+  /** Refuses before anything changes when AI is off, and records the refusal. */
+  async #requireAi(by: AuditActor, step: string, id?: string): Promise<void> {
+    if (this.#aiEnabled()) return;
+    await this.#o.audit.record({
+      actor: by,
+      action: "job.refused",
+      outcome: "denied",
+      ...(id === undefined ? {} : { target: id }),
+      data: { reason: "ai_disabled", step },
+    });
+    throw new AiDisabledError("an agent job");
+  }
+
   #kick(): void {
     if (!this.#started || this.#paused || this.#closed) return;
     if (this.#kicking) {
@@ -630,6 +657,12 @@ export class JobManager {
       // Cancelled between reading the queue and launching it.
       if (err instanceof IllegalTransitionError) return;
       throw err;
+    }
+    if (!this.#aiEnabled()) {
+      // Queued before AI was turned off (config changed across a restart). Kept, not failed:
+      // the owner can resume it once AI is on.
+      await this.#transition(id, "interrupted", { error: new AiDisabledError("this job").message });
+      return;
     }
     const provider = job.provider ? this.#o.providers(job.provider) : undefined;
     try {

@@ -263,6 +263,7 @@ export class WorkspaceRuntime {
       onError,
       ...(config.jobs.test_command ? { testCommand: config.jobs.test_command } : {}),
       ...(config.jobs.test_timeout_ms ? { testTimeoutMs: config.jobs.test_timeout_ms } : {}),
+      aiEnabled: () => aiEnabled(config),
       ...withClock,
     });
     const chat = new ChatEngine({

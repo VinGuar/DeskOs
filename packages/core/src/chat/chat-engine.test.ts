@@ -2,10 +2,10 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { FakeChatModel, FakeClock, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
+import { AiDisabledError } from "../ai-switch.ts";
 import { AuditLog } from "../audit/audit-log.ts";
 import { type BusEvent, EventBus } from "../events/bus.ts";
 import {
-  AiDisabledError,
   ChatBusyError,
   ChatEngine,
   type ChatEngineOptions,

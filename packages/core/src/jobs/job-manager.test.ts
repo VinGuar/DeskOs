@@ -15,6 +15,7 @@ import {
   type AgentRunRequest,
   ClaudeCodeRunner,
 } from "../agents/agent-runner.ts";
+import { AiDisabledError } from "../ai-switch.ts";
 import { ApprovalGate } from "../approvals/approval-gate.ts";
 import { AuditLog } from "../audit/audit-log.ts";
 import type { Clock } from "../clock.ts";
@@ -110,6 +111,8 @@ interface SetupOptions {
   testCommand?: string[];
   testTimeoutMs?: number;
   testEnv?: Record<string, string | undefined>;
+  /** The workspace AI switch; flip `on` during a test. Default on. */
+  ai?: { on: boolean };
 }
 
 async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
@@ -165,6 +168,7 @@ async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
     ...(opts.testCommand ? { testCommand: opts.testCommand } : {}),
     ...(opts.testTimeoutMs ? { testTimeoutMs: opts.testTimeoutMs } : {}),
     ...(opts.testEnv ? { testEnv: opts.testEnv } : {}),
+    ...(opts.ai ? { aiEnabled: () => opts.ai?.on ?? true } : {}),
     onError: (e) => errors.push(e),
   });
   await manager.start(opts.startPaused ? { paused: true } : {});
@@ -1675,5 +1679,57 @@ describe("JobManager approve and delivery (M2-T06)", () => {
     await s.inbox.approve(real.id, { by: owner });
     await s.waitFor(job.id, "approved");
     expect(provider.delivered).toEqual([{ mode: "copy", token: "t1" }]);
+  });
+});
+
+describe("JobManager AI switch (SPEC 9.8)", () => {
+  it("creates nothing and starts no agent when AI is off", async () => {
+    const runner = new ScriptedRunner(ok);
+    const { manager, audit, create } = await setup(runner, { ai: { on: false } });
+    await expect(create()).rejects.toThrow(AiDisabledError);
+    await expect(create()).rejects.toThrow(/AI is off/);
+    expect(await manager.list()).toEqual([]);
+    expect(runner.requests).toHaveLength(0);
+    const refused = (await audit.read({ action: "job.refused" })).entries;
+    expect(refused).toHaveLength(2);
+    expect(refused[0]).toMatchObject({
+      outcome: "denied",
+      data: { reason: "ai_disabled", step: "create" },
+    });
+  });
+
+  it("a job queued before AI went off is kept as interrupted, then resumes once it is on", async () => {
+    const runner = new ScriptedRunner(ok);
+    const ai = { on: true };
+    const { manager, create, waitFor } = await setup(runner, { ai, startPaused: true });
+    const job = await create();
+    ai.on = false;
+    manager.unpause();
+    await waitFor(job.id, "interrupted");
+    expect((await manager.get(job.id))?.error).toMatch(/AI is off/);
+    expect(runner.requests).toHaveLength(0);
+    await expect(manager.resume(job.id, owner)).rejects.toThrow(AiDisabledError);
+    expect((await manager.get(job.id))?.state).toBe("interrupted");
+    ai.on = true;
+    await manager.resume(job.id, owner);
+    await waitFor(job.id, "review");
+    expect(runner.requests).toHaveLength(1);
+  });
+
+  it("does not send a job back for changes while AI is off", async () => {
+    const runner = new ScriptedRunner(ok);
+    const ai = { on: true };
+    const { manager, create, waitFor } = await setup(runner, { ai });
+    const job = await create();
+    await waitFor(job.id, "review");
+    ai.on = false;
+    await expect(manager.requestChanges(job.id, "More please", owner)).rejects.toThrow(
+      AiDisabledError,
+    );
+    expect((await manager.get(job.id))?.state).toBe("review");
+    expect(runner.requests).toHaveLength(1);
+    // Review actions that send nothing to a model still work.
+    await manager.reject(job.id, owner);
+    expect((await manager.get(job.id))?.state).toBe("rejected");
   });
 });
