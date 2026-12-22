@@ -1,7 +1,7 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 7)
 
 ## Status
-- Current milestone: M2 (code done; waits on the owner's exit demo and real-machine checks) and M2b. M2-T01 to M2-T06 and M2b-T01, M2b-T02 done (last CI run 51162811523). M2b-T03 code complete locally, CI pending.
+- Current milestone: M2 (code done; waits on the owner's exit demo and real-machine checks), M2b (all code done; CI green on every OS except macOS, which keeps getting cancelled by runner capacity), M3 (in progress: T01 and T05 committed, T06 halfway).
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 1009 passed and 2 opt-in skipped locally on Windows; Playwright e2e 11/11 in CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 92.2% statements, 87.3% branches. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%. Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
@@ -79,10 +79,10 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green (all six jobs) on the M2b-T03 commit, flip M2b-T03 to `[x]`.
-2. M2b-T04 UI: Chat view, panel (Ctrl/Cmd+J, palette "Ask"), streaming, citations, proposal buttons (accept, edit, dismiss; job opens the form), conversation list and delete.
-3. M2b-T05 job chat, M2b-T06 e2e and grounding evals.
-4. Owner: M2 exit demo and the real-machine checks in TESTING.md (M2 and the Ask CLI checks).
+1. Check the newest CI run. All six jobs green (incl. macOS): flip M2b-T03 to M2b-T06 and M3-T01 to `[x]` with the run id.
+2. Finish M3-T06: the Modes UI in `packages/ui-core/src/shell/modes.tsx` (see HANDOFF.md for the plan), e2e, docs.
+3. M3-T07 manual checklist, then M3-T02 to T04 adapters (need real machines for the final check).
+4. Owner: M2 exit demo, real-machine checks in TESTING.md, `pnpm eval` on the real model.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -90,6 +90,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-22 session 7 (continued)
+- Did: M2b-T04 Ask UI, M2b-T05 job chat, M2b-T06 grounding evals (`packages/evals`, `pnpm eval`) and the F13 AC e2e. M3-T01 layout resolver with fast-check properties. M3-T05 `@deskos/os-contract` suite, run on the fake and system adapters. M3-T06 part 1: `listWindows` on the adapter, `activateMode`, `captureLayout`, `ModeStore`, daemon `DeskModes` (hotkeys across workspaces, audit, `mode.activated`) and mode routes; part 2: client methods. The UI is not built yet.
+- Verified by: `pnpm check` green before each commit; daemon, core, and adapter suites (924 tests) after M3-T06 part 1. CI run 51173384579 on `ab64482`: five jobs green, macOS cancelled.
+- Left off at: M3-T06 UI (modes view, editor, palette entries, activation report).
+- Decisions: DECISIONS.md "Ask UI (M2b-T04)", "Job chat (M2b-T05)", "Ask grounding evals (M2b-T06)", "Layout resolver (M3-T01)", "OsAdapter contract suite (M3-T05)", "Modes (M3-T06)". New dev dependency: fast-check.
 
 ### 2026-12-22 session 7
 - Did: CI run 51157780623 failed on Windows from two test races (chat cancel before the first delta, job restart before the session id); fixed and run 51162811523 went green on all six jobs, so M2-T05, M2-T06, M2b-T01, M2b-T02 flipped to done. Then M2b-T03: proposal blocks in answers (note, work item, job form, reply draft into Approvals) that run only on the owner's accept, `Vault.createPlain`, `replyTarget` on context sources, secret redaction for everything Ask sends or stores, the 35-case injection corpus in testkit, chat bypass hunt. Redaction added to mutation testing.

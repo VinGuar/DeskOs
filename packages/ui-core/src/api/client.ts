@@ -244,6 +244,78 @@ export const noteViewSchema = z.looseObject({
 });
 export type NoteView = z.output<typeof noteViewSchema>;
 
+const zoneViewSchema = z.union([
+  z.string(),
+  z.looseObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
+]);
+export type ZoneView = z.output<typeof zoneViewSchema>;
+
+/** A mode as the daemon stores it (F2). The daemon validates; this only checks the shape. */
+export const modeSchema = z.looseObject({
+  id: z.string(),
+  name: z.string().optional(),
+  layout: z.array(
+    z.looseObject({
+      monitor: z.number(),
+      zone: zoneViewSchema,
+      open: z.array(z.record(z.string(), z.unknown())),
+    }),
+  ),
+  hotkey: z.string().optional(),
+});
+export type ModeView = z.output<typeof modeSchema>;
+
+export const hotkeyStateSchema = z.looseObject({
+  status: z.enum(["bound", "unsupported", "conflict", "failed"]),
+  message: z.string().optional(),
+});
+export type HotkeyStateView = z.output<typeof hotkeyStateSchema>;
+
+export const modeEntrySchema = z.looseObject({
+  mode: modeSchema,
+  source: z.enum(["config", "saved"]),
+  hotkey: hotkeyStateSchema.nullable(),
+});
+export type ModeEntryView = z.output<typeof modeEntrySchema>;
+
+export const deskSchema = z.looseObject({
+  platform: z.string(),
+  capabilities: z.record(z.string(), z.boolean()),
+});
+export type DeskView = z.output<typeof deskSchema>;
+
+export const activationSchema = z.looseObject({
+  modeId: z.string(),
+  status: z.enum(["opened", "partial", "unsupported", "failed"]),
+  message: z.string(),
+  notes: z.array(z.string()),
+  items: z.array(
+    z.looseObject({
+      entry: z.number(),
+      monitor: z.number(),
+      zone: z.string(),
+      target: z.string(),
+      status: z.enum(["opened", "unsupported", "failed"]),
+      message: z.string().optional(),
+    }),
+  ),
+});
+export type ActivationView = z.output<typeof activationSchema>;
+
+export const captureSchema = z.union([
+  z.looseObject({
+    status: z.literal("ok"),
+    mode: modeSchema,
+    captured: z.number(),
+    skipped: z.number(),
+  }),
+  z.looseObject({
+    status: z.enum(["unsupported", "failed", "empty"]),
+    message: z.string(),
+  }),
+]);
+export type CaptureView = z.output<typeof captureSchema>;
+
 /** The owner's changes to a proposal before accepting it. `null` clears a field. */
 export interface ProposalEditsInput {
   title?: string;
@@ -283,11 +355,14 @@ export type JobAction = "cancel" | "resume" | "discard" | "reject";
 export class DaemonError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
+  /** The daemon's explanation, when it gave one. */
+  readonly detail: string | undefined;
+  constructor(status: number, code: string, detail?: string) {
     super(`daemon request failed: ${status} ${code}`);
     this.name = "DaemonError";
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -618,6 +693,60 @@ export class DaemonClient {
     return r.note;
   }
 
+  async modes(workspaceId: string): Promise<{ modes: ModeEntryView[]; desk: DeskView }> {
+    return this.#call(
+      "GET",
+      `${ws(workspaceId)}/modes`,
+      z.object({ modes: z.array(modeEntrySchema), desk: deskSchema }),
+    );
+  }
+
+  /** Creates a mode, or replaces the saved mode `replaces` (which may rename it). */
+  async saveMode(workspaceId: string, mode: unknown, replaces?: string): Promise<ModeView> {
+    const r = await this.#call(
+      "POST",
+      `${ws(workspaceId)}/modes`,
+      z.object({ mode: modeSchema }),
+      replaces === undefined ? { mode } : { mode, replaces },
+    );
+    return r.mode;
+  }
+
+  async reorderModes(workspaceId: string, ids: string[]): Promise<ModeView[]> {
+    const r = await this.#call(
+      "PUT",
+      `${ws(workspaceId)}/modes/order`,
+      z.object({ modes: z.array(modeSchema) }),
+      { ids },
+    );
+    return r.modes;
+  }
+
+  async deleteMode(workspaceId: string, id: string): Promise<void> {
+    await this.#call("DELETE", mode(workspaceId, id), z.object({ deleted: z.string() }));
+  }
+
+  async activateMode(workspaceId: string, id: string): Promise<ActivationView> {
+    const r = await this.#call(
+      "POST",
+      `${mode(workspaceId, id)}/activate`,
+      z.object({ result: activationSchema }),
+      {},
+    );
+    return r.result;
+  }
+
+  /** A draft from the open windows. Nothing is saved. */
+  async captureMode(workspaceId: string, id: string, name?: string): Promise<CaptureView> {
+    const r = await this.#call(
+      "POST",
+      `${ws(workspaceId)}/modes/capture`,
+      z.object({ capture: captureSchema }),
+      name === undefined ? { id } : { id, name },
+    );
+    return r.capture;
+  }
+
   async automation(): Promise<boolean> {
     return (await this.#call("GET", "/api/automation", z.object({ paused: z.boolean() }))).paused;
   }
@@ -628,7 +757,7 @@ export class DaemonClient {
   }
 
   async #call<S extends z.ZodType>(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     schema: S,
     body?: unknown,
@@ -652,8 +781,12 @@ export class DaemonClient {
       json = null;
     }
     if (!res.ok) {
-      const code = (json as { error?: unknown } | null)?.error;
-      throw new DaemonError(res.status, typeof code === "string" ? code : "error");
+      const body = json as { error?: unknown; detail?: unknown } | null;
+      throw new DaemonError(
+        res.status,
+        typeof body?.error === "string" ? body.error : "error",
+        typeof body?.detail === "string" ? body.detail.slice(0, 2000) : undefined,
+      );
     }
     const parsed = schema.safeParse(json);
     if (!parsed.success) throw new DaemonError(res.status, "malformed");
@@ -663,6 +796,10 @@ export class DaemonClient {
 
 function ws(id: string): string {
   return `/api/workspaces/${encodeURIComponent(id)}`;
+}
+
+function mode(workspaceId: string, id: string): string {
+  return `${ws(workspaceId)}/modes/${encodeURIComponent(id)}`;
 }
 
 function job(workspaceId: string, jobId: string): string {
