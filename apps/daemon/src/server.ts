@@ -7,6 +7,7 @@ import { getRequestListener } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
+import { registerJobRoutes } from "./job-routes.ts";
 import {
   bearerToken,
   contentSecurityPolicy,
@@ -264,6 +265,7 @@ export class DaemonServer {
     api.get("/workspaces/:ws/panels", (c) =>
       this.#withWorkspace(c, (w) => c.json({ panels: w.packs.contributions(panelPoint) })),
     );
+    registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));
     api.post("/automation/pause", async (c) => {
       await this.#opts.automation.pause();

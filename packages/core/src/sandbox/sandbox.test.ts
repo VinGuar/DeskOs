@@ -8,6 +8,7 @@ import {
   ScratchSandboxProvider,
   sandboxDirName,
   sandboxProviderPoint,
+  splitLines,
 } from "./sandbox.ts";
 
 const cleanups: (() => void)[] = [];
@@ -60,6 +61,16 @@ describe("sandboxDirName", () => {
   });
 });
 
+describe("splitLines", () => {
+  it("counts lines the way a diff does", () => {
+    expect(splitLines("")).toEqual([]);
+    expect(splitLines("a")).toEqual(["a"]);
+    expect(splitLines("a\n")).toEqual(["a"]);
+    expect(splitLines("a\r\nb\r\n")).toEqual(["a", "b"]);
+    expect(splitLines("a\n\n")).toEqual(["a", ""]);
+  });
+});
+
 describe("ScratchSandboxProvider", () => {
   it("creates an empty folder, lists new files as added, and destroys it", async () => {
     const root = path.join(temp(), "sandboxes");
@@ -78,7 +89,17 @@ describe("ScratchSandboxProvider", () => {
       { path: "image.bin", status: "added", additions: null, deletions: null },
       { path: "notes/a.md", status: "added", additions: 2, deletions: 0 },
     ]);
-    expect(diff.patch).toContain("line two");
+    expect(diff.patch).toBe(
+      [
+        "--- /dev/null",
+        "+++ b/notes/a.md",
+        "@@ -0,0 +1,2 @@",
+        "+line one",
+        "+line two",
+        "\\ No newline at end of file",
+        "",
+      ].join("\n"),
+    );
     expect((await p.diff(box, { maxPatchBytes: 5 })).truncated).toBe(true);
     await p.destroy(box);
     await p.destroy(box);

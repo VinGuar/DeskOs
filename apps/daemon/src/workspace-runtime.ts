@@ -92,6 +92,7 @@ export class WorkspaceRuntime {
   /** Runs this workspace's jobs (F1): queue, sandboxes, agents, limits, recovery. */
   readonly jobQueue: JobManager;
   readonly #inbox: ApprovalInbox;
+  readonly #scratch: ScratchSandboxProvider;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
 
@@ -109,6 +110,7 @@ export class WorkspaceRuntime {
     index: NoteIndex;
     jobs: JobRepository;
     jobQueue: JobManager;
+    scratch: ScratchSandboxProvider;
     onError: (err: unknown) => void;
   }) {
     this.config = Object.freeze(parts.config);
@@ -124,6 +126,7 @@ export class WorkspaceRuntime {
     this.index = parts.index;
     this.jobs = parts.jobs;
     this.jobQueue = parts.jobQueue;
+    this.#scratch = parts.scratch;
     this.#onError = parts.onError;
   }
 
@@ -225,6 +228,7 @@ export class WorkspaceRuntime {
       index,
       jobs,
       jobQueue,
+      scratch,
       onError,
     });
     for (const id of config.packs) {
@@ -238,6 +242,16 @@ export class WorkspaceRuntime {
     // After the packs, so jobs that need a pack's sandbox provider find it.
     await jobQueue.start({ paused: opts.paused ?? false });
     return runtime;
+  }
+
+  /** Sandbox providers a job here can name: core's scratch folder and any from enabled packs. */
+  sandboxProviders(): { id: string; label: string }[] {
+    return [
+      { id: SCRATCH_PROVIDER_ID, label: this.#scratch.label },
+      ...this.packs
+        .contributions(sandboxProviderPoint)
+        .map((c) => ({ id: c.id, label: c.value.label })),
+    ];
   }
 
   pending(): PendingAction[] {

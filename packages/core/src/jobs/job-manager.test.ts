@@ -22,7 +22,7 @@ import { type Job, JobRepository, type JobState } from "../entities/jobs.ts";
 import { type BusEvent, EventBus } from "../events/bus.ts";
 import { type SandboxProvider, ScratchSandboxProvider } from "../sandbox/sandbox.ts";
 import { JsonlLog } from "../storage/jsonl-log.ts";
-import { CONTINUE_PROMPT, JobManager, raise } from "./job-manager.ts";
+import { CONTINUE_PROMPT, JobBusyError, JobManager, NoSuchJobError, raise } from "./job-manager.ts";
 import {
   assertTransition,
   canTransition,
@@ -98,6 +98,8 @@ interface SetupOptions {
   gateClock?: Clock;
   provider?: SandboxProvider;
   startPaused?: boolean;
+  /** Called after each audit entry is written. */
+  onAudit?: (action: string) => void;
 }
 
 async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
@@ -117,7 +119,15 @@ async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
     states.push(p.to);
     latest.set(p.job_id, p.to);
   });
-  const audit = new AuditLog({ internalDir, workspaceId: "w" });
+  const onAudit = opts.onAudit;
+  class HookedAudit extends AuditLog {
+    override async record(input: Parameters<AuditLog["record"]>[0]) {
+      const entry = await super.record(input);
+      onAudit?.(input.action);
+      return entry;
+    }
+  }
+  const audit = new HookedAudit({ internalDir, workspaceId: "w" });
   const approvals = new ApprovalGate({
     internalDir,
     workspaceId: "w",
@@ -637,6 +647,27 @@ describe("JobManager", () => {
     expect(runner.requests).toHaveLength(2);
   });
 
+  it("an approval denied just as the kill switch lifts is still used", async () => {
+    const runner = new ScriptedRunner([finished("max_budget", { cost_usd: 1 })], ok);
+    let lift = () => {};
+    const s = await setup(runner, {
+      // Lifts the kill switch after the denial is recorded, before the job manager sees it.
+      onAudit: (action) => {
+        if (action === "act.denied") lift();
+      },
+    });
+    lift = () => {
+      s.approvals.resume();
+      s.manager.unpause();
+    };
+    const job = await s.create("x", { max_cost_usd: 1 });
+    const pendingId = await s.parked(job.id);
+    s.approvals.pause();
+    await s.inbox.approve(pendingId, { by: owner });
+    await s.waitFor(job.id, "review");
+    expect(runner.requests).toHaveLength(2);
+  });
+
   it("an approval that expires while held by the kill switch moves the job to review", async () => {
     const clock = new FakeClock(Date.parse("2026-01-01T00:00:00Z"));
     const runner = new ScriptedRunner([finished("max_budget", { cost_usd: 1 })], ok);
@@ -1044,6 +1075,27 @@ describe("JobManager", () => {
     await s.manager.idle();
     expect(s.errors).toHaveLength(2);
     await expect(s.jobs.list()).rejects.toThrow();
+  });
+
+  it("diff shows the sandbox changes for review, never while the agent runs", async () => {
+    const runner = new ScriptedRunner((req) => {
+      writeFileSync(path.join(req.cwd, "out.md"), "one\ntwo\n");
+      return ok;
+    }, "hang");
+    const s = await setup(runner);
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    const diff = await s.manager.diff(job.id);
+    expect(diff?.files).toEqual([
+      expect.objectContaining({ path: "out.md", status: "added", additions: 2 }),
+    ]);
+    await s.manager.requestChanges(job.id, "More.", owner);
+    await s.waitFor(job.id, "running");
+    await expect(s.manager.diff(job.id)).rejects.toBeInstanceOf(JobBusyError);
+    await s.manager.cancel(job.id, owner);
+    expect(await s.manager.diff(job.id)).toBeNull();
+    await expect(s.manager.diff("nope")).rejects.toBeInstanceOf(NoSuchJobError);
+    await expect(s.manager.cancel("nope")).rejects.toBeInstanceOf(NoSuchJobError);
   });
 
   it("refuses a job id that is not a safe file name for its log", async () => {

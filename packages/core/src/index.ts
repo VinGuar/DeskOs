@@ -145,11 +145,13 @@ export {
 export {
   CONTINUE_PROMPT,
   DEFAULT_JOB_CONCURRENCY,
+  JobBusyError,
   type JobLogEntry,
   JobManager,
   type JobManagerOptions,
   jobStateTopic,
   MIN_RUN_BUDGET_USD,
+  NoSuchJobError,
   raise as raiseJobLimit,
 } from "./jobs/job-manager.ts";
 export {

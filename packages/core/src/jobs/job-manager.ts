@@ -19,7 +19,7 @@ import type {
   JobState,
 } from "../entities/jobs.ts";
 import { defineTopic, type EventBus, type WorkspaceBus } from "../events/bus.ts";
-import type { Sandbox, SandboxProvider } from "../sandbox/sandbox.ts";
+import type { Sandbox, SandboxDiff, SandboxProvider } from "../sandbox/sandbox.ts";
 import { JsonlLog } from "../storage/jsonl-log.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import { assertTransition, canTransition, IllegalTransitionError } from "./job-states.ts";
@@ -30,6 +30,21 @@ export const MIN_RUN_BUDGET_USD = 0.01;
 const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 const SYSTEM: AuditActor = Object.freeze({ type: "system", id: "job-manager" });
 export const CONTINUE_PROMPT = "Continue where you left off.";
+
+/** The job's agent is running; its sandbox cannot be read safely right now. */
+export class JobBusyError extends Error {
+  constructor(id: string) {
+    super(`job ${id} is running; try again when it stops`);
+    this.name = "JobBusyError";
+  }
+}
+
+export class NoSuchJobError extends Error {
+  constructor(id: string) {
+    super(`no such job: ${id}`);
+    this.name = "NoSuchJobError";
+  }
+}
 
 export const jobStateTopic = defineTopic(
   "job.state",
@@ -164,13 +179,34 @@ export class JobManager {
     return this.#o.jobs.get(id);
   }
 
+  /** Oldest first. Records that cannot be read are reported once and left out. */
   list(): Promise<Job[]> {
-    return this.#o.jobs.list();
+    return this.#o.jobs.list({}, this.#invalid);
   }
 
   /** The job's event log, oldest first. */
   async log(id: string): Promise<JobLogEntry[]> {
     return (await this.#logFor(id).read()).records;
+  }
+
+  /**
+   * What the job changed in its sandbox, for review. Null when it has no
+   * sandbox. Throws JobBusyError while its agent runs: a provider may need
+   * the sandbox to itself to compute a diff. Held under the job's lock, so no
+   * run starts while it is read.
+   */
+  async diff(id: string, opts: { maxPatchBytes?: number } = {}): Promise<SandboxDiff | null> {
+    return this.#lock.run(id, async () => {
+      const job = await this.#o.jobs.get(id);
+      if (!job) throw new NoSuchJobError(id);
+      if (this.#active.has(id)) throw new JobBusyError(id);
+      if (!job.sandbox) return null;
+      const provider = job.provider ? this.#o.providers(job.provider) : undefined;
+      if (!provider) throw new Error(`sandbox provider ${job.provider} is not loaded`);
+      return provider.diff(job.sandbox as Sandbox, {
+        maxPatchBytes: opts.maxPatchBytes ?? MAX_PATCH_BYTES,
+      });
+    });
   }
 
   /** Stops a job for good. A running agent is killed; the sandbox is destroyed. */
@@ -235,11 +271,15 @@ export class JobManager {
   unpause(): void {
     this.#paused = false;
     if (this.#closed) return;
+    this.#retryDeferred();
+    this.#kick();
+  }
+
+  #retryDeferred(): void {
     for (const [id, { pendingId, approval }] of [...this.#deferred]) {
       this.#deferred.delete(id);
       this.#track(this.#decide(id, pendingId, approval));
     }
-    this.#kick();
   }
 
   get paused(): boolean {
@@ -618,6 +658,8 @@ export class JobManager {
       if (err instanceof ApprovalDeniedError && err.reason === "paused") {
         // Kill switch on: hold the owner's approval and use it when it is lifted.
         this.#deferred.set(id, { pendingId, approval: decision });
+        // It may have been lifted while this was being denied.
+        if (!this.#o.approvals.paused && !this.#paused && !this.#closed) this.#retryDeferred();
         return;
       }
       if (err instanceof ApprovalDeniedError) {
@@ -642,7 +684,7 @@ export class JobManager {
   ): Promise<Job> {
     return this.#lock.run(id, async () => {
       const job = await this.#o.jobs.get(id);
-      if (!job) throw new Error(`no such job: ${id}`);
+      if (!job) throw new NoSuchJobError(id);
       if (onlyFrom && !onlyFrom.includes(job.state))
         throw new IllegalTransitionError(job.state, to);
       assertTransition(job.state, to);

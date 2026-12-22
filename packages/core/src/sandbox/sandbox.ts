@@ -145,10 +145,15 @@ export class ScratchSandboxProvider implements SandboxProvider {
     for (const rel of await listFiles(sandbox.path)) {
       const text = await readFile(path.join(sandbox.path, rel)).catch(() => null);
       const binary = text === null || text.includes(0);
-      const lines = binary ? null : text.toString("utf8").split("\n").length;
-      files.push({ path: rel, status: "added", additions: lines, deletions: binary ? null : 0 });
-      if (!binary && !truncated) {
-        const piece = `+++ ${rel}\n${text.toString("utf8")}\n`;
+      const lines = binary ? null : splitLines(text.toString("utf8"));
+      files.push({
+        path: rel,
+        status: "added",
+        additions: lines ? lines.length : null,
+        deletions: binary ? null : 0,
+      });
+      if (lines && !truncated) {
+        const piece = addedFilePatch(rel, lines, text?.toString("utf8") ?? "");
         if (Buffer.byteLength(patch + piece) > opts.maxPatchBytes) truncated = true;
         else patch += piece;
       }
@@ -159,6 +164,24 @@ export class ScratchSandboxProvider implements SandboxProvider {
   async destroy(sandbox: Sandbox): Promise<void> {
     await rm(sandbox.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+}
+
+/** Lines as a diff counts them: a trailing line break does not start another line. */
+export function splitLines(text: string): string[] {
+  if (text.length === 0) return [];
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/** A unified diff for a new file, so every provider's patch renders the same way. */
+function addedFilePatch(rel: string, lines: readonly string[], text: string): string {
+  let out = `--- /dev/null\n+++ b/${rel}\n`;
+  if (lines.length === 0) return out;
+  out += `@@ -0,0 +1,${lines.length} @@\n`;
+  for (const line of lines) out += `+${line}\n`;
+  if (!/\n$/.test(text)) out += "\\ No newline at end of file\n";
+  return out;
 }
 
 /** Files under dir, relative, `/` separated, sorted. Symlinks are listed, never followed. */
