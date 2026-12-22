@@ -74,6 +74,8 @@ export const jobSchema = z.looseObject({
   session_id: z.string().min(1).optional(),
   /** Prompt for the next run, when it is not the instructions (continue, request changes). */
   next_prompt: z.string().optional(),
+  /** What the owner said while the agent worked; given to it when the current run ends. */
+  pending_messages: z.array(z.string().min(1).max(20_000)).max(20).optional(),
   /** Summary of the most recent agent run. */
   last_run: z
     .object({

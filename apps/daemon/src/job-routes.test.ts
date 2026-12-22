@@ -198,6 +198,25 @@ describe("job routes", () => {
     expect((await s.call("GET", "/workspaces/a/jobs")).json.jobs).toEqual([]);
   });
 
+  it("say talks to the agent: in review it re-runs; when closed it is 409", async () => {
+    const s = await setup();
+    const id = (await s.create()).json.job.id;
+    await s.until("a", id, "review");
+    expect((await s.call("POST", `/workspaces/a/jobs/${id}/say`, { text: " " })).status).toBe(400);
+    const said = await s.call("POST", `/workspaces/a/jobs/${id}/say`, {
+      text: "Add a third line.",
+    });
+    expect(said).toMatchObject({ status: 200, json: { result: "sent" } });
+    await s.until("a", id, "review");
+    expect(s.runner.prompts).toEqual(["Write out.md", "Add a third line."]);
+    await s.call("POST", `/workspaces/a/jobs/${id}/reject`);
+    expect(await s.call("POST", `/workspaces/a/jobs/${id}/say`, { text: "hi" })).toMatchObject({
+      status: 409,
+      json: { error: "illegal_transition" },
+    });
+    expect((await s.call("POST", `/workspaces/b/jobs/${id}/say`, { text: "hi" })).status).toBe(404);
+  });
+
   it("request changes re-runs with the feedback; reject destroys; wrong states are 409", async () => {
     const s = await setup();
     const id = (await s.create()).json.job.id;

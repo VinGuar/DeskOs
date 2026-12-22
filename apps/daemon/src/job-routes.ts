@@ -44,6 +44,7 @@ export const createJobBody = z
   .strict();
 
 const feedbackBody = z.object({ feedback: z.string().trim().min(1).max(20_000) }).strict();
+const sayBody = z.object({ text: z.string().trim().min(1).max(20_000) }).strict();
 const approveBody = z.object({ mode: z.string().min(1).max(100).optional() }).strict();
 const emptyBody = z.object({}).strict();
 const logQuery = z.object({ limit: z.coerce.number().int().min(1).max(5000).default(1000) });
@@ -178,6 +179,16 @@ export function registerJobRoutes(
       if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
       await w.jobQueue.requestChanges(id, body.value.feedback, OWNER);
       return c.json({ job: await w.jobQueue.get(id) });
+    }),
+  );
+
+  // The job chat: talk to the agent. In review it sends it back; while it works, the message waits.
+  api.post("/workspaces/:ws/jobs/:id/say", (c) =>
+    withJob(c, withWorkspace, async (w, id) => {
+      const body = await readBody(c, sayBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      const result = await w.jobQueue.say(id, body.value.text, OWNER);
+      return c.json({ result, job: await w.jobQueue.get(id) });
     }),
   );
 }

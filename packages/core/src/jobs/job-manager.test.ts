@@ -599,6 +599,46 @@ describe("JobManager", () => {
     expect(s.errors.some((e) => String(e).includes("diff failed"))).toBe(true);
   });
 
+  it("the owner can talk to the agent while it works; it goes on with the message (job chat)", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const slow = (async function* () {
+      await gate;
+      yield* ok;
+    })();
+    const runner = new ScriptedRunner(slow, ok);
+    const s = await setup(runner);
+    const job = await s.create();
+    await s.waitFor(job.id, "running");
+    expect(await s.manager.say(job.id, "Also add a test.", owner)).toBe("queued");
+    expect(await s.manager.say(job.id, "And keep it short.", owner)).toBe("queued");
+    expect((await s.jobs.get(job.id))?.pending_messages).toHaveLength(2);
+    release();
+    // Back to work with both messages, in the same session, then review.
+    await expect.poll(() => runner.requests.length).toBe(2);
+    await s.waitFor(job.id, "review");
+    expect(runner.requests[1]).toMatchObject({
+      prompt: "Also add a test.\n\nAnd keep it short.",
+      resumeSessionId: "sess-1",
+    });
+    expect((await s.jobs.get(job.id))?.pending_messages).toBeUndefined();
+    expect(s.logged.filter((l) => l.entry.kind === "feedback").map((l) => l.entry.queued)).toEqual([
+      true,
+      true,
+    ]);
+    // In review, a message sends the agent back at once.
+    expect(await s.manager.say(job.id, "One more.", owner)).toBe("sent");
+    await expect.poll(() => runner.requests.length).toBe(3);
+    await s.waitFor(job.id, "review");
+    await s.manager.reject(job.id, owner);
+    await expect(s.manager.say(job.id, "hello", owner)).rejects.toBeInstanceOf(
+      IllegalTransitionError,
+    );
+    await expect(s.manager.say(job.id, "  ", owner)).rejects.toThrow(/message/);
+  });
+
   it("a turn limit parks the job", async () => {
     const s = await setup(new ScriptedRunner([finished("max_turns", { turns: 40 })]));
     const job = await s.create();

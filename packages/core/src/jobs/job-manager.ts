@@ -33,6 +33,8 @@ export const MIN_RUN_BUDGET_USD = 0.01;
 const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 const SYSTEM: AuditActor = Object.freeze({ type: "system", id: "job-manager" });
 export const CONTINUE_PROMPT = "Continue where you left off.";
+/** States where the agent is, or is about to be, at work: a message waits for the run to end. */
+const WORKING: readonly JobState[] = ["queued", "starting", "running", "needs_input"];
 
 /** The job's agent is running; its sandbox cannot be read safely right now. */
 export class JobBusyError extends Error {
@@ -526,6 +528,62 @@ export class JobManager {
     this.#kick();
   }
 
+  /**
+   * The owner talks to the agent (the job chat). In review it is the same as
+   * request changes. While the agent works, the message waits and the agent
+   * continues with it, in the same session, when the current run ends,
+   * instead of stopping for review. Returns which of the two happened.
+   */
+  async say(id: string, text: string, by: AuditActor = SYSTEM): Promise<"sent" | "queued"> {
+    const message = text.trim();
+    if (message.length === 0) throw new Error("a message is required");
+    const job = await this.#o.jobs.get(id);
+    if (!job) throw new NoSuchJobError(id);
+    if (job.state === "review") {
+      await this.requestChanges(id, message, by);
+      return "sent";
+    }
+    await this.#requireAi(by, "say", id);
+    await this.#lock.run(id, async () => {
+      const current = await this.#o.jobs.get(id);
+      if (!current) throw new NoSuchJobError(id);
+      if (!WORKING.includes(current.state)) {
+        throw new IllegalTransitionError(current.state, "running");
+      }
+      const pending = current.pending_messages ?? [];
+      if (pending.length >= 20) throw new Error("too many messages are waiting for the agent");
+      await this.#o.jobs.update(id, { pending_messages: [...pending, message] });
+    });
+    await this.#appendLog(id, this.#logFor(id), {
+      kind: "feedback",
+      at: iso(this.#clock.now()),
+      text: message,
+      queued: true,
+    });
+    await this.#o.audit.record({
+      actor: by,
+      action: "job.message_queued",
+      outcome: "ok",
+      target: id,
+    });
+    return "queued";
+  }
+
+  /** A run ended well: if the owner said something meanwhile, the agent goes on with it. */
+  async #continueWithMessages(id: string): Promise<void> {
+    const job = await this.#o.jobs.get(id);
+    const pending = job?.pending_messages ?? [];
+    if (job?.state !== "review" || pending.length === 0) return;
+    await this.#transition(
+      id,
+      "queued",
+      { next_prompt: pending.join("\n\n"), pending_messages: undefined },
+      SYSTEM,
+      ["review"],
+    );
+    this.#kick();
+  }
+
   /** From review: drop the work and the sandbox. */
   async reject(id: string, by: AuditActor = SYSTEM): Promise<void> {
     const before = await this.#o.jobs.get(id);
@@ -835,6 +893,7 @@ export class JobManager {
           );
         } else {
           await this.#transition(id, "review", { ...summary, ...filesChanged });
+          await this.#continueWithMessages(id);
         }
         return;
       }
