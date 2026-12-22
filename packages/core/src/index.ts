@@ -277,6 +277,31 @@ export {
   type TestRunResult,
 } from "./jobs/test-run.ts";
 export {
+  mapMonitor,
+  NoMonitorsError,
+  orderMonitors,
+  type ResolvedLayout,
+  type ResolveOptions,
+  resolveLayout,
+  zoneRect,
+} from "./modes/layout-resolver.ts";
+export {
+  type LayoutEntry,
+  layoutEntrySchema,
+  MAX_LAYOUT_MONITORS,
+  type Mode,
+  type ModeInput,
+  modeSchema,
+  type OpenEntry,
+  openEntrySchema,
+  toOpenTarget,
+  ZONE_NAMES,
+  ZONES,
+  type Zone,
+  type ZoneName,
+  zoneSchema,
+} from "./modes/mode.ts";
+export {
   type Disposable,
   failed,
   HOTKEY_MODIFIERS,

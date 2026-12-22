@@ -361,6 +361,15 @@
 - `pnpm eval` uses `ClaudeCodeChatModel` as shipped (default model `haiku`, `--model` to change), writes `docs/evals/<date>-ask-grounding.md` with the system prompt version (first 12 hex of the SHA-256 of `CHAT_SYSTEM_PROMPT`; change the prompt, rerun, record), and exits 1 below threshold. Not run in CI: it needs the owner's Claude login and costs money.
 - Alternatives: an LLM judge now (another model call per case; later, with M5-T07's harness); recorded raw refs (would not test that the engine sent the right source); running the engine without the daemon (would skip the real wiring the owner uses).
 
+## 2026-12-22: Layout resolver (M3-T01)
+- Mode schema (`packages/core/src/modes/mode.ts`) takes the SPEC 4.7 config shape: `id`, optional `name`, `layout` entries `{ monitor, zone, open[] }`, optional `hotkey` (checked with `parseHotkey`). `open` accepts the config's short forms (`{ app, path? }`, `{ app: "terminal", cwd }`, `{ url }`, `{ folder }`, `{ terminal }`, `{ deskos }`) and the adapter's `{ kind, ... }` form; `toOpenTarget` normalizes. URLs are http or https only, in both forms, so a mode (or later a pack's mode template) can never open `javascript:` or `file:` as a link. Paths stay as written (`~` included); expanding them is the adapter's job, since home folders are platform-specific.
+- Zones: 14 named zones as fractions (full, halves, quarters, thirds, two-thirds) plus a custom `{ x, y, width, height }` in fractions that must fit. `zoneRect` rounds each edge on its own, so zones that share an edge meet exactly (property tested), and the result is whole pixels inside the work area, at least 1 px.
+- Monitor order: primary first, then left to right, top to bottom, then id. The OS's listing order never changes the result (property tested).
+- Fitting a layout to the desk: layout monitor n goes to real monitor ((n - 1) mod count) and desktop floor((n - 1) / count). One screen spreads the layout over desktops 1, 2, 3 (F2: single monitor is the baseline path); two screens put layout monitor 3 on the first screen's second desktop. Desktops are set on every placement only when the layout needs more monitors than the desk has and the OS has virtual desktops; when everything fits, no desktop is set and nothing switches. Without virtual desktops the extra monitors' windows share a real one (they overlap). Every fitting is explained in `notes` for the owner. No monitors at all throws `NoMonitorsError` (the activation code decides what to show).
+- Placements keep the layout's order, then each entry's `open` order, which is what F2 AC1's exact ordered adapter calls rely on.
+- Property tests use `fast-check` (dev dependency of core): any desk of 1 to 6 monitors with random geometry and work areas, any layout of up to 12 entries over monitors 1 to 8, random named and custom zones. AC2 is covered by explicit snapshots of the SPEC 4.7 example on 1 (with and without desktops), 2, and 4 monitors.
+- Alternatives: filling extra monitors by tiling the real ones (surprising sizes, and F2 asks for desktops); mapping overflow to the last monitor (crowds one screen); sorting monitors by OS id (unstable across reboots on Windows).
+
 ## Spec deviations
 - 2026-12-22: F1 "approve (merge or open PR)": M2-T06 ships merge only. Open PR needs the GitHub connector's act tier, so it lands with M4-T01 and M4-T06 as a second delivery mode. See "Approve and delivery (M2-T06)".
 - 2026-12-22: SPEC 1.5 non-goal narrowed to allow Ask (F13), the owner's own-work chat. See the entry above.
@@ -387,6 +396,8 @@
 - `react`, `react-dom` (ui-core and web, ^19.3.1), `@types/react`, `@types/react-dom` (dev): SPEC 4.2 UI stack. `vite` (web dev, ^8.4.5, the copy vitest already uses; bumped from 8.3.3 on 2026-12-22 for GHSA-p4f5-76q4-ffq7, a critical dev server issue fixed in 8.3.7): UI build. `@playwright/test` (web dev, ^1.65.2): SPEC 10.1 e2e tier. Alternatives: see M1-T08 entry.
 
 - `@stryker-mutator/core`, `@stryker-mutator/vitest-runner` (root dev, ^10.1.1): SPEC 10.2 mutation testing. Supports vitest >= 2. Alternatives: none maintained for vitest.
+
+- `fast-check` (core dev, ^5.0.1, MIT, one dependency `pure-rand`, Node >= 22.12): property tests for the layout resolver (SPEC F2 tests, M3-T01). Alternatives: a hand-written seeded generator in testkit (no shrinking, so failures are hard to read); `jsverify` (unmaintained).
 
 ## Verified external facts (what, source, date verified)
 - Claude Code CLI, chat without tools (verified 2026-12-22 from https://code.claude.com/docs/en/cli-reference.md, https://code.claude.com/docs/en/headless.md, https://code.claude.com/docs/en/permissions.md, https://code.claude.com/docs/en/model-config, read verbatim):

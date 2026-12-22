@@ -46,7 +46,7 @@ Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and 
 Exit: F13 AC met for notes, work items, and jobs.
 
 ## M3: Modes (F2), OS adapters, hotkeys
-- [ ] M3-T01 Layout resolver (pure), monitor degradation, property tests.
+- [~] M3-T01 Layout resolver (pure), monitor degradation, property tests.
 - [ ] M3-T02 `os-mac` adapter.
 - [ ] M3-T03 `os-windows` adapter.
 - [ ] M3-T04 `os-linux` best-effort adapter.

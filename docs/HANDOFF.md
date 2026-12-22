@@ -1,5 +1,5 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 7, after: M2b-T05 and M2b-T06 pushed together; CI pending.
+Last updated: 2026-12-22, Claude Code session 7, after: M3-T01 committed locally (layout resolver); M2b run 51173384579 on `ab64482` queued.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
@@ -14,7 +14,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - CI: run 51157780623 failed on Windows from two test races; fixed in `fcb6b20` (chat cancel waits for the first `chat.delta`; job restart test waits for the session id). Run 51162811523 on `fcb6b20` all green.
 - M2b-T05 (job chat): `JobManager` publishes `job.log` per log entry and logs request-changes feedback as `{ kind: "feedback" }`. `packages/ui-core/src/shell/job-chat.tsx` (`JobTranscript`, `transcriptItems`, `replyMode`) on the review screen holds the reply box and Stop; the shell appends `job.log` entries live. Harness agent sleeps 3 s after its message. DECISIONS.md "Job chat (M2b-T05)".
 - M2b-T06: `packages/evals` (grounding cases, grader, runner over a real daemon, report, `pnpm eval`), CI test `packages/evals/src/ask-grounding.test.ts` with recorded answers, AC6 e2e over every view in `chat.spec.ts`. The owner has not run `pnpm eval` on the real model yet: ask them to (it uses their Claude login), then commit the report under `docs/evals/`. DECISIONS.md "Ask grounding evals (M2b-T06)".
-- After M2b: M3 (modes, OS adapters, hotkeys), starting with M3-T01 layout resolver (pure, property tests). Owner still owes the M2 exit demo and real-machine checks.
+- M3-T01 (layout resolver): `packages/core/src/modes/mode.ts` (mode schema, zones, `toOpenTarget`) and `modes/layout-resolver.ts` (`resolveLayout`, `orderMonitors`, `mapMonitor`, `zoneRect`), tests with `fast-check` properties. Committed after `ab64482`; push once run 51173384579 has a result. DECISIONS.md "Layout resolver (M3-T01)".
+- Next: M3-T05 contract suite shape and M3-T02..T04 adapters need real machines for the final check; M3-T06 Modes UI (workspace config `modes`, activation through `OsAdapter.openMode`, a `mode-template` extension point) can be built and tested with `os-fake`. Owner still owes the M2 exit demo and real-machine checks.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
 - M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".
 - Two other Claude sessions were open on this folder (one committed while this one was mid-task). Before committing, run `git status` and check that only your own files are staged.
