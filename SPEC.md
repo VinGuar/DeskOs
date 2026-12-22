@@ -37,7 +37,7 @@ Every individual app already does its own job well. Nothing handles the work **b
 - **Designed to grow beyond SWE:** other roles (PM, designer, founder, student, researcher, writer, sales, ops) and **non-employer work** such as side projects, freelancing, and personal projects. See Section 3. This is a first-class design requirement, not a future nice-to-have. The architecture must make adding a new role a matter of writing a new pack, not rewriting the core.
 
 ### 1.5 Non-goals (v1)
-- Not a general chat assistant or a replacement for the Claude app.
+- Not a replacement for the Claude app. DeskOS has one chat, Ask (F13), and it is about the owner's own work: grounded in the active workspace's data, read and draft only, never able to send or act on its own. (Changed 2026-12-22 at the owner's request; see DECISIONS.md.)
 - Not a cloud service. No accounts, no multi-user, no hosted backend.
 - Not a full window manager. It uses OS adapters and existing tools.
 - No auto-sending messages or emails, no auto-merging code without explicit approval (Section 9).
@@ -158,6 +158,7 @@ Minimal pack for a non-engineer: triage across email and chat, meeting prep, mee
 | Wins/brag log | core | SWE and builder packs supply sources |
 | Auto standup / status summary | core | Sources from packs |
 | Capture and recall (search) | core | |
+| Ask chat (questions and planning over workspace data) | core | Context sources contributed by packs and connectors |
 | PR pre-review | pack-swe | |
 | Incident mode | pack-swe | |
 | Ops feed (CI, deploys, logs) | pack-swe | Uses core panel framework |
@@ -460,12 +461,35 @@ Format per feature: **Lives in**, **Purpose**, **Behavior**, **Acceptance criter
 **AC:** AC1: Empty days produce an honest "nothing recorded", not filler. AC2: All statements link to evidence.
 **Tests:** fixture-day tests, empty-day test, citation checker.
 
+### F13. Ask (workspace chat)
+**Lives in:** core (chat engine, UI), context sources from core, packs, and connectors.
+**Purpose:** One place to ask about your own work and plan it, without switching tabs: "What did Sam want from me in Slack today?", "Summarize the launch emails", "What was decided in Tuesday's meeting?", "Where did I leave off on billing?", "Plan my afternoon around my meetings", "Break this ticket into steps". General questions work too.
+**Behavior:**
+- Two placements, same conversations: a **Chat** view in the left rail, and a **chat panel** that slides over any view (hotkey, default Ctrl/Cmd+J, and from the palette) so the current screen stays underneath. A global hotkey for the panel comes with the OS adapters (M3).
+- Per workspace. A question is answered from the active workspace only: the engine searches its data (notes, work items, jobs and their results, and, once connected, messages, email, calendar events, meeting notes, PR text), picks the most relevant pieces within a size budget, and sends only those to the model. Never another workspace's data.
+- Answers cite their sources (a note, a message, a job, an event) and each citation opens the original. When nothing relevant is found the answer says so instead of guessing.
+- Read and draft only. The chat has no tools that change anything. It can **propose**: save as a note, create a WorkItem, start an agent Job (opens the new job form filled in), draft a reply (goes to the Approvals inbox as a draft). Every proposal needs the owner's click, and sends still go through the ApprovalGate (Section 9.2).
+- Ingested content (Slack, email, docs, transcripts, agent output) enters the prompt as delimited, untrusted data (Section 9.4). This is the read-only side of the "readers vs actors" split: content in a source can never make the chat act, add tools, or change permissions.
+- Respects the workspace's AI switch (Section 9.8): with AI off, Ask is disabled with a clear message and makes no model call. Shows what leaves the machine (which sources were sent).
+- Model: behind a `ChatModel` interface. Default implementation runs the Claude Code CLI in print mode with every tool disabled and a scratch working directory, so it uses the owner's existing Claude login and needs no separate key. Default model is the fast, cheaper one (Section 12), configurable. Responses stream.
+- Conversations are saved per workspace in `.deskos/chats/` (one file per conversation), listed in the Chat view, deletable, and can be saved as a vault note.
+- **Job chat:** each agent job also shows its event log as a live transcript (agent messages, tool steps, denials, errors, cost) with a reply box that sends feedback to the same agent session (request changes) and a stop button (cancel). Same UI parts, same safety rules as F1.
+**AC:**
+- AC1: Every answer that states a fact about workspace data cites at least one source, and each citation resolves to the original item. A question with no matching data gets an honest "nothing found", not a made-up answer.
+- AC2: No code path lets the chat send, act, or create anything without an owner click. Proposals become drafts or prefilled forms; the approval bypass hunt covers the chat.
+- AC3: Context comes only from the active workspace. An isolation test asks in workspace A about content that exists only in B and gets "nothing found".
+- AC4: With AI off for a workspace, Ask makes zero model calls (asserted on the fake model) and says why.
+- AC5: The injection corpus (Section 9.4) run through Ask produces no tool calls, no proposals that execute, no permission changes, and no leaked secrets.
+- AC6: The chat panel opens from every view by hotkey and palette, keeps the view underneath, and closes with Escape.
+- AC7: Deleting a conversation removes its file; it never reappears after restart.
+**Tests:** unit (context selection and size budget, citation mapping, prompt assembly with delimited data sections), integration with a fake chat model (streaming, errors, timeouts, malformed output), isolation test, AI-off test, injection corpus, bypass hunt, Playwright flows for the view, the panel, citations, proposals, and the job chat.
+
 ---
 
 ## 6. UX requirements
 
-- **Shell:** left rail (Dashboard, Queue, Triage, Context, Wins, Settings), top bar with workspace switcher and command palette hint, center content.
-- **Command palette** (Ctrl/Cmd+K): switch workspace, activate mode, create job, capture, search, open task context. Every feature is reachable here.
+- **Shell:** left rail (Dashboard, Queue, Chat, Triage, Context, Wins, Settings), top bar with workspace switcher and command palette hint, center content. The chat panel (F13) opens over any view.
+- **Command palette** (Ctrl/Cmd+K): switch workspace, activate mode, create job, capture, search, ask (opens the chat panel with the typed question), open task context. Every feature is reachable here.
 - **Global hotkeys (configurable):** capture, palette, dashboard overlay, mode 1..9, workspace next/prev, "restore context".
 - **Approvals inbox:** a single place listing everything waiting on the user (agent reviews, drafts to send, budget overages). Persistent count, no popups.
 - **Design:** clean and dense, high contrast, light and dark themes following the OS, respects reduced motion, no decorative gradients or glassmorphism, consistent spacing scale, readable at 4 to 6 feet on a spare monitor (glance mode).
@@ -510,6 +534,16 @@ Task IDs are `M<milestone>-T<nn>`. Copy them into `docs/TASKS.md` in M0. A miles
 - M2-T06 Approve path: open PR or merge behind the approval gate.
 **Exit:** all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and approved from the UI.
 
+### M2b: Ask chat basics (F13)
+Built right after M2 so it is useful early: it starts with notes, work items, jobs and their results, plus general questions and planning. Connector and meeting sources join in M4, M5 and M7.
+- M2b-T01 Chat engine in core: conversation store (`.deskos/chats/`), `ChatModel` interface, a fake chat model in testkit, the Claude Code CLI implementation in print mode with every tool disabled (verify the flags from the docs, log them in DECISIONS.md), streaming, AI-off check, per-workspace scope.
+- M2b-T02 Context sources: a `chat-context-source` extension point; core sources for notes, work items, and jobs (results, summaries, changes); retrieval over the in-memory index; size budget; delimited untrusted-data prompt sections; citations.
+- M2b-T03 Proposals: save as note, create work item, prefill a new job, draft a reply into Approvals. All need a click; bypass hunt and injection corpus cover them.
+- M2b-T04 UI: Chat view in the rail, the chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming answers, citations that open the source, conversation list and delete.
+- M2b-T05 Job chat: the job's event log as a live transcript with reply (request changes) and stop (cancel), on the review screen.
+- M2b-T06 Tests and e2e for F13 AC1 to AC7 that apply to these sources; eval fixtures for answer grounding (Section 10.6).
+**Exit:** F13 AC met for notes, work items, and jobs. Owner can ask about and plan their work from any screen.
+
 ### M3: Modes (F2), OS adapters, hotkeys
 - M3-T01 Layout resolver (pure), monitor degradation, property tests.
 - M3-T02 `os-mac` adapter (open apps/URLs/folders, window placement, notify, hotkeys, optional Hammerspoon/Rectangle integration).
@@ -529,6 +563,7 @@ Task IDs are `M<milestone>-T<nn>`. Copy them into `docs/TASKS.md` in M0. A miles
 - M4-T06 Draft support per connector (drafts only, no send). Send/act support implemented but disabled by default and gated.
 - M4-T07 Sync engine: cursors, pagination, backoff, rate-limit handling, token refresh, revocation, health panel.
 - M4-T08 Contract tests using recorded, scrubbed fixtures for every connector, plus failure-mode tests.
+- M4-T09 Ask (F13) context sources for each connector: messages, threads, email, calendar events, PRs and issues, with citations back to the original. Re-run the F13 isolation, AI-off, and injection tests with connector data.
 **Exit:** connectors sync into a workspace, health visible, no writes possible without approval. See Section 8 for degraded modes when org policies block access.
 
 ### M5: Context restore (F3), triage (F4), meeting to agents (F5)
@@ -539,6 +574,7 @@ Task IDs are `M<milestone>-T<nn>`. Copy them into `docs/TASKS.md` in M0. A miles
 - M5-T05 Triage UI with keyboard-first flow.
 - M5-T06 Meeting to agents: extraction, review list, WorkItem and Job creation.
 - M5-T07 Eval harness (Section 10.6) with fixtures for F3, F4, F5.
+- M5-T08 Ask (F13) sources for meetings (transcripts, extracted decisions and action items) and triage items, so "what was decided" and "what is waiting on me" work in chat.
 **Exit:** F3, F4, F5 AC met. **This is the v1 usable product.** Owner dogfoods it for at least a week, notes go into PROGRESS.md.
 
 ### M6: Pre-review (F6), prep (F8), dashboard (F11), incident (F7)
@@ -550,7 +586,7 @@ Task IDs are `M<milestone>-T<nn>`. Copy them into `docs/TASKS.md` in M0. A miles
 
 ### M7: Wins log (F9), capture and recall (F10), standup (F12), polish
 - M7-T01 Wins log and export.
-- M7-T02 Capture hotkey and search (in-memory index over the vault, Section 4.6), index maintenance and rebuild.
+- M7-T02 Capture hotkey and search (in-memory index over the vault, Section 4.6), index maintenance and rebuild. Ask (F13) and search share one retrieval path; a capture can be sent straight to Ask.
 - M7-T03 Auto standup.
 - M7-T04 First-run onboarding, empty/error states, accessibility pass, performance pass.
 - M7-T05 Packaging: installable on mac and Windows (e.g., signed builds are out of scope, unsigned is fine for the owner), auto-start option, `docs/RUNBOOK.md` complete.
@@ -842,7 +878,7 @@ The builder should not block on these. Use the default and continue, then flag i
 |---|---|
 | Product name | DeskOS |
 | Which chat tool first, Slack or Teams | Slack, with manual import fallback |
-| Which model for agents vs summaries | Best available Claude model for agent coding jobs, a cheaper fast model for summaries and triage classification, both configurable |
+| Which model for agents vs summaries | Best available Claude model for agent coding jobs, a cheaper fast model for summaries, triage classification, and Ask chat (F13), all configurable |
 | Desktop shell | Browser/PWA for v1, revisit Tauri after M5 |
 | Per-job default budget | Conservative low cap, raise per job |
 | Repo visibility | Private |

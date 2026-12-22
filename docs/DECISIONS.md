@@ -269,7 +269,16 @@
 - Deferred within M2-T04: test results arrive with M2-T05, approve with M2-T06 (behind the gate), "open in editor" with the OS adapters in M3 (it needs a desktop action).
 - The scratch provider's patch is now a unified diff (`--- /dev/null`, `+++ b/<path>`, one hunk), so the review screen renders every provider the same way, and it counts lines like a diff does (a trailing line break is not another line).
 
+## 2026-12-22: Ask chat added to the spec (F13), owner request
+- The owner wants one chat inside DeskOS to ask about Slack, email, meetings, work, and notes, and to plan, without switching tabs. SPEC 1.5 said "not a general chat assistant"; changed to allow exactly one chat, Ask, scoped to the owner's own work. SPEC F13 has the behavior and AC.
+- Placement: both, owner's choice. A Chat view in the rail and a chat panel over any view (Ctrl/Cmd+J, palette "Ask"). Global hotkey for the panel with the OS adapters in M3.
+- Timing: builder's pick, owner delegated. A basic version right after M2 (new milestone M2b: notes, work items, jobs, general questions, planning), because it is useful before any connector exists and the agent runner, index, approvals, and audit it needs are already built. Connector sources join in M4-T09, meetings and triage in M5-T08, search shares retrieval with recall in M7-T02.
+- Safety stays the same as everywhere else: read and draft only, proposals need a click, sends go through the ApprovalGate, ingested content is delimited untrusted data, per-workspace scope, AI switch honored. Ask is the read-only reader in the SPEC 9.4 split between readers and actors.
+- Model: `ChatModel` interface; default runs the Claude Code CLI in print mode with every tool disabled, so it uses the owner's existing Claude login with no new key. Fast model by default (SPEC 12), configurable.
+- Also added: a job chat (the job's event log as a live transcript with reply and stop), answering the owner's earlier ask to see what the agent is doing (M2b-T05).
+
 ## Spec deviations
+- 2026-12-22: SPEC 1.5 non-goal narrowed to allow Ask (F13), the owner's own-work chat. See the entry above.
 - 2026-12-01: secrets are sealed in a per-workspace file with the key in the keychain, rather than each secret in the keychain (SPEC 9.6 wording; SPEC 4.2 allows it as the fallback). See "Connectors and secrets (M1-T06)".
 - 2026-11-05: added `docs/HANDOFF.md` beyond the SPEC 11.1 file list (see above).
 - 2026-10-07: Node floor 22, not 20 (see above).

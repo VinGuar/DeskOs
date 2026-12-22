@@ -8,6 +8,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Active task: M2-T04 queue UI and review screen, all code pushed (commit after `319a3ab`, see `git log`). Green locally: `pnpm check` (777 tests), coverage floors, e2e 9/9 three times, audit. Next step: check the CI run for the latest commit; when all six jobs are green, flip M2-T04 to `[x]` with the run id. If a job fails, read annotations (see "Watching CI").
 - What M2-T04 added: daemon routes `apps/daemon/src/job-routes.ts` plus `/vocabulary` in `server.ts`; ui-core client methods in `api/client.ts`; `shell/jobs.tsx` (QueueView, JobReview, DiffView, helpers); App wiring (Queue tab, live `job.*`, palette "New job"); CSS; e2e `apps/web/e2e/queue.spec.ts`, harness runs fake claude. Design: DECISIONS.md "Queue and review API (M2-T04)".
 - Then: M2-T05 post-run test command in the sandbox (results shown on the review screen), M2-T06 approve path (merge or PR) behind the gate, then M2 exit demo.
+- After M2: new milestone M2b, Ask chat basics (SPEC F13, added 2026-12-22 at the owner's request; DECISIONS.md "Ask chat added to the spec (F13)"). Chat view plus a panel over any view, read and draft only, plus a job chat transcript.
 - Owner must run the three real-CLI checks in TESTING.md before M2 exit.
 - macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.

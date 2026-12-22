@@ -36,6 +36,15 @@ Exit: UI shows an empty dashboard with working workspace switching, approvals in
 - [ ] M2-T06 Approve path: open PR or merge behind the approval gate.
 Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and approved from the UI.
 
+## M2b: Ask chat basics (F13)
+- [ ] M2b-T01 Chat engine in core: conversation store, `ChatModel` interface, fake chat model, Claude Code CLI print mode with every tool disabled (verify flags), streaming, AI-off check, workspace scope.
+- [ ] M2b-T02 Context sources: `chat-context-source` extension point, core sources (notes, work items, jobs), retrieval, size budget, delimited untrusted data, citations.
+- [ ] M2b-T03 Proposals (note, work item, prefilled job, reply draft into Approvals), all needing a click; bypass hunt and injection corpus.
+- [ ] M2b-T04 UI: Chat view, chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming, citations, conversation list and delete.
+- [ ] M2b-T05 Job chat: live transcript of a job's events with reply (request changes) and stop (cancel).
+- [ ] M2b-T06 Tests and e2e for F13 AC; eval fixtures for grounding.
+Exit: F13 AC met for notes, work items, and jobs.
+
 ## M3: Modes (F2), OS adapters, hotkeys
 - [ ] M3-T01 Layout resolver (pure), monitor degradation, property tests.
 - [ ] M3-T02 `os-mac` adapter.
@@ -55,6 +64,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 - [ ] M4-T06 Draft support per connector. Send/act implemented but disabled by default and gated.
 - [ ] M4-T07 Sync engine: cursors, pagination, backoff, rate limits, token refresh, revocation, health panel.
 - [ ] M4-T08 Contract tests with recorded, scrubbed fixtures for every connector, plus failure modes.
+- [ ] M4-T09 Ask (F13) context sources for each connector, with citations; re-run F13 isolation, AI-off, injection tests.
 Exit: connectors sync into a workspace, health visible, no writes possible without approval.
 
 ## M5: Context restore (F3), triage (F4), meeting to agents (F5)
@@ -65,6 +75,7 @@ Exit: connectors sync into a workspace, health visible, no writes possible witho
 - [ ] M5-T05 Triage UI with keyboard-first flow.
 - [ ] M5-T06 Meeting to agents: extraction, review list, WorkItem and Job creation.
 - [ ] M5-T07 Eval harness with fixtures for F3, F4, F5.
+- [ ] M5-T08 Ask (F13) sources for meetings (transcripts, decisions, action items) and triage items.
 Exit: F3, F4, F5 AC met. v1 usable product. Owner dogfoods for a week.
 
 ## M6: Pre-review (F6), prep (F8), dashboard (F11), incident (F7)
@@ -76,7 +87,7 @@ Exit: F6, F7, F8, F11 AC met.
 
 ## M7: Wins log (F9), capture and recall (F10), standup (F12), polish
 - [ ] M7-T01 Wins log and export.
-- [ ] M7-T02 Capture hotkey and search, index maintenance and rebuild.
+- [ ] M7-T02 Capture hotkey and search, index maintenance and rebuild. Ask (F13) and search share one retrieval path; a capture can go straight to Ask.
 - [ ] M7-T03 Auto standup.
 - [ ] M7-T04 First-run onboarding, empty/error states, accessibility pass, performance pass.
 - [ ] M7-T05 Packaging for mac and Windows, auto-start option, `docs/RUNBOOK.md` complete.

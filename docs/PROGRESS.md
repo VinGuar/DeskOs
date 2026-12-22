@@ -72,6 +72,7 @@
 1. Confirm CI green on the M2-T04 commit (all six jobs), flip M2-T04 to `[x]`.
 2. M2-T05 post-run test command.
 3. M2-T06 approve path behind the gate, then the M2 exit demo.
+4. M2b Ask chat basics (SPEC F13, new, owner request).
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
