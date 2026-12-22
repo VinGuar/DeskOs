@@ -9,11 +9,9 @@ import {
   type JobLogEntryView,
   type JobView,
   jobLogEntrySchema,
-  type NewJobInput,
   type NoteView,
   type PanelView,
   type PendingActionView,
-  type SandboxProviderView,
   type Vocabulary,
   type WorkspaceSummary,
 } from "../api/client.ts";
@@ -29,15 +27,9 @@ import {
   NoteSourceView,
   useChat,
 } from "./chat.tsx";
-import {
-  type DiffState,
-  isActive,
-  type JobPrefill,
-  JobReview,
-  jobLabels,
-  QueueView,
-} from "./jobs.tsx";
-import { ApprovalsList, AuditTable, CommandPaletteView, PanelGrid } from "./views.tsx";
+import { HomeView } from "./home.tsx";
+import { type DiffState, isActive, JobReview, jobLabels, QueueView, stateLabel } from "./jobs.tsx";
+import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
 
 /** Views in the header. */
 export type NavView = "dashboard" | "queue" | "chat" | "approvals" | "audit";
@@ -79,18 +71,15 @@ export interface AppProps {
     paused: boolean;
     paletteOpen: boolean;
     jobs: JobView[];
-    providers: SandboxProviderView[];
     vocabulary: Vocabulary;
     review: ReviewState;
-    newJobOpen: boolean;
     chat: Partial<ChatState>;
     chatPanelOpen: boolean;
-    jobPrefill: JobPrefill;
   }>;
 }
 
 const VIEW_LABELS: Record<NavView, string> = {
-  dashboard: "Dashboard",
+  dashboard: "Home",
   queue: "Queue",
   chat: "Chat",
   approvals: "Approvals",
@@ -118,15 +107,11 @@ export function App(props: AppProps): ReactNode {
   const [theme, setTheme] = useState<Theme>(() => readTheme(storage));
   const [streamStatus, setStreamStatus] = useState<StreamStatus>(stream?.status ?? "closed");
   const [jobs, setJobs] = useState<JobView[]>(init.jobs ?? []);
-  const [providers, setProviders] = useState<SandboxProviderView[]>(init.providers ?? []);
   const [vocabulary, setVocabulary] = useState<Vocabulary | null>(init.vocabulary ?? null);
-  const [defaultTests, setDefaultTests] = useState<string[] | null>(null);
   const [review, setReview] = useState<ReviewState | null>(init.review ?? null);
-  const [newJobOpen, setNewJobOpen] = useState(init.newJobOpen ?? false);
   // The open job, read by the live-update handler without resubscribing.
   const openJob = useRef<string | null>(init.review?.job.id ?? null);
   const [chatPanelOpen, setChatPanelOpen] = useState(init.chatPanelOpen ?? false);
-  const [jobPrefill, setJobPrefill] = useState<JobPrefill | null>(init.jobPrefill ?? null);
   const [source, setSource] = useState<{ note: NoteView | null; error: string | null }>({
     note: null,
     error: null,
@@ -173,6 +158,15 @@ export function App(props: AppProps): ReactNode {
   );
 
   const loadJobs = useCallback((ws: string) => client.jobs(ws).then(setJobs, fail), [client, fail]);
+
+  // A started job's card in the assistant shows where it stands now.
+  const jobStatus = useCallback(
+    (id: string) => {
+      const j = jobs.find((x) => x.id === id);
+      return j ? `${stateLabel(j.state)}.` : null;
+    },
+    [jobs],
+  );
 
   const loadReview = useCallback(
     async (ws: string, id: string) => {
@@ -287,18 +281,6 @@ export function App(props: AppProps): ReactNode {
     [client, current, openTarget],
   );
 
-  const prefillJob = useCallback(
-    (p: { title: string; instructions: string }) => {
-      setJobPrefill((old) => ({ ...p, seq: (old?.seq ?? 0) + 1 }));
-      openReview(null);
-      setNewJobOpen(true);
-      setView("queue");
-      // Through the toggle, so focus and the open flag stay in step.
-      toggleChatPanel(false);
-    },
-    [openReview, toggleChatPanel],
-  );
-
   // The panel's question box takes focus when it opens.
   useEffect(() => {
     if (chatPanelOpen) composer.current?.focus();
@@ -323,9 +305,7 @@ export function App(props: AppProps): ReactNode {
     void loadPanels(current);
     void loadPending(current);
     void loadJobs(current);
-    void client.sandboxProviders(current).then(setProviders, fail);
     void client.vocabulary(current).then(setVocabulary, fail);
-    void client.jobDefaults(current).then((d) => setDefaultTests(d.test_command), fail);
     if (!stream) return;
     return stream.subscribe(current, LIVE_TOPICS, (event) => {
       if (event.topic.startsWith("approval.")) void loadPending(current);
@@ -359,7 +339,6 @@ export function App(props: AppProps): ReactNode {
     shownWorkspace.current = current;
     openJob.current = null;
     setReview(null);
-    setJobPrefill(null);
     setView((v) => (v === "source" ? "dashboard" : v));
   }, [current]);
 
@@ -396,24 +375,6 @@ export function App(props: AppProps): ReactNode {
       }
     },
     [client, current, fail, loadPending],
-  );
-
-  const createJob = useCallback(
-    async (input: NewJobInput) => {
-      if (current === null) return;
-      setBusy("new-job");
-      try {
-        const job = await client.createJob(current, input);
-        setNewJobOpen(false);
-        await loadJobs(current);
-        openReview(job.id);
-      } catch (err) {
-        fail(err);
-      } finally {
-        setBusy(null);
-      }
-    },
-    [client, current, fail, loadJobs, openReview],
   );
 
   const actOnJob = useCallback(
@@ -456,16 +417,6 @@ export function App(props: AppProps): ReactNode {
       run: () => setView(v),
     }));
     list.push({
-      id: "job.new",
-      title: `New ${jobLabels(vocabulary).job.singular.toLowerCase()}`,
-      keywords: ["job", "agent", "queue"],
-      run: () => {
-        openReview(null);
-        setNewJobOpen(true);
-        setView("queue");
-      },
-    });
-    list.push({
       id: "chat.panel",
       title: "Ask",
       hint: "Ctrl J",
@@ -490,7 +441,7 @@ export function App(props: AppProps): ReactNode {
       list.push({ id: `theme.${t}`, title: `Theme: ${t}`, run: () => chooseTheme(t) });
     }
     return list;
-  }, [workspaces, paused, togglePause, chooseTheme, vocabulary, openReview, toggleChatPanel]);
+  }, [workspaces, paused, togglePause, chooseTheme, toggleChatPanel]);
 
   const shown = useMemo(() => {
     const found = filterCommands(commands, palette.query);
@@ -622,7 +573,22 @@ export function App(props: AppProps): ReactNode {
         ) : currentWorkspace === null ? (
           <p className="dk-muted">Loading…</p>
         ) : view === "dashboard" ? (
-          <PanelGrid panels={panels} workspaceId={currentWorkspace.id} registry={registry} />
+          <HomeView
+            chat={chat}
+            labels={chatLabels(vocabulary)}
+            jobLabels={jobLabels(vocabulary)}
+            jobs={jobs}
+            panels={panels}
+            workspaceId={currentWorkspace.id}
+            registry={registry}
+            jobStatus={jobStatus}
+            onOpenJob={(id) => {
+              openReview(id);
+              setView("queue");
+            }}
+            onOpenSource={(src) => void openSource(src)}
+            onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
+          />
         ) : view === "queue" && review !== null ? (
           <JobReview
             job={review.job}
@@ -635,10 +601,8 @@ export function App(props: AppProps): ReactNode {
             onAction={(action: JobAction) =>
               void actOnJob(review.job.id, (ws) => client.jobAction(ws, review.job.id, action))
             }
-            onRequestChanges={(feedback) =>
-              void actOnJob(review.job.id, (ws) =>
-                client.requestChanges(ws, review.job.id, feedback),
-              )
+            onMessage={(text) =>
+              void actOnJob(review.job.id, (ws) => client.sayToJob(ws, review.job.id, text))
             }
             modes={review.modes ?? []}
             onApprove={(mode) =>
@@ -647,25 +611,14 @@ export function App(props: AppProps): ReactNode {
             onOpenApprovals={() => setView("approvals")}
           />
         ) : view === "queue" ? (
-          <QueueView
-            jobs={jobs}
-            providers={providers}
-            defaultTestCommand={defaultTests}
-            labels={jobLabels(vocabulary)}
-            creating={busy === "new-job"}
-            newJobOpen={newJobOpen}
-            onNewJobToggle={setNewJobOpen}
-            onCreate={(input) => void createJob(input)}
-            onOpen={openReview}
-            prefill={jobPrefill}
-          />
+          <QueueView jobs={jobs} labels={jobLabels(vocabulary)} onOpen={openReview} />
         ) : view === "chat" ? (
           <ChatView
             chat={chat}
             labels={chatLabels(vocabulary)}
             onOpenSource={(src) => void openSource(src)}
             onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
-            onPrefillJob={prefillJob}
+            jobStatus={jobStatus}
           />
         ) : view === "source" ? (
           <NoteSourceView
@@ -696,7 +649,7 @@ export function App(props: AppProps): ReactNode {
           composerRef={composer}
           onOpenSource={(src) => void openSource(src)}
           onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
-          onPrefillJob={prefillJob}
+          jobStatus={jobStatus}
           onClose={() => toggleChatPanel(false)}
           onOpenView={() => {
             toggleChatPanel(false);

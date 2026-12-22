@@ -6,6 +6,7 @@
 - Test summary: vitest 1009 passed and 2 opt-in skipped locally on Windows; Playwright e2e 11/11 in CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 92.2% statements, 87.3% branches. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%. Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
+- Home assistant (owner's request): "Make this a job" checkbox, one-click Start of a fully written job card, job chat that takes messages while the agent works, Queue form removed: `packages/core/src/chat/chat-proposals.test.ts` ("Make this a job"), `packages/core/src/jobs/job-manager.test.ts` (talk while it works), `apps/daemon/src/chat-safety.test.ts`, `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/home.test.tsx`, Playwright `apps/web/e2e/home.spec.ts`. Local: vitest 1136 passed, 2 skipped; e2e 16/16.
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
 - Fake claude binary with 8 presets, each spawned as a real process: `packages/testkit/src/fake-claude/fake-claude.test.ts`.
 - FakeClock, fixture loader (CRLF normalization, path escape refusal): their `*.test.ts` files.

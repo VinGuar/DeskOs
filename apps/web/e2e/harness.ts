@@ -66,6 +66,15 @@ writeFileSync(
 const chatModel = new FakeChatModel((req) => {
   const question = req.messages.at(-1)?.content ?? "";
   const ref = req.data?.find((d) => d.relevance === "match")?.ref;
+  // "Make this a job" checked: one job card, filled in from the request.
+  if (req.system.includes("they want this request done by an agent")) {
+    return {
+      deltas: [
+        "An agent will count the harvest and write it down.\n",
+        `::: proposal job\ntitle: Count the harvest\n---\nWrite the counts to harvest.md. ${question}\n:::\n`,
+      ],
+    };
+  }
   if (/take your time/i.test(question)) {
     return { deltas: ["Thinking ", "it over"], end: "hang" };
   }

@@ -206,97 +206,20 @@ function formatLimitValue(limit: string, value: number | null): string {
   return String(value);
 }
 
-function optionalNumber(text: string): number | undefined | "invalid" {
-  const t = text.trim();
-  if (t.length === 0) return undefined;
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? n : "invalid";
-}
-
-/** Builds the create request from the form, or says what is wrong. */
-export function newJobFromForm(form: {
-  title: string;
-  instructions: string;
-  provider: string;
-  target: string;
-  cost: string;
-  minutes: string;
-  files: string;
-  /** Empty: the workspace default. */
-  tests?: string;
-  noTests?: boolean;
-}): { ok: true; input: NewJobInput } | { ok: false; error: string } {
-  const title = form.title.trim();
-  const instructions = form.instructions.trim();
-  if (!title) return { ok: false, error: "Give it a title." };
-  if (!instructions) return { ok: false, error: "Say what the agent should do." };
-  if (!form.provider) return { ok: false, error: "Pick where it works." };
-  const cost = optionalNumber(form.cost);
-  const minutes = optionalNumber(form.minutes);
-  const files = optionalNumber(form.files);
-  if (cost === "invalid" || minutes === "invalid" || files === "invalid") {
-    return { ok: false, error: "Limits must be positive numbers." };
-  }
-  if (files !== undefined && !Number.isInteger(files)) {
-    return { ok: false, error: "The file limit must be a whole number." };
-  }
-  const budget: NonNullable<NewJobInput["budget"]> = {
-    ...(cost === undefined ? {} : { max_cost_usd: cost }),
-    ...(minutes === undefined ? {} : { max_wall_ms: Math.round(minutes * 60_000) }),
-    ...(files === undefined ? {} : { max_files_changed: files }),
-  };
-  const target = form.target.trim();
-  let testCommand: string[] | undefined;
-  if (form.noTests) testCommand = [];
-  else if (form.tests?.trim()) {
-    const parsed = parseCommandLine(form.tests.trim());
-    if (parsed === null) return { ok: false, error: "The test command has an unclosed quote." };
-    if (!parsed[0]) return { ok: false, error: "The test command needs a program name." };
-    testCommand = parsed;
-  }
-  return {
-    ok: true,
-    input: {
-      title,
-      instructions,
-      provider: form.provider,
-      ...(target ? { target } : {}),
-      ...(Object.keys(budget).length > 0 ? { budget } : {}),
-      ...(testCommand ? { test_command: testCommand } : {}),
-    },
-  };
-}
-
+/**
+ * Every job and its state. Jobs are made in the assistant on Home ("Make
+ * this a job"), not here: there is no form to fill in.
+ */
 export function QueueView(props: {
   jobs: readonly JobView[];
-  providers: readonly SandboxProviderView[];
-  /** The workspace's test command, shown as the default. */
-  defaultTestCommand?: readonly string[] | null;
   labels: JobLabels;
-  creating: boolean;
-  newJobOpen: boolean;
-  onNewJobToggle: (open: boolean) => void;
-  onCreate: (input: NewJobInput) => void;
   onOpen: (id: string) => void;
-  /** Fills the new job form, for example from an Ask proposal. A new `seq` refills it. */
-  prefill?: JobPrefill | null;
 }): ReactNode {
   const { labels } = props;
   return (
     <section aria-label="Queue" className="dk-queue">
-      <NewJobForm
-        key={props.prefill?.seq ?? 0}
-        prefill={props.prefill ?? null}
-        providers={props.providers}
-        defaultTestCommand={props.defaultTestCommand ?? null}
-        labels={labels}
-        creating={props.creating}
-        open={props.newJobOpen}
-        onToggle={props.onNewJobToggle}
-        onCreate={props.onCreate}
-      />
       {props.jobs.length === 0 ? (
-        <p className="dk-empty">{`No ${labels.job.plural.toLowerCase()} yet.`}</p>
+        <p className="dk-empty">{`No ${labels.job.plural.toLowerCase()} yet. Start one from the assistant on Home: check "Make this a ${labels.job.singular.toLowerCase()}" and say what you want done.`}</p>
       ) : (
         <table className="dk-table" aria-label={labels.job.plural}>
           <thead>
@@ -333,153 +256,6 @@ export function QueueView(props: {
   );
 }
 
-/** A filled-in new job form. Nothing is created until the owner submits it. */
-export interface JobPrefill {
-  title: string;
-  instructions: string;
-  seq: number;
-}
-
-function NewJobForm(props: {
-  prefill: JobPrefill | null;
-  providers: readonly SandboxProviderView[];
-  defaultTestCommand: readonly string[] | null;
-  labels: JobLabels;
-  creating: boolean;
-  open: boolean;
-  onToggle: (open: boolean) => void;
-  onCreate: (input: NewJobInput) => void;
-}): ReactNode {
-  const [form, setForm] = useState({
-    title: props.prefill?.title.slice(0, 200) ?? "",
-    instructions: props.prefill?.instructions.slice(0, 20_000) ?? "",
-    provider: "",
-    target: "",
-    cost: "",
-    minutes: "",
-    files: "",
-    tests: "",
-  });
-  const [noTests, setNoTests] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const provider = form.provider || props.providers[0]?.id || "";
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
-    setForm((f) => ({ ...f, [key]: e.target.value }));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const built = newJobFromForm({ ...form, provider, noTests });
-    if (!built.ok) {
-      setError(built.error);
-      return;
-    }
-    setError(null);
-    props.onCreate(built.input);
-    setForm((f) => ({ ...f, title: "", instructions: "" }));
-  };
-  const singular = props.labels.job.singular;
-  return (
-    <details
-      className="dk-card dk-new-job"
-      open={props.open}
-      onToggle={(e) => props.onToggle(e.currentTarget.open)}
-    >
-      <summary>{`New ${singular.toLowerCase()}`}</summary>
-      <form onSubmit={submit} aria-label={`New ${singular.toLowerCase()}`}>
-        <label htmlFor="job-title">Title</label>
-        <input
-          id="job-title"
-          className="dk-input"
-          maxLength={200}
-          value={form.title}
-          onChange={set("title")}
-        />
-        <label htmlFor="job-instructions">Instructions for the agent</label>
-        <textarea
-          id="job-instructions"
-          className="dk-input dk-textarea"
-          maxLength={20_000}
-          rows={6}
-          value={form.instructions}
-          onChange={set("instructions")}
-        />
-        <label htmlFor="job-provider">{`Where it works (${props.labels.sandbox.singular.toLowerCase()})`}</label>
-        <select id="job-provider" className="dk-input" value={provider} onChange={set("provider")}>
-          {props.providers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="job-target">Target folder (optional, inside this workspace)</label>
-        <input
-          id="job-target"
-          className="dk-input"
-          maxLength={1000}
-          value={form.target}
-          onChange={set("target")}
-        />
-        <label htmlFor="job-tests">Test command, run after the agent finishes (optional)</label>
-        <input
-          id="job-tests"
-          className="dk-input dk-mono"
-          maxLength={4000}
-          disabled={noTests}
-          placeholder={props.defaultTestCommand ? formatCommand(props.defaultTestCommand) : ""}
-          aria-describedby="job-tests-hint"
-          value={form.tests}
-          onChange={set("tests")}
-        />
-        <p id="job-tests-hint" className="dk-muted">
-          {props.defaultTestCommand
-            ? `Leave empty to use this workspace's: ${formatCommand(props.defaultTestCommand)}`
-            : "This workspace has no default. Runs as a program and its arguments, not through a shell."}
-        </p>
-        <label className="dk-check">
-          <input type="checkbox" checked={noTests} onChange={(e) => setNoTests(e.target.checked)} />{" "}
-          Run no tests
-        </label>
-        <fieldset className="dk-limits">
-          <legend>Limits (optional). Going past one pauses the run and asks you.</legend>
-          <label htmlFor="job-cost">Cost, USD</label>
-          <input
-            id="job-cost"
-            className="dk-input"
-            inputMode="decimal"
-            value={form.cost}
-            onChange={set("cost")}
-          />
-          <label htmlFor="job-minutes">Time per run, minutes</label>
-          <input
-            id="job-minutes"
-            className="dk-input"
-            inputMode="decimal"
-            value={form.minutes}
-            onChange={set("minutes")}
-          />
-          <label htmlFor="job-files">Files changed</label>
-          <input
-            id="job-files"
-            className="dk-input"
-            inputMode="numeric"
-            value={form.files}
-            onChange={set("files")}
-          />
-        </fieldset>
-        {error ? (
-          <p className="dk-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div className="dk-actions">
-          <button type="submit" className="dk-button dk-primary" disabled={props.creating}>
-            {`Start ${singular.toLowerCase()}`}
-          </button>
-        </div>
-      </form>
-    </details>
-  );
-}
-
 export type DiffState =
   | { status: "loading" }
   | { status: "running" }
@@ -499,7 +275,8 @@ export function JobReview(props: {
   busy: boolean;
   onBack: () => void;
   onAction: (action: JobAction) => void;
-  onRequestChanges: (feedback: string) => void;
+  /** The job chat: a message to the agent. */
+  onMessage: (text: string) => void;
   onOpenApprovals: () => void;
 }): ReactNode {
   const { job, labels } = props;
@@ -532,6 +309,15 @@ export function JobReview(props: {
           {job.error}
         </p>
       ) : null}
+      <JobTranscript
+        job={job}
+        log={props.log}
+        logTotal={props.logTotal}
+        labels={labels}
+        busy={props.busy}
+        onMessage={props.onMessage}
+        onStop={() => props.onAction("cancel")}
+      />
       <dl className="dk-facts">
         <dt>{labels.sandbox.singular}</dt>
         <dd>{job.sandbox ? <code>{job.sandbox.path}</code> : "None"}</dd>
@@ -581,15 +367,6 @@ export function JobReview(props: {
         busy={props.busy}
         onApprove={props.onApprove ?? (() => {})}
         onOpenApprovals={props.onOpenApprovals}
-      />
-      <JobTranscript
-        job={job}
-        log={props.log}
-        logTotal={props.logTotal}
-        labels={labels}
-        busy={props.busy}
-        onRequestChanges={props.onRequestChanges}
-        onStop={() => props.onAction("cancel")}
       />
       <JobActions actions={actions} busy={props.busy} onAction={props.onAction} />
       <DiffSection diff={props.diff} />

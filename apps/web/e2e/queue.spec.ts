@@ -13,27 +13,39 @@ async function open(page: Page): Promise<string[]> {
   return violations;
 }
 
-test("create a job, review its changes and log, request changes, then reject it", async ({
-  page,
-}) => {
+/**
+ * Makes a job through the daemon, as Home's assistant does on Start, then
+ * opens it from the Queue. The UI has no job form.
+ */
+async function startJob(
+  page: Page,
+  title: string,
+  extra: { test_command?: string[]; budget?: { max_cost_usd: number } } = {},
+): Promise<void> {
+  const res = await page.request.post("/api/workspaces/home/jobs", {
+    headers: { authorization: `Bearer ${token}` },
+    data: {
+      title,
+      instructions: "Write the counts to harvest.md",
+      provider: "core.scratch",
+      ...extra,
+    },
+  });
+  expect(res.ok()).toBe(true);
+  await page.getByRole("button", { name: "Queue" }).click();
+  await page.locator("tr", { hasText: title }).getByRole("button", { name: title }).click();
+}
+
+test("review a job's changes and log, ask for changes, then reject it", async ({ page }) => {
   const violations = await open(page);
   await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
   await page.getByRole("button", { name: "Queue" }).click();
-  await expect(page.getByText("No jobs yet.")).toBeVisible();
-
-  await page.getByText("New job").click();
-  await page.getByLabel("Title").fill("Count the harvest");
-  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
-  await expect(page.getByLabel(/Where it works/)).toHaveValue("core.scratch");
-  await expect(page.getByText(/Leave empty to use this workspace's/)).toBeVisible();
-  await page.getByLabel("Cost, USD").fill("abc");
-  await page.getByRole("button", { name: "Start job" }).click();
-  await expect(page.getByRole("alert")).toContainText("positive numbers");
-  await page.getByLabel("Cost, USD").fill("2");
-  await page.getByRole("button", { name: "Start job" }).click();
+  // No form: jobs are made in Home's assistant.
+  await expect(page.getByRole("region", { name: "Queue" }).locator("form")).toHaveCount(0);
+  await startJob(page, "Tally the harvest", { budget: { max_cost_usd: 2 } });
 
   // The review opens and follows the job live to review.
-  await expect(page.getByRole("heading", { name: "Count the harvest" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tally the harvest" })).toBeVisible();
   await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
   await expect(page.getByRole("region", { name: "Agent summary" })).toContainText(
     "Counted the harvest.",
@@ -54,10 +66,10 @@ test("create a job, review its changes and log, request changes, then reject it"
   await expect(log).toContainText("Tests passed");
 
   // Request changes: the same session runs again and comes back to review.
-  await page.getByLabel(/Request changes/).fill("Add the squash too.");
-  await page.getByRole("button", { name: "Send changes" }).click();
-  // The job chat shows the owner's reply as its own turn.
   const transcript = page.getByRole("region", { name: "Transcript" });
+  await transcript.getByLabel(/Message the agent/).fill("Add the squash too.");
+  await transcript.getByRole("button", { name: "Send" }).click();
+  // The job chat shows the owner's reply as its own turn.
   await expect(transcript.locator('[data-role="user"]').last()).toContainText(
     "Add the squash too.",
   );
@@ -68,10 +80,10 @@ test("create a job, review its changes and log, request changes, then reject it"
   await page.getByRole("button", { name: "Reject and delete the work" }).click();
   await expect(page.getByTestId("job-state")).toHaveText("Rejected");
   await expect(page.getByText("There is no sandbox to show.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send changes" })).toHaveCount(0);
+  await expect(transcript.getByRole("textbox")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Back to queue" }).click();
-  const row = page.locator("tr", { hasText: "Count the harvest" });
+  const row = page.locator("tr", { hasText: "Tally the harvest" });
   await expect(row).toContainText("Rejected");
   await expect(row).toContainText("$0.24");
 
@@ -81,25 +93,12 @@ test("create a job, review its changes and log, request changes, then reject it"
   expect(violations).toEqual([]);
 });
 
-test("the command palette opens the new job form", async ({ page }) => {
-  await open(page);
-  await page.keyboard.press("Control+k");
-  await page.getByRole("textbox", { name: "Search commands" }).fill("new job");
-  await page.keyboard.press("Enter");
-  await expect(page.getByLabel("Instructions for the agent")).toBeVisible();
-});
-
 test("a job's own test command runs instead, and a failure shows its output", async ({ page }) => {
   const violations = await open(page);
   await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
-  await page.getByRole("button", { name: "Queue" }).click();
-  await page.getByText("New job").click();
-  await page.getByLabel("Title").fill("Check the beds");
-  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
-  await page
-    .getByLabel(/Test command/)
-    .fill(`node -e "console.error('beds missing'); process.exit(4)"`);
-  await page.getByRole("button", { name: "Start job" }).click();
+  await startJob(page, "Check the beds", {
+    test_command: ["node", "-e", "console.error('beds missing'); process.exit(4)"],
+  });
   await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
   await expect(page.getByTestId("test-outcome")).toHaveText("Tests failed (exit code 4)");
   const tests = page.getByRole("region", { name: "Tests" });
@@ -111,11 +110,7 @@ test("a job's own test command runs instead, and a failure shows its output", as
 test("approve asks in Approvals first; deciding there approves the job", async ({ page }) => {
   const violations = await open(page);
   await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
-  await page.getByRole("button", { name: "Queue" }).click();
-  await page.getByText("New job").click();
-  await page.getByLabel("Title").fill("Plan the beds");
-  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
-  await page.getByRole("button", { name: "Start job" }).click();
+  await startJob(page, "Plan the beds");
   await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
 
   const approval = page.getByRole("region", { name: "Approval" });
@@ -146,11 +141,7 @@ test("approve asks in Approvals first; deciding there approves the job", async (
 test("the job chat follows a running job live, and Stop cancels it", async ({ page }) => {
   const violations = await open(page);
   await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
-  await page.getByRole("button", { name: "Queue" }).click();
-  await page.getByText("New job").click();
-  await page.getByLabel("Title").fill("Weigh the squash");
-  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
-  await page.getByRole("button", { name: "Start job" }).click();
+  await startJob(page, "Weigh the squash");
 
   const transcript = page.getByRole("region", { name: "Transcript" });
   await expect(transcript.locator('[data-role="user"]').first()).toContainText(
@@ -163,11 +154,12 @@ test("the job chat follows a running job live, and Stop cancels it", async ({ pa
   );
   await expect(page.getByTestId("job-state")).toHaveText("Running");
   await expect(transcript).toContainText("The agent is working.");
-  await expect(transcript.getByRole("textbox")).toHaveCount(0);
+  // While it works the owner can write to it; Stop cancels.
+  await expect(transcript.getByLabel(/Message the agent/)).toBeVisible();
 
   await transcript.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByTestId("job-state")).toHaveText("Cancelled");
-  await expect(transcript).toContainText("Replies are closed");
+  await expect(transcript).toContainText("The agent is done");
   await expect(transcript.getByRole("button", { name: "Stop" })).toHaveCount(0);
   expect(violations).toEqual([]);
 });

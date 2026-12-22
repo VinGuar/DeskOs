@@ -172,14 +172,15 @@ export interface ChatController {
   state: ChatState;
   /** Open a conversation, or null for a new one. */
   select(id: string | null): void;
-  /** True when the question was taken. */
-  ask(question: string): Promise<boolean>;
+  /** True when the question was taken. `asJob`: the owner checked "Make this a job". */
+  ask(question: string, opts?: { asJob?: boolean }): Promise<boolean>;
   cancel(): void;
   remove(id: string): Promise<void>;
   accept(
     messageId: string,
     proposalId: string,
     edits?: ProposalEditsInput,
+    opts?: { start?: boolean },
   ): Promise<ProposalOutcomeView | null>;
   dismiss(messageId: string, proposalId: string): Promise<void>;
   clearError(): void;
@@ -307,12 +308,12 @@ export function useChat(opts: {
   );
 
   const ask = useCallback(
-    async (question: string) => {
+    async (question: string, opts: { asJob?: boolean } = {}) => {
       if (workspaceId === null || question.trim().length === 0) return false;
       const into = openRef.current;
       patch({ sending: true, error: null });
       try {
-        const r = await client.ask(workspaceId, question, into ?? undefined);
+        const r = await client.ask(workspaceId, question, into ?? undefined, opts);
         if (openRef.current !== into) return true;
         openRef.current = r.conversation_id;
         setState((s) => ({
@@ -367,12 +368,17 @@ export function useChat(opts: {
   );
 
   const accept = useCallback(
-    async (messageId: string, proposalId: string, edits?: ProposalEditsInput) => {
+    async (
+      messageId: string,
+      proposalId: string,
+      edits?: ProposalEditsInput,
+      opts: { start?: boolean } = {},
+    ) => {
       const id = openRef.current;
       if (workspaceId === null || id === null) return null;
       patch({ deciding: `${messageId}/${proposalId}`, error: null });
       try {
-        return await client.acceptProposal(workspaceId, id, messageId, proposalId, edits);
+        return await client.acceptProposal(workspaceId, id, messageId, proposalId, edits, opts);
       } catch (err) {
         failed(err);
         return null;
@@ -426,7 +432,8 @@ export interface ChatThreadProps {
   idPrefix: string;
   onOpenSource: (source: ChatSourceRefView) => void;
   onOpenResult: (result: { ref: string; view: string }) => void;
-  onPrefillJob: (prefill: { title: string; instructions: string }) => void;
+  /** Where a started job stands now, in words, or null when it is not known here. */
+  jobStatus?: (jobId: string) => string | null;
   composerRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -443,10 +450,9 @@ export function ChatThread(props: ChatThreadProps): ReactNode {
     end.current?.scrollIntoView?.({ block: "nearest" });
   }, [lastLength]);
 
-  const accept = async (m: ChatMessageView, p: ChatProposalView, edits?: ProposalEditsInput) => {
-    const out = await chat.accept(m.id, p.id, edits);
-    if (out?.prefill) props.onPrefillJob(out.prefill);
-  };
+  // A job card starts its job; every other card does its one thing.
+  const accept = (m: ChatMessageView, p: ChatProposalView, edits?: ProposalEditsInput) =>
+    chat.accept(m.id, p.id, edits, p.kind === "job" ? { start: true } : {});
 
   return (
     <div className="dk-chat-thread">
@@ -462,14 +468,14 @@ export function ChatThread(props: ChatThreadProps): ReactNode {
       ) : null}
       {messages.length === 0 && s.streaming === null ? (
         <p className="dk-muted dk-chat-empty">
-          Ask about this workspace's notes, work items, and jobs, or plan your day. Answers cite
-          their sources. Nothing is changed without your click.
+          {`Ask, plan, or think out loud. To hand work to an agent, check "Make this a ${labels.job.toLowerCase()}" and say what you want done. Nothing changes without your click.`}
         </p>
       ) : (
         <ol className="dk-thread" aria-label="Conversation">
           {messages.map((m) =>
             m.role === "user" ? (
               <li key={m.id} className="dk-msg dk-msg-user" data-role="user">
+                {m.as_job ? <p className="dk-msg-meta">{`${labels.job} request`}</p> : null}
                 <p className="dk-msg-text">{m.content}</p>
               </li>
             ) : (
@@ -480,6 +486,7 @@ export function ChatThread(props: ChatThreadProps): ReactNode {
                 deciding={s.deciding}
                 onOpenSource={props.onOpenSource}
                 onOpenResult={props.onOpenResult}
+                {...(props.jobStatus ? { jobStatus: props.jobStatus } : {})}
                 onAccept={(p, edits) => void accept(m, p, edits)}
                 onDismiss={(p) => void chat.dismiss(m.id, p.id)}
               />
@@ -501,6 +508,7 @@ export function ChatThread(props: ChatThreadProps): ReactNode {
         disabled={off}
         answering={s.answering}
         sending={s.sending}
+        jobLabel={labels.job}
         onAsk={chat.ask}
         onCancel={chat.cancel}
         {...(props.composerRef ? { inputRef: props.composerRef } : {})}
@@ -514,15 +522,22 @@ function Composer(props: {
   disabled: boolean;
   answering: boolean;
   sending: boolean;
-  onAsk: (question: string) => Promise<boolean>;
+  jobLabel: string;
+  onAsk: (question: string, opts: { asJob?: boolean }) => Promise<boolean>;
   onCancel: () => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }): ReactNode {
   const [text, setText] = useState("");
+  const [asJob, setAsJob] = useState(false);
   const blocked = props.disabled || props.answering || props.sending;
+  const job = props.jobLabel.toLowerCase();
   const send = async () => {
     if (blocked || text.trim().length === 0) return;
-    if (await props.onAsk(text)) setText("");
+    if (await props.onAsk(text, asJob ? { asJob: true } : {})) {
+      setText("");
+      // Back to conversation: each job is asked for on purpose.
+      setAsJob(false);
+    }
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -531,7 +546,7 @@ function Composer(props: {
   return (
     <form className="dk-composer" onSubmit={submit} aria-label="Ask">
       <label htmlFor={props.id} className="dk-visually-hidden">
-        Ask about this workspace
+        {asJob ? `Describe the ${job}` : "Ask about this workspace"}
       </label>
       <textarea
         id={props.id}
@@ -539,7 +554,13 @@ function Composer(props: {
         className="dk-input dk-textarea"
         rows={3}
         maxLength={MAX_QUESTION_CHARS}
-        placeholder={props.disabled ? "Ask is off for this workspace" : "Ask about this workspace"}
+        placeholder={
+          props.disabled
+            ? "Ask is off for this workspace"
+            : asJob
+              ? `What should the agent do? The ${job} is drafted for you to start.`
+              : "Ask, plan, or think out loud"
+        }
         disabled={props.disabled}
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -551,6 +572,15 @@ function Composer(props: {
         }}
       />
       <div className="dk-actions">
+        <label className="dk-check">
+          <input
+            type="checkbox"
+            checked={asJob}
+            disabled={props.disabled}
+            onChange={(e) => setAsJob(e.target.checked)}
+          />
+          {`Make this a ${job}`}
+        </label>
         {props.answering ? (
           <button type="button" className="dk-button dk-danger" onClick={props.onCancel}>
             Stop
@@ -574,6 +604,7 @@ function AnswerView(props: {
   deciding: string | null;
   onOpenSource: (source: ChatSourceRefView) => void;
   onOpenResult: (result: { ref: string; view: string }) => void;
+  jobStatus?: (jobId: string) => string | null;
   onAccept: (p: ChatProposalView, edits?: ProposalEditsInput) => void;
   onDismiss: (p: ChatProposalView) => void;
 }): ReactNode {
@@ -629,6 +660,7 @@ function AnswerView(props: {
           onAccept={(edits) => props.onAccept(p, edits)}
           onDismiss={() => props.onDismiss(p)}
           onOpenResult={props.onOpenResult}
+          {...(props.jobStatus ? { jobStatus: props.jobStatus } : {})}
         />
       ))}
       {m.sent ? (
@@ -661,7 +693,7 @@ function kindLabel(kind: string, labels: ChatLabels): string {
 function acceptLabel(kind: string, labels: ChatLabels): string {
   if (kind === "note") return "Save note";
   if (kind === "work-item") return `Create ${labels.workItem.toLowerCase()}`;
-  if (kind === "job") return `Open ${labels.job.toLowerCase()} form`;
+  if (kind === "job") return `Start ${labels.job.toLowerCase()}`;
   if (kind === "reply") return "Draft reply";
   return "Accept";
 }
@@ -671,6 +703,7 @@ function doneText(p: ChatProposalView, labels: ChatLabels): string {
   if (p.kind === "work-item") return `${labels.workItem} created.`;
   if (p.kind === "reply")
     return "Draft is waiting in Approvals. Nothing is sent until you approve it.";
+  if (p.kind === "job") return `${labels.job} started.`;
   return "Done.";
 }
 
@@ -681,6 +714,7 @@ export function ProposalCard(props: {
   onAccept: (edits?: ProposalEditsInput) => void;
   onDismiss: () => void;
   onOpenResult: (result: { ref: string; view: string }) => void;
+  jobStatus?: (jobId: string) => string | null;
 }): ReactNode {
   const p = props.proposal;
   const { labels } = props;
@@ -771,7 +805,15 @@ export function ProposalCard(props: {
           </div>
         </form>
       ) : (
-        <p className="dk-proposal-body">{p.body}</p>
+        <>
+          {p.kind === "job" ? <p className="dk-msg-meta">What the agent will be told</p> : null}
+          <p className="dk-proposal-body">{p.body}</p>
+          {p.kind === "job" && p.status === "open" ? (
+            <p className="dk-muted">
+              It works in a sandbox copy. Nothing lands in your project until you approve it.
+            </p>
+          ) : null}
+        </>
       )}
       {p.status === "open" && !editing ? (
         <div className="dk-actions">
@@ -797,14 +839,16 @@ export function ProposalCard(props: {
         </div>
       ) : p.status === "accepted" ? (
         <p className="dk-proposal-done" data-testid="proposal-status">
-          {doneText(p, labels)}{" "}
+          {p.kind === "job" && p.result
+            ? (props.jobStatus?.(p.result.ref) ?? doneText(p, labels))
+            : doneText(p, labels)}{" "}
           {p.result ? (
             <button
               type="button"
               className="dk-link"
               onClick={() => props.onOpenResult(p.result as { ref: string; view: string })}
             >
-              Open
+              {p.kind === "job" ? `Open ${labels.job.toLowerCase()}` : "Open"}
             </button>
           ) : null}
         </p>

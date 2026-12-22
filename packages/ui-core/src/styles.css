@@ -686,6 +686,103 @@ pre {
   margin: 0;
 }
 
+/* The "Make this a job" box beside Send. */
+.dk-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  cursor: pointer;
+}
+
+.dk-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--dk-accent);
+}
+
+/* Home: the assistant, with the owner's jobs beside it and panels below. */
+.dk-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: var(--dk-gap);
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .dk-home {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dk-home-main {
+  display: grid;
+  gap: var(--dk-gap);
+  min-width: 0;
+}
+
+.dk-home-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.dk-home-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 1.15em;
+}
+
+.dk-home-head select {
+  flex: 0 1 260px;
+  min-width: 0;
+}
+
+.dk-home-side {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--dk-surface);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+}
+
+.dk-home-side h2 {
+  margin: 0;
+  font-size: 1em;
+}
+
+.dk-home-jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.dk-home-jobs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--dk-border);
+}
+
+.dk-home-jobs li:last-child {
+  border-bottom: 0;
+}
+
+.dk-home-jobs .dk-link {
+  flex: 1 1 100%;
+  text-align: left;
+}
+
+.dk-home-panels {
+  grid-column: 1 / -1;
+}
+
 .dk-thread-end {
   height: 0;
 }

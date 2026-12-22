@@ -190,6 +190,7 @@ export const chatMessageSchema = z.looseObject({
   at: z.string(),
   status: z.string().default("complete"),
   error: z.string().optional(),
+  as_job: z.boolean().optional(),
   sent: z
     .looseObject({
       to: z.string(),
@@ -580,6 +581,20 @@ export class DaemonClient {
     return r.job;
   }
 
+  /** The job chat: in review it sends the agent back; while it works, the message waits for it. */
+  async sayToJob(
+    workspaceId: string,
+    jobId: string,
+    text: string,
+  ): Promise<{ result: "sent" | "queued"; job: JobView }> {
+    return this.#call(
+      "POST",
+      `${job(workspaceId, jobId)}/say`,
+      z.object({ result: z.enum(["sent", "queued"]), job: jobViewSchema }),
+      { text },
+    );
+  }
+
   async chatStatus(workspaceId: string): Promise<ChatStatusView> {
     return this.#call("GET", `${ws(workspaceId)}/chat`, chatStatusSchema);
   }
@@ -610,6 +625,7 @@ export class DaemonClient {
     workspaceId: string,
     question: string,
     conversationId?: string,
+    opts: { asJob?: boolean } = {},
   ): Promise<{ conversation_id: string; question: ChatMessageView; answer_id: string }> {
     const path =
       conversationId === undefined
@@ -619,7 +635,7 @@ export class DaemonClient {
       "POST",
       path,
       z.object({ conversation_id: z.string(), question: chatMessageSchema, answer_id: z.string() }),
-      { question },
+      opts.asJob === true ? { question, as_job: true } : { question },
     );
   }
 
@@ -637,13 +653,14 @@ export class DaemonClient {
     await this.#call("DELETE", chat(workspaceId, id), z.object({ deleted: z.literal(true) }));
   }
 
-  /** The owner's click on a proposal. Job proposals only return the filled-in form. */
+  /** The owner's click on a proposal. A job proposal with `start` queues the job; without it, only the filled-in fields come back. */
   async acceptProposal(
     workspaceId: string,
     id: string,
     messageId: string,
     proposalId: string,
     edits?: ProposalEditsInput,
+    opts: { start?: boolean } = {},
   ): Promise<ProposalOutcomeView> {
     return this.#call(
       "POST",
@@ -652,7 +669,10 @@ export class DaemonClient {
         proposal: chatProposalSchema,
         prefill: z.object({ title: z.string(), instructions: z.string() }).optional(),
       }),
-      edits === undefined || Object.keys(edits).length === 0 ? {} : { edits },
+      {
+        ...(edits === undefined || Object.keys(edits).length === 0 ? {} : { edits }),
+        ...(opts.start === true ? { start: true } : {}),
+      },
     );
   }
 

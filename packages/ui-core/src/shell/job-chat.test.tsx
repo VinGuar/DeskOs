@@ -80,10 +80,10 @@ describe("job transcript", () => {
     expect(item?.kind === "agent" ? item.text.length : 0).toBe(20_003);
   });
 
-  it("replies only in review, stops only while the agent may work", () => {
+  it("replies in review, takes messages while the agent works, closes after", () => {
     expect(replyMode("review")).toBe("reply");
     for (const s of ["queued", "starting", "running", "needs_input"])
-      expect(replyMode(s)).toBe("stop");
+      expect(replyMode(s)).toBe("working");
     for (const s of ["approved", "rejected", "failed", "cancelled", "interrupted"]) {
       expect(replyMode(s)).toBe("closed");
     }
@@ -97,7 +97,7 @@ describe("job transcript", () => {
         logTotal={log.length}
         labels={jobLabels(null)}
         busy={false}
-        onRequestChanges={noop}
+        onMessage={noop}
         onStop={noop}
       />,
     );
@@ -106,8 +106,8 @@ describe("job transcript", () => {
     expect(html).toContain("Reading the &lt;notes&gt; folder.");
     expect(html).toContain('data-kind="denied"');
     expect(html).toContain("dk-step-warn");
-    expect(html).toContain("Request changes (the agent continues in the same session)");
-    expect(html).toContain("Send changes");
+    expect(html).toContain("ask for changes and it continues in the same session");
+    expect(html).toContain(">Send<");
     expect(html).not.toContain(">Stop<");
     expect(html).toContain("Cost so far $0.25.");
     expect(html).not.toContain("Earlier entries");
@@ -121,13 +121,13 @@ describe("job transcript", () => {
         logTotal={900}
         labels={jobLabels({ job: { singular: "Errand", plural: "Errands" } })}
         busy={false}
-        onRequestChanges={noop}
+        onMessage={noop}
         onStop={noop}
       />,
     );
     expect(html).toContain("Earlier entries are left out. Showing the last 2 of 900.");
     expect(html).not.toContain("Sort them by month.");
-    expect(html).toContain("Replies are closed: this errand is not waiting for review.");
+    expect(html).toContain("The agent is done: this errand is approved.");
     expect(html).not.toContain("<textarea");
   });
 });

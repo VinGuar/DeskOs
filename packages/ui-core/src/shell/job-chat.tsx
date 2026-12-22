@@ -5,9 +5,10 @@ import { formatTime } from "./views.tsx";
 
 /**
  * Job chat (F13, M2b-T05): a job's event log as a live transcript on the
- * review screen, with a reply box that sends feedback to the same agent
- * session (request changes) and a stop button (cancel). Same rules as F1:
- * the reply only works in review, and agent output is shown as text only.
+ * job screen, with a message box to the same agent session and a stop
+ * button (cancel). In review a message sends the agent back to work; while
+ * it works, the message waits and the agent reads it when its current run
+ * ends. Agent output is shown as text only.
  */
 
 export type TranscriptItem =
@@ -25,6 +26,9 @@ export type TranscriptItem =
     }
   /** A run started or stopped. */
   | { kind: "marker"; text: string; at: string };
+
+/** A message the agent has not read yet: it arrives when its current run ends. */
+export const WAITING_LABEL = "You (the agent reads this when it finishes its current step)";
 
 /** Agent text kept per message. Longer messages are cut. */
 const MAX_AGENT_TEXT = 20_000;
@@ -57,7 +61,12 @@ export function transcriptItems(
     const at = entry.at;
     switch (entry.kind) {
       case "feedback":
-        items.push({ kind: "owner", label: "You", text: str(e.text), at });
+        items.push({
+          kind: "owner",
+          label: e.queued === true ? WAITING_LABEL : "You",
+          text: str(e.text),
+          at,
+        });
         break;
       case "text": {
         const text = str(e.text);
@@ -70,6 +79,12 @@ export function transcriptItems(
         break;
       }
       case "started":
+        // The agent has the waiting messages now.
+        for (const item of items) {
+          if (item.kind === "owner" && item.label === WAITING_LABEL) item.label = "You";
+        }
+        items.push({ kind: "marker", text: describeLogEntry(entry), at });
+        break;
       case "finished":
         items.push({ kind: "marker", text: describeLogEntry(entry), at });
         break;
@@ -141,10 +156,13 @@ const WORKING: Record<string, string> = {
   needs_input: "Paused at a limit: decide in Approvals. ",
 };
 
-/** States where the reply box sends feedback, and where Stop cancels. */
-export function replyMode(state: string): "reply" | "stop" | "closed" {
+/**
+ * `reply`: in review, a message sends the agent back. `working`: the agent is
+ * at work; a message waits for it, and Stop cancels. `closed`: neither.
+ */
+export function replyMode(state: string): "reply" | "working" | "closed" {
   if (state === "review") return "reply";
-  return isActive(state) || state === "needs_input" ? "stop" : "closed";
+  return isActive(state) || state === "needs_input" ? "working" : "closed";
 }
 
 export function JobTranscript(props: {
@@ -153,7 +171,8 @@ export function JobTranscript(props: {
   logTotal: number;
   labels: JobLabels;
   busy: boolean;
-  onRequestChanges: (feedback: string) => void;
+  /** A message to the agent: sent now in review, or waiting for it while it works. */
+  onMessage: (text: string) => void;
   onStop: () => void;
 }): ReactNode {
   const { job, labels } = props;
@@ -218,18 +237,22 @@ export function JobTranscript(props: {
       <p className="dk-muted" role="status">
         {`${WORKING[job.state] ?? ""}Cost so far ${formatUsd(job.cost_total_usd)}.`}
       </p>
-      {mode === "reply" ? (
+      {mode === "closed" ? (
+        <p className="dk-muted">{`The agent is done: this ${labels.job.singular.toLowerCase()} is ${job.state}.`}</p>
+      ) : (
         <form
           className="dk-composer"
           onSubmit={(e) => {
             e.preventDefault();
             if (feedback.trim().length === 0) return;
-            props.onRequestChanges(feedback.trim());
+            props.onMessage(feedback.trim());
             setFeedback("");
           }}
         >
           <label htmlFor="job-feedback">
-            Request changes (the agent continues in the same session)
+            {mode === "reply"
+              ? "Message the agent: ask for changes and it continues in the same session"
+              : "Message the agent: it reads this when it finishes its current step"}
           </label>
           <textarea
             id="job-feedback"
@@ -245,27 +268,26 @@ export function JobTranscript(props: {
               className="dk-button dk-primary"
               disabled={props.busy || feedback.trim().length === 0}
             >
-              Send changes
+              Send
             </button>
+            {mode === "working" ? (
+              <>
+                <button
+                  type="button"
+                  className="dk-button dk-danger"
+                  disabled={props.busy}
+                  aria-describedby="job-stop-hint"
+                  onClick={props.onStop}
+                >
+                  Stop
+                </button>
+                <span id="job-stop-hint" className="dk-muted">
+                  {`Stop cancels the ${labels.job.singular.toLowerCase()} and deletes its work so far.`}
+                </span>
+              </>
+            ) : null}
           </div>
         </form>
-      ) : mode === "stop" ? (
-        <div className="dk-actions">
-          <button
-            type="button"
-            className="dk-button dk-danger"
-            disabled={props.busy}
-            aria-describedby="job-stop-hint"
-            onClick={props.onStop}
-          >
-            Stop
-          </button>
-          <p id="job-stop-hint" className="dk-muted">
-            {`Cancels the ${labels.job.singular.toLowerCase()} and deletes its work so far.`}
-          </p>
-        </div>
-      ) : (
-        <p className="dk-muted">{`Replies are closed: this ${labels.job.singular.toLowerCase()} is not waiting for review.`}</p>
       )}
     </section>
   );

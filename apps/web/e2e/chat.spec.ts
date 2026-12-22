@@ -28,6 +28,7 @@ test("the chat panel opens over a view, answers with citations, and runs proposa
   page,
 }) => {
   const violations = await open(page);
+  const before = await jobCount(page);
   await page.getByRole("button", { name: "Queue", exact: true }).click();
   await expect(page.getByRole("region", { name: "Queue" })).toBeVisible();
 
@@ -76,23 +77,15 @@ test("the chat panel opens over a view, answers with citations, and runs proposa
   await note.getByRole("button", { name: "Open" }).click();
   await expect(source.getByRole("heading", { name: "Budget in short" })).toBeVisible();
 
-  // Job: opens the new job form filled in, and creates nothing.
-  const before = await jobCount(page);
-  const job = ask.getByRole("region", { name: "Suggestion: Job: Count the harvest" });
-  await job.getByRole("button", { name: "Open job form" }).click();
-  await expect(panel(page)).toBeHidden();
-  await expect(page.getByLabel("Title")).toHaveValue("Count the harvest");
-  await expect(page.getByLabel("Instructions for the agent")).toHaveValue(
-    "Write the counts to harvest.md",
-  );
+  // A plain question never gets a job card: that takes "Make this a job".
+  await expect(ask.locator('[data-kind="job"]')).toHaveCount(0);
   expect(await jobCount(page)).toBe(before);
 
   // Escape closes the panel and keeps the view (AC6).
-  await page.keyboard.press("Control+j");
   await expect(panel(page)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeHidden();
-  await expect(page.getByLabel("Instructions for the agent")).toBeVisible();
+  await expect(source).toBeVisible();
 
   // Dismissed and accepted proposals stay decided after a reload.
   await page.reload();
@@ -115,7 +108,7 @@ test("the palette asks the typed question, Stop ends an answer, and delete remov
   page,
 }) => {
   const violations = await open(page);
-  await page.getByRole("button", { name: "Dashboard" }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
 
   // Palette "Ask: ..." opens the panel and asks it.
   await page.keyboard.press("Control+k");
@@ -161,7 +154,7 @@ test("the panel opens from every view by hotkey and palette, keeps the view, and
 }) => {
   const violations = await open(page);
   // Each view is a region named after it; it must stay shown under the panel.
-  const views = ["Dashboard", "Queue", "Chat", "Approvals", "Audit log"];
+  const views = ["Home", "Queue", "Chat", "Approvals", "Audit log"];
   for (const name of views) {
     const underneath = () => page.getByRole("main").getByRole("region", { name, exact: true });
     await page.getByRole("button", { name, exact: true }).click();

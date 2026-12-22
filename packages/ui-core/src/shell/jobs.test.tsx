@@ -11,7 +11,6 @@ import {
   JobReview,
   jobActions,
   jobLabels,
-  newJobFromForm,
   parseCommandLine,
   QueueView,
   stateLabel,
@@ -113,41 +112,6 @@ describe("job view helpers", () => {
     expect(stateLabel("odd")).toBe("odd");
   });
 
-  it("builds a create request from the form and says what is missing", () => {
-    const base = {
-      title: " Tidy ",
-      instructions: " Sort ",
-      provider: "core.scratch",
-      target: "",
-      cost: "",
-      minutes: "",
-      files: "",
-    };
-    expect(newJobFromForm(base)).toEqual({
-      ok: true,
-      input: { title: "Tidy", instructions: "Sort", provider: "core.scratch" },
-    });
-    expect(
-      newJobFromForm({ ...base, target: " /w/app ", cost: "2.5", minutes: "1.5", files: "10" }),
-    ).toEqual({
-      ok: true,
-      input: {
-        title: "Tidy",
-        instructions: "Sort",
-        provider: "core.scratch",
-        target: "/w/app",
-        budget: { max_cost_usd: 2.5, max_wall_ms: 90_000, max_files_changed: 10 },
-      },
-    });
-    expect(newJobFromForm({ ...base, title: " " })).toMatchObject({ ok: false, error: /title/ });
-    expect(newJobFromForm({ ...base, instructions: "" })).toMatchObject({ ok: false });
-    expect(newJobFromForm({ ...base, provider: "" })).toMatchObject({ ok: false });
-    for (const bad of [{ cost: "-1" }, { minutes: "abc" }, { files: "0" }]) {
-      expect(newJobFromForm({ ...base, ...bad })).toMatchObject({ ok: false, error: /positive/ });
-    }
-    expect(newJobFromForm({ ...base, files: "1.5" })).toMatchObject({ ok: false, error: /whole/ });
-  });
-
   it("uses the pack's words when it has them", () => {
     expect(labels.job.singular).toBe("Job");
     const swe = jobLabels({
@@ -160,16 +124,11 @@ describe("job view helpers", () => {
 });
 
 describe("queue and review rendering", () => {
-  it("lists jobs with state and cost, and an empty state in the pack's words", () => {
+  it("lists jobs with state and cost, and says jobs come from the assistant", () => {
     const html = renderToString(
       <QueueView
         jobs={[job(), job({ id: "j2", title: "Second", state: "running", changes: undefined })]}
-        providers={[{ id: "core.scratch", label: "Scratch folder" }]}
         labels={labels}
-        creating={false}
-        newJobOpen={true}
-        onNewJobToggle={noop}
-        onCreate={noop}
         onOpen={noop}
       />,
     );
@@ -177,44 +136,18 @@ describe("queue and review rendering", () => {
     expect(html).toContain("Ready for review");
     expect(html).toContain("$0.25");
     expect(html).toContain('data-state="running"');
-    expect(html).toContain("Scratch folder");
-    expect(html).toContain("<details");
+    // No form: jobs are made in the assistant.
+    expect(html).not.toContain("<form");
     expectNoInlineStyles(html);
     const empty = renderToString(
       <QueueView
         jobs={[]}
-        providers={[]}
         labels={jobLabels({ job: { singular: "Agent run", plural: "Agent runs" } })}
-        creating={false}
-        newJobOpen={false}
-        onNewJobToggle={noop}
-        onCreate={noop}
         onOpen={noop}
       />,
     );
     expect(empty).toContain("No agent runs yet.");
-    expect(empty).toContain("New agent run");
-  });
-
-  it("fills the new job form from a prefill, which creates nothing by itself", () => {
-    const html = renderToString(
-      <QueueView
-        jobs={[]}
-        providers={[{ id: "core.scratch", label: "Scratch folder" }]}
-        labels={labels}
-        creating={false}
-        newJobOpen={true}
-        onNewJobToggle={noop}
-        onCreate={() => {
-          throw new Error("must not create");
-        }}
-        onOpen={noop}
-        prefill={{ title: "Sort the <notes>", instructions: "Group them by month.", seq: 1 }}
-      />,
-    );
-    expect(html).toMatch(/id="job-title"[^>]*value="Sort the &lt;notes&gt;"/);
-    expect(html).toContain(">Group them by month.</textarea>");
-    expect(html).toContain('dk-new-job" open=""');
+    expect(empty).toContain("Make this a agent run");
   });
 
   it("shows a review with summary, changes, log, and the review actions", () => {
@@ -244,7 +177,7 @@ describe("queue and review rendering", () => {
         busy={false}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
       />,
     );
@@ -254,7 +187,7 @@ describe("queue and review rendering", () => {
     expect(html).toContain('class="dk-diff-line dk-diff-add"');
     expect(html).toContain("too large to show in full");
     expect(html).toContain("Showing the last 2 of 5.");
-    expect(html).toContain("Send changes");
+    expect(html).toContain(">Send<");
     expect(html).toContain("Reject and delete the work");
     expect(html).toContain("abc123");
     // Agent output is data: escaped, never markup.
@@ -274,17 +207,17 @@ describe("queue and review rendering", () => {
         busy={false}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
       />,
     );
     expect(html).toContain("Changes show here once the agent stops.");
     expect(html).toContain(">Stop<");
-    expect(html).toContain("Cancels the job and deletes its work so far.");
+    expect(html).toContain("Stop cancels the job and deletes its work so far.");
+    expect(html).toContain("it reads this when it finishes its current step");
     expect(html).toContain("The agent is working. Cost so far $0.25.");
     expect(html).not.toContain(">Cancel<");
     expect(html).toContain("Nothing logged yet.");
-    expect(html).not.toContain("Send changes");
   });
 
   it("explains a job paused at a limit and links to its approval", () => {
@@ -305,7 +238,7 @@ describe("queue and review rendering", () => {
         busy={true}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
       />,
     );
@@ -342,7 +275,7 @@ describe("queue and review rendering", () => {
         busy={false}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
       />,
     );
@@ -364,7 +297,7 @@ describe("queue and review rendering", () => {
         busy={false}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
       />,
     );
@@ -399,7 +332,6 @@ describe("queue and review rendering", () => {
     );
     expect(queue).toContain("Queue");
     expect(queue).toContain("Tidy the notes");
-    expect(queue).toContain("New agent run");
     const review = renderToString(
       <App
         {...common}
@@ -428,7 +360,7 @@ describe("post-run tests in the UI (M2-T05)", () => {
         busy={false}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
       />,
     );
@@ -453,36 +385,6 @@ describe("post-run tests in the UI (M2-T05)", () => {
     expect(parseCommandLine('open "quote')).toBeNull();
     expect(parseCommandLine("")).toEqual([]);
     expect(formatCommand(["pnpm", "test", "my lib", ""])).toBe('pnpm test "my lib" ""');
-  });
-
-  it("the form sends a parsed command, an empty one for no tests, or none for the default", () => {
-    const base = {
-      title: "T",
-      instructions: "I",
-      provider: "core.scratch",
-      target: "",
-      cost: "",
-      minutes: "",
-      files: "",
-    };
-    expect(newJobFromForm({ ...base, tests: "pnpm test" })).toMatchObject({
-      ok: true,
-      input: { test_command: ["pnpm", "test"] },
-    });
-    expect(newJobFromForm({ ...base, tests: "pnpm test", noTests: true })).toMatchObject({
-      ok: true,
-      input: { test_command: [] },
-    });
-    const plain = newJobFromForm({ ...base, tests: "  " });
-    expect(plain.ok && "test_command" in plain.input).toBe(false);
-    expect(newJobFromForm({ ...base, tests: '"unclosed' })).toEqual({
-      ok: false,
-      error: "The test command has an unclosed quote.",
-    });
-    expect(newJobFromForm({ ...base, tests: '"" x' })).toEqual({
-      ok: false,
-      error: "The test command needs a program name.",
-    });
   });
 
   it("describes test results in plain words", () => {
@@ -548,24 +450,6 @@ describe("post-run tests in the UI (M2-T05)", () => {
     expect(stale).toContain("Tests passed");
     expect(stale).not.toContain("OLD OUTPUT");
   });
-
-  it("the new job form shows the workspace default", () => {
-    const html = renderToString(
-      <QueueView
-        jobs={[]}
-        providers={[{ id: "core.scratch", label: "Scratch folder" }]}
-        defaultTestCommand={["pnpm", "test"]}
-        labels={labels}
-        creating={false}
-        newJobOpen={true}
-        onNewJobToggle={noop}
-        onCreate={noop}
-        onOpen={noop}
-      />,
-    );
-    expect(html).toContain("Leave empty to use this workspace&#x27;s: pnpm test");
-    expect(html).toContain("Run no tests");
-  });
 });
 
 describe("approve in the review (M2-T06)", () => {
@@ -581,7 +465,7 @@ describe("approve in the review (M2-T06)", () => {
         busy={false}
         onBack={noop}
         onAction={noop}
-        onRequestChanges={noop}
+        onMessage={noop}
         onOpenApprovals={noop}
         onApprove={noop}
       />,

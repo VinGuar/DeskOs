@@ -252,6 +252,56 @@ describe("DaemonClient", () => {
     ]);
   });
 
+  it("asks for a job only when the box is checked, starts a job card, and talks to a job", async () => {
+    const at = "2026-01-01T00:00:00Z";
+    const question = { id: "m1", role: "user", content: "hi", at, as_job: true };
+    const jobRecord = {
+      id: "j1",
+      title: "T",
+      instructions: "I",
+      state: "running",
+      source: "chat",
+      created_at: at,
+      updated_at: at,
+    };
+    const { fetchImpl, seen } = fakeFetch((url) => {
+      if (url.endsWith("/say")) return { status: 200, body: { result: "queued", job: jobRecord } };
+      if (url.endsWith("/accept"))
+        return {
+          status: 200,
+          body: {
+            proposal: {
+              id: "P1",
+              kind: "job",
+              title: "T",
+              body: "I",
+              status: "accepted",
+              result: { ref: "j1", view: "job" },
+            },
+          },
+        };
+      return { status: 202, body: { conversation_id: "c", question, answer_id: "m2" } };
+    });
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    expect((await client.ask("w", "hi", undefined, { asJob: true })).question.as_job).toBe(true);
+    await client.ask("w", "hi", "c", {});
+    const started = await client.acceptProposal("w", "c", "m", "P1", undefined, { start: true });
+    expect(started.proposal.result).toEqual({ ref: "j1", view: "job" });
+    expect((await client.sayToJob("w", "j/1", "Also the beans")).result).toBe("queued");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST /api/workspaces/w/chats",
+      "POST /api/workspaces/w/chats/c/messages",
+      "POST /api/workspaces/w/chats/c/messages/m/proposals/P1/accept",
+      "POST /api/workspaces/w/jobs/j%2F1/say",
+    ]);
+    expect(seen.map((s) => s.init.body)).toEqual([
+      JSON.stringify({ question: "hi", as_job: true }),
+      JSON.stringify({ question: "hi" }),
+      JSON.stringify({ start: true }),
+      JSON.stringify({ text: "Also the beans" }),
+    ]);
+  });
+
   it("puts source and note ids in the query, where paths are safe", async () => {
     const { fetchImpl, seen } = fakeFetch((url) =>
       url.includes("/chat/source")

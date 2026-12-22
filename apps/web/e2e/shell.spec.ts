@@ -58,7 +58,6 @@ test("switching workspaces changes what is shown, with no leakage", async ({ pag
   const switcher = page.getByRole("combobox", { name: "Workspace" });
   await expect(page.getByRole("article", { name: "Garden beds" })).toBeVisible();
   await switcher.selectOption({ label: "Home projects" });
-  await expect(page.getByText("No panels yet")).toBeVisible();
   await expect(page.getByRole("article", { name: "Garden beds" })).toHaveCount(0);
   await page.getByRole("button", { name: /^Approvals/ }).click();
   await expect(page.getByText("Nothing waiting for approval.")).toBeVisible();
@@ -122,7 +121,8 @@ test("the command palette navigates and switches theme", async ({ page }) => {
 test("the kill switch pauses and resumes automation", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Pause all automation" }).click();
-  await expect(page.getByRole("status")).toContainText("Automation is paused");
+  const paused = page.getByRole("status").filter({ hasText: "Automation is paused" });
+  await expect(paused).toBeVisible();
   await page.getByRole("button", { name: "Resume automation" }).click();
-  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect(paused).toHaveCount(0);
 });

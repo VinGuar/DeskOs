@@ -107,7 +107,7 @@ const threadProps = {
   labels: chatLabels(null),
   onOpenSource: noop,
   onOpenResult: noop,
-  onPrefillJob: noop,
+  jobStatus: () => null,
 };
 
 describe("chat helpers", () => {
@@ -304,7 +304,7 @@ describe("chat rendering", () => {
       );
     expect(render(proposal({ kind: "note" }))).toContain("Save note");
     expect(render(proposal())).toContain("Create chore");
-    expect(render(proposal({ kind: "job" }))).toContain("Open errand form");
+    expect(render(proposal({ kind: "job" }))).toContain("Start errand");
     const reply = render(
       proposal({
         kind: "reply",
