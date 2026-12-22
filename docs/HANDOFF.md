@@ -1,5 +1,5 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 6, after: M2b-T02 context sources pushed with the AI switch for jobs. Session ended here at the owner's request.
+Last updated: 2026-12-22, Claude Code session 7, after: fixed two Windows CI test races (run 51157780623), pushed for a fresh run.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
@@ -9,7 +9,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - M2b-T01 (Ask chat engine): `packages/core/src/chat/` (`ChatModel`, `ClaudeCodeChatModel` with every tool off and fail-closed tool check, `ConversationStore` in `.deskos/chats/`, `ChatEngine`, prompt flattening with a random boundary). `FakeChatModel` in testkit. Workspace config `ai` (`enabled`, unset = off for employer; `chat_model`; `chat_timeout_ms`). `WorkspaceRuntime.chat`, routes in `apps/daemon/src/chat-routes.ts`, tests in `apps/daemon/src/chat.test.ts`. DECISIONS.md "Ask chat engine (M2b-T01)".
 - Job queue honors the AI switch (commit after `2c2c2d8`): employer workspaces need `"ai": { "enabled": true }` to run agents. Tell the owner before the M2 exit demo.
 - M2b-T02 (context sources): `chat/context.ts` (contract, `chat-context-source` point, query words, budget, citation parsing), `chat/sources.ts` (notes, work items, jobs), engine retrieval with per-source time limits, data sections in the prompt, `citations` on answers, route `GET chat/source`. DECISIONS.md "Ask context sources (M2b-T02)".
-- CI: run 51154754998 on `2c2c2d8` passed ubuntu, Windows, e2e, gitleaks, and audit; macOS sat queued (runner problem). The AI switch for jobs and M2b-T02 were pushed afterwards, so the newest run covers M2-T05, M2-T06, M2b-T01, and M2b-T02. First thing next session: read that run (`https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`). If all six jobs are green, flip those four tasks to `[x]` with the run id. If macOS is cancelled or queued again, push the next commit for a fresh run.
+- CI: run 51157780623 on `da9a468` failed on Windows only: two test races (chat cancel landed before the first delta; jobs restart test stopped the daemon before the fake CLI reported its session). macOS was cancelled. Session 7 fixed both tests (wait for the `chat.delta` frame; wait up to about 10 s for the session id and assert it). The newest run covers M2-T05, M2-T06, M2b-T01, M2b-T02. Check it (`https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`). If all six jobs are green, flip those four tasks to `[x]` with the run id. If macOS is cancelled or queued again, push the next commit for a fresh run.
 - Next: M2b-T03 proposals plus the injection corpus and secret redaction of context text.
 - M2-T04 done: run 51144118727 on `d6e43cd`.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
@@ -93,7 +93,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Python `open(..., 'w')` on Windows writes CRLF. Use `newline=''` or run `pnpm format` after; lint fails on CRLF.
 - Do not poll job records from tests at high rate without the guarded read path: on Windows an open reader makes the atomic rename fail. Wait on `job.state` bus events.
 - ui-core tests count as `packages/ui-core` for the boundary check: no domain words even in test labels (use neutral words like "Workbench").
-- Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4).
+- Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4). Windows CI can take seconds to start a child process: give spawn waits about 10 s and assert the condition before going on.
 - `pnpm -s typecheck` can hide a failing package; run `pnpm typecheck` or `pnpm check` and read the exit code.
 - Windows: Node will not spawn `.cmd` / `.bat` without a shell (EINVAL). Use `resolveCommand` before `runProcess` for any owner-supplied program.
 

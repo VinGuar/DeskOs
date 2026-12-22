@@ -251,10 +251,15 @@ describe("Ask API: conversations", () => {
 
   it("answers one at a time, can stop, and refuses bad input", async () => {
     const model = new FakeChatModel().enqueue({ deltas: ["Work"], end: "hang" });
-    const { call, settled } = await setup(model);
+    const { call, settled, daemon } = await setup(model);
+    const a = await subscribe(daemon, "a");
     const asked = await call("POST", "/workspaces/a/chats", { question: "long one" });
     const id = asked.json.conversation_id;
     expect((await call("GET", `/workspaces/a/chats/${id}`)).json.answering).toBe(true);
+    // Cancel only after the first piece streamed, or a slow machine cancels an empty answer.
+    for (let i = 0; i < 1000 && !a.frames.some((f) => f.event?.topic === "chat.delta"); i++) {
+      await new Promise((res) => setTimeout(res, 10));
+    }
     const busy = await call("POST", `/workspaces/a/chats/${id}/messages`, { question: "again" });
     expect(busy).toMatchObject({ status: 409, json: { error: "chat_busy" } });
     expect((await call("POST", `/workspaces/a/chats/${id}/cancel`, {})).json).toEqual({

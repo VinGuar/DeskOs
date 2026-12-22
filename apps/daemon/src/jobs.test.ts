@@ -211,9 +211,11 @@ describe("jobs through the daemon", () => {
       OWNER,
     );
     await s.waitFor(job.id, "running");
-    for (let i = 0; i < 200 && !(await s.w.jobQueue.get(job.id))?.session_id; i++) {
+    // Slow runners can take seconds to start the fake CLI: wait for its session id.
+    for (let i = 0; i < 1000 && !(await s.w.jobQueue.get(job.id))?.session_id; i++) {
       await new Promise((r) => setTimeout(r, 10));
     }
+    expect((await s.w.jobQueue.get(job.id))?.session_id).toBe("fake-session-0001");
     await s.stop();
 
     const fake = prepareFakeClaude(
