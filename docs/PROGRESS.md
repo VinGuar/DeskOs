@@ -1,9 +1,9 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 5)
 
 ## Status
-- Current milestone: M2. M2-T01 to M2-T03 done (CI run 51139642322). M2-T04 pushed, CI pending. Next: M2-T05.
+- Current milestone: M2. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05 pushed, CI pending. Next: M2-T06.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 625 passed and 2 opt-in skipped on all three OSes; Playwright e2e 7/7 on ubuntu CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
+- Test summary: vitest 810 passed and 2 opt-in skipped locally on Windows (CI pending for the M2-T05 commit); Playwright e2e 10/10. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -35,10 +35,11 @@
 - `OsAdapter`, `parseHotkey`, `FakeOsAdapter`, `SystemOsAdapter` (config dir per OS): `packages/core/src/os/`, `packages/adapters/os-*`.
 - Job queue (F1): state table, limits parking jobs with an approval request, restart recovery including a real killed process, kill switch, three real worktrees through the daemon: `packages/core/src/jobs/job-manager.test.ts`, `apps/daemon/src/jobs.test.ts`. Reads no longer make atomic writes fail on Windows: `packages/core/src/storage/atomic.test.ts`.
 - Queue and review UI (M2-T04): `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, Playwright `apps/web/e2e/queue.spec.ts`.
+- Post-run tests (M2-T05): `packages/core/src/jobs/test-run.test.ts`, the "post-run tests" suite in `job-manager.test.ts` (cwd, env allowlist, pass, fail, timeout, cannot start, cancel and kill switch mid-test, owner-only command), `packages/core/src/util/resolve-command.test.ts` (Windows lookup rules on every OS, a real `.cmd` on Windows), daemon routes and config, UI, e2e (default command passes, typed command fails with output).
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M2-T04: CI for the latest commit. See `docs/HANDOFF.md`.
+- M2-T05: CI for the latest commit. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -52,6 +53,9 @@
 - Orphaned agents: when the daemon is killed, its agent process keeps running until it next writes to its closed stdout or finishes; on resume a second agent could briefly share the sandbox. Not killed by stored pid (pid reuse). Medium. Fix idea: a lock file in the sandbox the agent holds, or a process group / job object per agent (adapter code).
 - Approval held across the kill switch lives in memory only; a restart while paused drops it and the job goes to review: low.
 - Local Node 24 on Windows: a vitest worker running `apps/daemon/src/daemon.test.ts` exited with 0xC0000409 twice under full parallel load (about 2 of 15 full runs, never alone, never on CI Node 22, no assertion text). Low; watch. If it shows on CI, try `pool: "threads"` or isolate that file.
+- Post-run tests run the code the agent wrote with no OS-level isolation (network open, any file the user can reach). Env is reduced (no Claude credentials, no DeskOS variables) and the command is owner-only, but a hostile change could still act during `pnpm test`: medium. Fix with the per-agent process group / job object work in the adapters, plus network off where the OS allows. RUNBOOK warns the owner.
+- No "run tests again" button on review: tests rerun only with the next agent run: low.
+- Two Claude sessions worked in this folder at once on 2026-12-22: one committed (`1f3844f`, a docs commit) with the other's half-done M2-T05 files staged. Run one builder session per working tree, or give each its own worktree: medium (process, not code).
 - File-change limit is checked only after a run (worktree diff stages the index): low.
 - CI actions (`actions/checkout@v4`, `setup-node@v4`, `pnpm/action-setup@v4`, `gitleaks-action@v2`) target Node 20 and GitHub warns they are being forced onto Node 24: low. Bump to current majors when convenient. `ubuntu-latest` moves to Ubuntu 26 from 2026-10-19.
 - DeskOS rewrites of hand-edited notes drop YAML comments and convert CRLF to LF: low. Fix later with the `yaml` Document API if users complain.
@@ -69,10 +73,9 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green on the M2-T04 commit (all six jobs), flip M2-T04 to `[x]`.
-2. M2-T05 post-run test command.
-3. M2-T06 approve path behind the gate, then the M2 exit demo.
-4. M2b Ask chat basics (SPEC F13, new, owner request).
+1. Confirm CI green on the M2-T05 commit (all six jobs), flip M2-T05 to `[x]`.
+2. M2-T06 approve path behind the gate, then the M2 exit demo.
+3. M2b Ask chat basics (SPEC F13, new, owner request).
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -84,7 +87,9 @@
 - Did: pushed M2-T02. Reviewed the uncommitted M2-T03 work from session 4 and fixed: a lost queue wakeup, a runner or diff error leaving a job stuck in `running`, cancel racing a finishing run, cancel leaving its approval in the inbox, an approval granted during the kill switch leaving the job stuck, a crash between parking and asking, the cost limit applied per run instead of per job, `max_tokens` never enforced, approve after a pre-run limit skipping the run. Wired `JobManager` into `WorkspaceRuntime` (`jobQueue`) and the kill switch. Added `PathGate` after tests showed Windows renames failing for 3 s under polling reads. Bumped vite for a critical advisory that failed CI audit.
 - Verified by: `pnpm check` (751 tests), `pnpm test:coverage` (floors met; job manager 92% statements, 87% branches), `pnpm test:e2e` 7/7, `pnpm audit --audit-level high`, job suites run 10 times without a flake, the PathGate stress test failing without the gate on Windows. CI run 51132820746 on `e2f0408`: ubuntu, Windows, e2e, gitleaks green, macOS cancelled, audit failed (fixed).
 - Then: CI run 51139642322 green on `319a3ab` (M2-T01 to T03 done; a Windows-only race in the deferred approval path was found by CI and fixed with a deterministic test). Built M2-T04: job API, vocabulary route, ui-core client, queue and review views, e2e. Fixed the scratch provider counting a trailing line break as a line.
-- Left off at: M2-T04 pushed, CI pending.
+- Then: M2-T04 green (run 51144118727). Built M2-T05: post-run test command (workspace default or owner-set per job), run in the sandbox after a successful agent run, result on the job and output tail in the log, Tests section on review, Windows `.cmd` route through `cmd.exe` with refused metacharacters. Found while building: Windows env names need case-insensitive lookup; a bare program name must never resolve from the sandbox folder.
+- Verified by: `pnpm check` (810 tests), coverage floors, `pnpm test:e2e` 10/10, `pnpm audit --audit-level high`, all on Windows.
+- Left off at: M2-T05 pushed, CI pending.
 - Decisions: DECISIONS.md "Job state machine, limits, and recovery (M2-T03)" rewritten. No new external dependencies; `@deskos/pack-swe` added as a daemon dev dependency; vite 8.3.3 to 8.4.5.
 
 ### 2026-12-01 session 4 (continued)

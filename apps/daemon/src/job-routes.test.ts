@@ -52,7 +52,7 @@ class TestRunner implements AgentRunner {
   }
 }
 
-async function setup() {
+async function setup(opts: { jobs?: Record<string, unknown> } = {}) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const configDir = path.join(t.dir, "config");
@@ -61,7 +61,14 @@ async function setup() {
     path.join(configDir, "config.json"),
     JSON.stringify({
       workspaces: [
-        { id: "a", name: "A", type: "side-project", path: path.join(t.dir, "a"), packs: ["swe"] },
+        {
+          id: "a",
+          name: "A",
+          type: "side-project",
+          path: path.join(t.dir, "a"),
+          packs: ["swe"],
+          ...(opts.jobs ? { jobs: opts.jobs } : {}),
+        },
         { id: "b", name: "B", type: "personal", path: path.join(t.dir, "b") },
       ],
     }),
@@ -281,5 +288,50 @@ describe("job routes", () => {
       status: 200,
       json: { jobs: [] },
     });
+  });
+});
+
+describe("post-run tests through the daemon (M2-T05)", () => {
+  const node = process.execPath;
+
+  it("run the workspace's command and show the result on the job and in its log", async () => {
+    const s = await setup({
+      jobs: { test_command: [node, "-e", "console.log('2 passed')"], test_timeout_ms: 60_000 },
+    });
+    expect((await s.call("GET", "/workspaces/a/job-defaults")).json).toEqual({
+      test_command: [node, "-e", "console.log('2 passed')"],
+    });
+    expect((await s.call("GET", "/workspaces/b/job-defaults")).json).toEqual({
+      test_command: null,
+    });
+    const id = (await s.create()).json.job.id;
+    const done = await s.until("a", id, "review");
+    expect(done.test_run).toMatchObject({ outcome: "passed", exit_code: 0 });
+    const log = (await s.call("GET", `/workspaces/a/jobs/${id}/log`)).json.entries as Loose[];
+    expect(log.find((e) => e.kind === "test_finished")).toMatchObject({ stdout: "2 passed\n" });
+  });
+
+  it("a job can name its own command or none", async () => {
+    const s = await setup({ jobs: { test_command: [node, "-e", "process.exit(1)"] } });
+    const own = (await s.create({ test_command: [node, "-e", ""] })).json.job;
+    expect(own.test_command).toEqual([node, "-e", ""]);
+    const none = (await s.create({ test_command: [] })).json.job;
+    expect((await s.until("a", own.id, "review")).test_run.outcome).toBe("passed");
+    expect((await s.until("a", none.id, "review")).test_run).toBeUndefined();
+  });
+
+  it("refuse a test command that is not a program and arguments", async () => {
+    const s = await setup();
+    for (const bad of [
+      "npm test",
+      [""],
+      ["npm", 3],
+      Array.from({ length: 65 }, () => "x"),
+      ["x".repeat(4097)],
+    ]) {
+      const r = await s.create({ test_command: bad });
+      expect(r.status).toBe(400);
+    }
+    expect((await s.call("GET", "/workspaces/a/jobs")).json.jobs).toEqual([]);
   });
 });

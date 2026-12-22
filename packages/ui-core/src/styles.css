@@ -436,6 +436,40 @@ pre {
   white-space: pre-wrap;
 }
 
+.dk-test {
+  display: inline-block;
+  padding: 1px 8px;
+  margin-right: 8px;
+  border: 1px solid var(--dk-border);
+  border-radius: 999px;
+}
+
+.dk-test-passed {
+  border-color: var(--dk-ok);
+  color: var(--dk-ok);
+}
+
+.dk-test-failed,
+.dk-test-timed_out,
+.dk-test-error {
+  border-color: var(--dk-danger);
+  color: var(--dk-danger);
+}
+
+.dk-output {
+  max-height: 400px;
+  white-space: pre-wrap;
+}
+
+.dk-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.dk-check {
+  display: block;
+  margin: 4px 0 8px;
+}
+
 .dk-files {
   list-style: none;
   margin: 0 0 8px;

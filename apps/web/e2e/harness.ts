@@ -31,7 +31,20 @@ writeFileSync(
         path: path.join(root, "work"),
         packs: ["garden"],
       },
-      { id: "home", name: "Home projects", type: "personal", path: path.join(root, "home") },
+      {
+        id: "home",
+        name: "Home projects",
+        type: "personal",
+        path: path.join(root, "home"),
+        // Post-run tests (M2-T05): checks the file the fake agent writes.
+        jobs: {
+          test_command: [
+            process.execPath,
+            "-e",
+            "const t = require('fs').readFileSync('harvest.md', 'utf8'); console.log('checked ' + t.trim().split(String.fromCharCode(10)).length + ' lines'); process.exit(t.includes('Tomatoes') ? 0 : 1);",
+          ],
+        },
+      },
     ],
   }),
 );

@@ -1282,17 +1282,26 @@ describe("JobManager post-run tests (M2-T05)", () => {
     const job = await s.create();
     await s.waitFor(job.id, "review");
     const done = (await s.jobs.get(job.id)) as Job;
-    expect(done.test_run).toMatchObject({ outcome: "passed", exit_code: 0, command: [node, "-e"] .concat([expect.any(String)] as never) });
+    expect(done.test_run).toMatchObject({ outcome: "passed", exit_code: 0 });
+    expect(done.test_run?.command.slice(0, 2)).toEqual([node, "-e"]);
     expect(done.test_run?.finished_at).toMatch(/Z$/);
-    expect(await kinds(s, job.id)).toEqual(["started", "text", "finished", "test_started", "test_finished"]);
+    expect(await kinds(s, job.id)).toEqual([
+      "started",
+      "text",
+      "finished",
+      "test_started",
+      "test_finished",
+    ]);
     const entry = (await lastTest(s, job.id)) as Record<string, unknown>;
     expect(entry).toMatchObject({ outcome: "passed", aborted: false, truncated: false });
     expect(entry.stderr).toMatch(/3 passed/);
     const seen = JSON.parse(entry.stdout as string) as Record<string, unknown>;
     // Agent credentials and DeskOS's own variables never reach the test program.
     expect(seen).toMatchObject({ auth: null, own: null, path: true });
-    expect(realpathSync.native(seen.cwd as string)).toBe(realpathSync.native(done.sandbox?.path as string));
-    const audited = (await s.audit.query({ action: "sandbox.tests" })).map((e) => e.outcome);
+    expect(realpathSync.native(seen.cwd as string)).toBe(
+      realpathSync.native(done.sandbox?.path as string),
+    );
+    const audited = (await s.audit.read({ action: "sandbox.tests" })).entries.map((e) => e.outcome);
     expect(audited).toEqual(["ok"]);
   });
 
@@ -1304,7 +1313,7 @@ describe("JobManager post-run tests (M2-T05)", () => {
     await s.waitFor(job.id, "review");
     expect((await s.jobs.get(job.id))?.test_run).toMatchObject({ outcome: "failed", exit_code: 3 });
     expect((await lastTest(s, job.id))?.stderr).toMatch(/1 failed/);
-    expect((await s.audit.query({ action: "sandbox.tests" }))[0]?.outcome).toBe("info");
+    expect((await s.audit.read({ action: "sandbox.tests" })).entries[0]?.outcome).toBe("info");
   });
 
   it("a command that cannot start is an error result, not a failed job", async () => {
@@ -1354,11 +1363,23 @@ describe("JobManager post-run tests (M2-T05)", () => {
   it("a job's own command replaces the default; an empty one runs nothing", async () => {
     const s = await setup(new ScriptedRunner(ok), { testCommand: script("process.exit(1);") });
     const own = await s.manager.create(
-      { title: "Own", instructions: "x", source: "test", provider: "core.scratch", test_command: script("") },
+      {
+        title: "Own",
+        instructions: "x",
+        source: "test",
+        provider: "core.scratch",
+        test_command: script(""),
+      },
       owner,
     );
     const empty = await s.manager.create(
-      { title: "Empty", instructions: "x", source: "test", provider: "core.scratch", test_command: [] },
+      {
+        title: "Empty",
+        instructions: "x",
+        source: "test",
+        provider: "core.scratch",
+        test_command: [],
+      },
       owner,
     );
     await s.waitFor(own.id, "review");
@@ -1410,7 +1431,7 @@ describe("JobManager post-run tests (M2-T05)", () => {
     expect(after.state).toBe("interrupted");
     expect(after.error).toMatch(/tests/);
     expect(after.test_run).toBeUndefined();
-    expect((await s.audit.query({ action: "sandbox.tests" }))[0]?.data).toMatchObject({
+    expect((await s.audit.read({ action: "sandbox.tests" })).entries[0]?.data).toMatchObject({
       outcome: "stopped",
     });
   });

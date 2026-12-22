@@ -25,6 +25,7 @@ test("create a job, review its changes and log, request changes, then reject it"
   await page.getByLabel("Title").fill("Count the harvest");
   await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
   await expect(page.getByLabel(/Where it works/)).toHaveValue("core.scratch");
+  await expect(page.getByText(/Leave empty to use this workspace's/)).toBeVisible();
   await page.getByLabel("Cost, USD").fill("abc");
   await page.getByRole("button", { name: "Start job" }).click();
   await expect(page.getByRole("alert")).toContainText("positive numbers");
@@ -45,6 +46,12 @@ test("create a job, review its changes and log, request changes, then reject it"
   await expect(log).toContainText("Agent started");
   await expect(log).toContainText("Agent stopped: success, $0.12");
   await expect(page.getByText("$0.12 of $2.00")).toBeVisible();
+  // The workspace's test command ran in the sandbox after the agent.
+  const tests = page.getByRole("region", { name: "Tests" });
+  await expect(page.getByTestId("test-outcome")).toHaveText("Tests passed");
+  await tests.getByText("Output", { exact: true }).click();
+  await expect(tests).toContainText("checked 2 lines");
+  await expect(log).toContainText("Tests passed");
 
   // Request changes: the same session runs again and comes back to review.
   await page.getByLabel(/Request changes/).fill("Add the squash too.");
@@ -75,4 +82,23 @@ test("the command palette opens the new job form", async ({ page }) => {
   await page.getByRole("textbox", { name: "Search commands" }).fill("new job");
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Instructions for the agent")).toBeVisible();
+});
+
+test("a job's own test command runs instead, and a failure shows its output", async ({ page }) => {
+  const violations = await open(page);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
+  await page.getByRole("button", { name: "Queue" }).click();
+  await page.getByText("New job").click();
+  await page.getByLabel("Title").fill("Check the beds");
+  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
+  await page
+    .getByLabel(/Test command/)
+    .fill(`node -e "console.error('beds missing'); process.exit(4)"`);
+  await page.getByRole("button", { name: "Start job" }).click();
+  await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
+  await expect(page.getByTestId("test-outcome")).toHaveText("Tests failed (exit code 4)");
+  const tests = page.getByRole("region", { name: "Tests" });
+  // Open by default when tests fail.
+  await expect(tests).toContainText("beds missing");
+  expect(violations).toEqual([]);
 });

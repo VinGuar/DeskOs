@@ -156,6 +156,13 @@ export {
   raise as raiseJobLimit,
 } from "./jobs/job-manager.ts";
 export {
+  assertTransition,
+  canTransition,
+  FINAL_JOB_STATES,
+  IllegalTransitionError,
+  JOB_TRANSITIONS,
+} from "./jobs/job-states.ts";
+export {
   DEFAULT_TEST_TIMEOUT_MS,
   type RunTestsOptions,
   runTests,
@@ -164,13 +171,6 @@ export {
   type TestOutcome,
   type TestRunResult,
 } from "./jobs/test-run.ts";
-export {
-  assertTransition,
-  canTransition,
-  FINAL_JOB_STATES,
-  IllegalTransitionError,
-  JOB_TRANSITIONS,
-} from "./jobs/job-states.ts";
 export {
   type Disposable,
   failed,

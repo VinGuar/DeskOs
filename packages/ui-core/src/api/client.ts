@@ -111,6 +111,17 @@ export const jobViewSchema = z.looseObject({
     .looseObject({ limit: z.string(), used: nullableNumber, allowed: nullableNumber })
     .optional(),
   pending_approval: z.string().optional(),
+  test_command: z.array(z.string()).optional(),
+  test_run: z
+    .looseObject({
+      command: z.array(z.string()),
+      outcome: z.string(),
+      exit_code: nullableNumber,
+      duration_ms: z.number(),
+      finished_at: z.string(),
+      error: z.string().optional(),
+    })
+    .optional(),
 });
 export type JobView = z.output<typeof jobViewSchema>;
 
@@ -149,6 +160,8 @@ export interface NewJobInput {
     max_tokens?: number;
     max_files_changed?: number;
   };
+  /** Program and arguments. Empty: no tests for this job. Absent: the workspace default. */
+  test_command?: string[];
 }
 
 export type JobAction = "cancel" | "resume" | "discard" | "reject";
@@ -277,6 +290,15 @@ export class DaemonClient {
       z.object({ providers: z.array(providerSchema) }),
     );
     return r.providers;
+  }
+
+  /** The workspace's default post-run test command; null when it has none. */
+  async jobDefaults(workspaceId: string): Promise<{ test_command: string[] | null }> {
+    return this.#call(
+      "GET",
+      `${ws(workspaceId)}/job-defaults`,
+      z.object({ test_command: z.array(z.string()).nullable() }),
+    );
   }
 
   /** Newest first. */

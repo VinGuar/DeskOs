@@ -6,7 +6,7 @@ import {
 } from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { OWNER, type WorkspaceRuntime } from "./workspace-runtime.ts";
+import { commandSchema, OWNER, type WorkspaceRuntime } from "./workspace-runtime.ts";
 
 /** Biggest patch the review screen gets. Larger diffs come back truncated. */
 export const MAX_REVIEW_PATCH_BYTES = 1024 * 1024;
@@ -35,6 +35,8 @@ export const createJobBody = z
     target: z.string().trim().min(1).max(1000).optional(),
     model: z.string().trim().min(1).max(100).optional(),
     budget: budgetBody.optional(),
+    /** Replaces the workspace's test command for this job. Empty: run no tests. */
+    test_command: z.union([z.tuple([]), commandSchema]).optional(),
   })
   .strict();
 
@@ -66,6 +68,10 @@ export function registerJobRoutes(
     withWorkspace(c, (w) => c.json({ providers: w.sandboxProviders() })),
   );
 
+  api.get("/workspaces/:ws/job-defaults", (c) =>
+    withWorkspace(c, (w) => c.json({ test_command: w.config.jobs.test_command ?? null })),
+  );
+
   api.get("/workspaces/:ws/jobs", (c) =>
     withWorkspace(c, async (w) => {
       const jobs = await w.jobQueue.list();
@@ -77,7 +83,7 @@ export function registerJobRoutes(
     withWorkspace(c, async (w) => {
       const body = await readBody(c, createJobBody);
       if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
-      const { title, instructions, provider, target, model, budget } = body.value;
+      const { title, instructions, provider, target, model, budget, test_command } = body.value;
       if (!w.sandboxProviders().some((p) => p.id === provider)) {
         return c.json({ error: "unknown_provider" }, 400);
       }
@@ -90,6 +96,7 @@ export function registerJobRoutes(
           ...(target === undefined ? {} : { target }),
           ...(model === undefined ? {} : { model }),
           ...(budget === undefined ? {} : { budget }),
+          ...(test_command === undefined ? {} : { test_command: [...test_command] }),
         },
         OWNER,
       );

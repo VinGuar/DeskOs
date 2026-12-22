@@ -519,17 +519,26 @@ export class JobManager {
           ...(tested ? { test_run: tested } : {}),
         };
         if (active.stop) {
-          await this.#endStopped(id, active, { ...summary, ...filesChanged }, "stopped while its tests ran");
+          await this.#endStopped(
+            id,
+            active,
+            { ...summary, ...filesChanged },
+            "stopped while its tests ran",
+          );
           return;
         }
         const max = current.budget.max_files_changed;
         if (max !== undefined && changes === null) {
           // Cannot prove the file limit held: ask rather than pass it silently.
-          await this.#limitHit(id, { ...summary, ...filesChanged }, {
-            limit: "max_files_changed",
-            used: null,
-            allowed: max,
-          });
+          await this.#limitHit(
+            id,
+            { ...summary, ...filesChanged },
+            {
+              limit: "max_files_changed",
+              used: null,
+              allowed: max,
+            },
+          );
         } else if (max !== undefined && changes !== null && changes.files > max) {
           await this.#limitHit(
             id,

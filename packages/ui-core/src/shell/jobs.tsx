@@ -127,9 +127,70 @@ export function describeLogEntry(entry: JobLogEntryView): string {
       const cost = typeof e.cost_usd === "number" ? `, ${formatUsd(e.cost_usd)}` : "";
       return `Agent stopped: ${str(e.outcome)}${cost}`;
     }
+    case "test_started":
+      return clip(
+        `Tests started: ${formatCommand(Array.isArray(e.command) ? e.command.map(String) : [])}`,
+      );
+    case "test_finished":
+      return e.aborted === true
+        ? "Tests stopped"
+        : testOutcomeText(
+            str(e.outcome),
+            typeof e.exit_code === "number" ? e.exit_code : null,
+            str(e.error),
+          );
     default:
       return entry.kind;
   }
+}
+
+/** One line for a test result. */
+export function testOutcomeText(outcome: string, exitCode: number | null, error = ""): string {
+  switch (outcome) {
+    case "passed":
+      return "Tests passed";
+    case "failed":
+      return `Tests failed${exitCode === null ? "" : ` (exit code ${exitCode})`}`;
+    case "timed_out":
+      return "Tests ran out of time and were stopped";
+    case "error":
+      return clip(`Tests could not start${error ? `: ${error}` : ""}`);
+    default:
+      return `Tests: ${outcome}`;
+  }
+}
+
+/**
+ * Splits a command typed in one line into program and arguments, the way a
+ * person reads it: spaces separate, double quotes group. No shell runs it;
+ * nothing else is special. Null when a quote is left open.
+ */
+export function parseCommandLine(text: string): string[] | null {
+  const out: string[] = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  for (const ch of text) {
+    if (ch === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (!quoted && /\s/.test(ch)) {
+      if (started) out.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += ch;
+      started = true;
+    }
+  }
+  if (quoted) return null;
+  if (started) out.push(current);
+  return out;
+}
+
+/** A command for display, quoting arguments that need it. */
+export function formatCommand(argv: readonly string[]): string {
+  return argv.map((a) => (a === "" || /[\s"]/.test(a) ? `"${a}"` : a)).join(" ");
 }
 
 export function formatUsd(n: number): string {
@@ -159,6 +220,9 @@ export function newJobFromForm(form: {
   cost: string;
   minutes: string;
   files: string;
+  /** Empty: the workspace default. */
+  tests?: string;
+  noTests?: boolean;
 }): { ok: true; input: NewJobInput } | { ok: false; error: string } {
   const title = form.title.trim();
   const instructions = form.instructions.trim();
@@ -180,6 +244,14 @@ export function newJobFromForm(form: {
     ...(files === undefined ? {} : { max_files_changed: files }),
   };
   const target = form.target.trim();
+  let testCommand: string[] | undefined;
+  if (form.noTests) testCommand = [];
+  else if (form.tests?.trim()) {
+    const parsed = parseCommandLine(form.tests.trim());
+    if (parsed === null) return { ok: false, error: "The test command has an unclosed quote." };
+    if (!parsed[0]) return { ok: false, error: "The test command needs a program name." };
+    testCommand = parsed;
+  }
   return {
     ok: true,
     input: {
@@ -188,6 +260,7 @@ export function newJobFromForm(form: {
       provider: form.provider,
       ...(target ? { target } : {}),
       ...(Object.keys(budget).length > 0 ? { budget } : {}),
+      ...(testCommand ? { test_command: testCommand } : {}),
     },
   };
 }
@@ -195,6 +268,8 @@ export function newJobFromForm(form: {
 export function QueueView(props: {
   jobs: readonly JobView[];
   providers: readonly SandboxProviderView[];
+  /** The workspace's test command, shown as the default. */
+  defaultTestCommand?: readonly string[] | null;
   labels: JobLabels;
   creating: boolean;
   newJobOpen: boolean;
@@ -207,6 +282,7 @@ export function QueueView(props: {
     <section aria-label="Queue" className="dk-queue">
       <NewJobForm
         providers={props.providers}
+        defaultTestCommand={props.defaultTestCommand ?? null}
         labels={labels}
         creating={props.creating}
         open={props.newJobOpen}
@@ -253,6 +329,7 @@ export function QueueView(props: {
 
 function NewJobForm(props: {
   providers: readonly SandboxProviderView[];
+  defaultTestCommand: readonly string[] | null;
   labels: JobLabels;
   creating: boolean;
   open: boolean;
@@ -267,14 +344,16 @@ function NewJobForm(props: {
     cost: "",
     minutes: "",
     files: "",
+    tests: "",
   });
+  const [noTests, setNoTests] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const provider = form.provider || props.providers[0]?.id || "";
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const built = newJobFromForm({ ...form, provider });
+    const built = newJobFromForm({ ...form, provider, noTests });
     if (!built.ok) {
       setError(built.error);
       return;
@@ -325,6 +404,26 @@ function NewJobForm(props: {
           value={form.target}
           onChange={set("target")}
         />
+        <label htmlFor="job-tests">Test command, run after the agent finishes (optional)</label>
+        <input
+          id="job-tests"
+          className="dk-input dk-mono"
+          maxLength={4000}
+          disabled={noTests}
+          placeholder={props.defaultTestCommand ? formatCommand(props.defaultTestCommand) : ""}
+          aria-describedby="job-tests-hint"
+          value={form.tests}
+          onChange={set("tests")}
+        />
+        <p id="job-tests-hint" className="dk-muted">
+          {props.defaultTestCommand
+            ? `Leave empty to use this workspace's: ${formatCommand(props.defaultTestCommand)}`
+            : "This workspace has no default. Runs as a program and its arguments, not through a shell."}
+        </p>
+        <label className="dk-check">
+          <input type="checkbox" checked={noTests} onChange={(e) => setNoTests(e.target.checked)} />{" "}
+          Run no tests
+        </label>
         <fieldset className="dk-limits">
           <legend>Limits (optional). Going past one pauses the run and asks you.</legend>
           <label htmlFor="job-cost">Cost, USD</label>
@@ -458,6 +557,7 @@ export function JobReview(props: {
           ) : null}
         </section>
       ) : null}
+      <TestsSection job={job} log={props.log} />
       <JobActions
         actions={actions}
         busy={props.busy}
@@ -485,6 +585,72 @@ export function JobReview(props: {
           </>
         )}
       </section>
+    </section>
+  );
+}
+
+/** Latest test output from the log, if it is in the part that was loaded. */
+function lastTestEntry(log: readonly JobLogEntryView[]): Record<string, unknown> | null {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i] as JobLogEntryView;
+    if (e.kind === "test_finished" || e.kind === "test_started")
+      return e as Record<string, unknown>;
+    if (e.kind === "started") return null;
+  }
+  return null;
+}
+
+function TestsSection(props: { job: JobView; log: readonly JobLogEntryView[] }): ReactNode {
+  const { job } = props;
+  const entry = lastTestEntry(props.log);
+  const running = entry?.kind === "test_started" && isActive(job.state);
+  // While a new run is under way, the last result is about older work.
+  const run = isActive(job.state) ? undefined : job.test_run;
+  if (!run && !running) {
+    if (job.state !== "review") return null;
+    return (
+      <section aria-label="Tests">
+        <h3>Tests</h3>
+        <p className="dk-muted">No tests ran for this run.</p>
+      </section>
+    );
+  }
+  const finished = entry?.kind === "test_finished" ? entry : null;
+  const stdout = str(finished?.stdout);
+  const stderr = str(finished?.stderr);
+  return (
+    <section aria-label="Tests">
+      <h3>Tests</h3>
+      {running ? (
+        <p className="dk-muted">Tests are running.</p>
+      ) : run ? (
+        <>
+          <p>
+            <span className={`dk-test dk-test-${run.outcome}`} data-testid="test-outcome">
+              {testOutcomeText(run.outcome, run.exit_code, run.error ?? "")}
+            </span>
+            <span className="dk-muted">{` in ${(run.duration_ms / 1000).toFixed(1)} s`}</span>
+          </p>
+          <p>
+            <code>{formatCommand(run.command)}</code>
+          </p>
+          {finished?.truncated === true ? (
+            <p className="dk-muted">The output was long; only its end is kept.</p>
+          ) : null}
+          {stdout ? (
+            <details open={run.outcome !== "passed"}>
+              <summary>Output</summary>
+              <pre className="dk-pre dk-output">{stdout}</pre>
+            </details>
+          ) : null}
+          {stderr ? (
+            <details open={run.outcome !== "passed"}>
+              <summary>Error output</summary>
+              <pre className="dk-pre dk-output">{stderr}</pre>
+            </details>
+          ) : null}
+        </>
+      ) : null}
     </section>
   );
 }

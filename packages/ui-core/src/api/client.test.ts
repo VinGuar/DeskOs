@@ -137,6 +137,8 @@ describe("DaemonClient", () => {
       if (url.includes("/log"))
         return { status: 200, body: { entries: [{ kind: "text", at: "x" }], total: 1 } };
       if (url.endsWith("/diff")) return { status: 200, body: { diff: null } };
+      if (url.endsWith("/job-defaults"))
+        return { status: 200, body: { test_command: ["pnpm", "test"] } };
       return { status: 200, body: { job: jobRecord } };
     });
     const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
@@ -150,6 +152,7 @@ describe("DaemonClient", () => {
     expect(await client.jobDiff("w", "j/1")).toBeNull();
     await client.jobAction("w", "j/1", "reject");
     await client.requestChanges("w", "j/1", "More");
+    expect(await client.jobDefaults("w")).toEqual({ test_command: ["pnpm", "test"] });
     expect(seen.map((x) => `${x.init.method} ${x.url}`)).toEqual([
       "GET /api/workspaces/w/vocabulary",
       "GET /api/workspaces/w/sandbox-providers",
@@ -160,6 +163,7 @@ describe("DaemonClient", () => {
       "GET /api/workspaces/w/jobs/j%2F1/diff",
       "POST /api/workspaces/w/jobs/j%2F1/reject",
       "POST /api/workspaces/w/jobs/j%2F1/request-changes",
+      "GET /api/workspaces/w/job-defaults",
     ]);
     expect(seen[4]?.init.body).toBe(
       JSON.stringify({ title: "T", instructions: "I", provider: "core.scratch" }),

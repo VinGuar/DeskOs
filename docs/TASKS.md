@@ -32,7 +32,7 @@ Exit: UI shows an empty dashboard with working workspace switching, approvals in
 - [x] M2-T02 (CI run 51139642322) `AgentRunner` for Claude Code headless, with verified CLI flags recorded in DECISIONS.md. Fake claude binary integration tests.
 - [x] M2-T03 (CI run 51139642322) Job state machine, budgets and limits, orphan detection and resume. `JobManager` wired into the workspace runtime and kill switch.
 - [x] M2-T04 (CI run 51144118727) Queue UI and review screen (diff view, event log, test results, approve/reject/request changes). Test results land with M2-T05, approve with M2-T06, open in editor with M3 (see DECISIONS.md).
-- [ ] M2-T05 Post-run test execution in sandbox with configurable command, captured results.
+- [~] local M2-T05 Post-run test execution in sandbox with configurable command, captured results.
 - [ ] M2-T06 Approve path: open PR or merge behind the approval gate.
 Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and approved from the UI.
 

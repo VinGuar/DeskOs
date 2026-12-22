@@ -67,3 +67,4 @@ Owner checks before M2 exit (the fake claude binary cannot prove these):
 - [ ] Real `claude` CLI accepts the prompt on stdin with `-p` and no prompt argument (`echo "say hi" | claude -p --output-format stream-json --verbose`). If not, switch `ClaudeCodeRunner` to `--input-format stream-json`.
 - [ ] A real run's stream-json lines parse with no `malformed` events (`init`, `assistant`, `user`, `result`).
 - [ ] In `acceptEdits` mode with no `--allowedTools`, a shell command the agent tries is denied and shows up in `permission_denials`.
+- [ ] Windows: a workspace with `"jobs": { "test_command": ["pnpm", "test"] }` on a real project runs the tests after a job and the review screen shows the result (the `.cmd` route through `cmd.exe`). CI covers this with a generated `.cmd` file only.

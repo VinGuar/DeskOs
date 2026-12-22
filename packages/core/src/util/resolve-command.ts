@@ -41,13 +41,19 @@ const CMD_UNSAFE = /["%!^&|<>\r\n\0]/;
 export function resolveCommand(
   command: string,
   args: readonly string[],
-  opts: { cwd?: string; env?: Readonly<Record<string, string | undefined>>; platform?: string } = {},
+  opts: {
+    cwd?: string;
+    env?: Readonly<Record<string, string | undefined>>;
+    platform?: string;
+    /** For tests on other platforms: whether a file exists. */
+    isFile?: (p: string) => boolean;
+  } = {},
 ): ResolvedCommand {
   const platform = opts.platform ?? process.platform;
   const plain = { command, args: [...args], windowsVerbatimArguments: false };
   if (platform !== "win32") return plain;
   const env = opts.env ?? process.env;
-  const found = findOnWindows(command, env, opts.cwd);
+  const found = findOnWindows(command, env, opts.cwd, opts.isFile ?? isFile);
   // Without a full path, Windows would also look in the working folder, which the agent controls.
   if (!found) throw new CommandNotFoundError(command);
   if (!/\.(cmd|bat)$/i.test(found)) return { ...plain, command: found };
@@ -57,7 +63,7 @@ export function resolveCommand(
   }
   const line = [found, ...args].map((t) => `"${t}"`).join(" ");
   return {
-    command: env.ComSpec ?? env.COMSPEC ?? "cmd.exe",
+    command: envValue(env, "ComSpec") ?? "cmd.exe",
     args: ["/d", "/s", "/c", `"${line}"`],
     windowsVerbatimArguments: true,
   };
@@ -68,25 +74,42 @@ function findOnWindows(
   command: string,
   env: Readonly<Record<string, string | undefined>>,
   cwd: string | undefined,
+  exists: (p: string) => boolean,
 ): string | null {
   const win = path.win32;
-  const exts = (env.PATHEXT ?? env.Pathext ?? ".COM;.EXE;.BAT;.CMD")
+  const exts = (envValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
     .split(";")
     .filter((e) => e.length > 0);
   const hasExt = win.extname(command).length > 0;
-  const candidates = (base: string) => (hasExt ? [base, ...exts.map((e) => base + e)] : exts.map((e) => base + e));
+  const candidates = (base: string) =>
+    hasExt ? [base, ...exts.map((e) => base + e)] : exts.map((e) => base + e);
   const hasDir = /[\\/]/.test(command) || win.isAbsolute(command);
   const dirs = hasDir
     ? [win.resolve(cwd ?? process.cwd(), win.dirname(command))]
     : // A bare name means PATH only: never the working folder, which the agent controls.
-      (env.Path ?? env.PATH ?? "").split(";").filter((d) => d.length > 0);
+      (envValue(env, "PATH") ?? "")
+        .split(";")
+        .map((d) => d.replace(/^"(.*)"$/, "$1"))
+        .filter((d) => d.length > 0);
   const name = win.basename(command);
   for (const dir of dirs) {
     for (const file of candidates(win.join(dir, name))) {
-      if (isFile(file)) return file;
+      if (exists(file)) return file;
     }
   }
   return null;
+}
+
+/** Windows variable names ignore case; a plain object does not. The first match wins. */
+function envValue(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string | undefined {
+  const want = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === want && value !== undefined) return value;
+  }
+  return undefined;
 }
 
 function isFile(p: string): boolean {

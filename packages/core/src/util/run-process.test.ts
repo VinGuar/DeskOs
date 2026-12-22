@@ -36,6 +36,17 @@ describe("runProcess", () => {
     expect(r.stdout).toBe(`hi|${process.cwd()}|v`);
   });
 
+  it("keeps the end of an over-long stream when asked", async () => {
+    const r = await runProcess(
+      node,
+      script("for (let i = 0; i < 2000; i++) process.stdout.write('line ' + i + '\\n');"),
+      { maxOutputBytes: 100, keep: "tail" },
+    );
+    expect(r.truncated).toBe(true);
+    expect(Buffer.byteLength(r.stdout)).toBe(100);
+    expect(r.stdout.endsWith("line 1999\n")).toBe(true);
+  });
+
   it("caps output per stream", async () => {
     const r = await runProcess(node, script("process.stdout.write('x'.repeat(5000))"), {
       maxOutputBytes: 100,

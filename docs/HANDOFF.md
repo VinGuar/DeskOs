@@ -1,15 +1,17 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 5, after: M2-T04 green on CI (run 51144118727) and flipped; SPEC F13 (Ask chat) added.
+Last updated: 2026-12-22, Claude Code session 5, after: M2-T05 post-run tests pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
-- Active task: none in progress. M2-T04 done, all six CI jobs green in run 51144118727 on `d6e43cd`. Next: M2-T05 post-run test command in the sandbox, results captured and shown on the review screen (`shell/jobs.tsx` JobReview). Earlier ubuntu failure in run 51142375007 was a test race, fixed in the test only.
-- What M2-T04 added: daemon routes `apps/daemon/src/job-routes.ts` plus `/vocabulary` in `server.ts`; ui-core client methods in `api/client.ts`; `shell/jobs.tsx` (QueueView, JobReview, DiffView, helpers); App wiring (Queue tab, live `job.*`, palette "New job"); CSS; e2e `apps/web/e2e/queue.spec.ts`, harness runs fake claude. Design: DECISIONS.md "Queue and review API (M2-T04)".
-- Then: M2-T05 post-run test command in the sandbox (results shown on the review screen), M2-T06 approve path (merge or PR) behind the gate, then M2 exit demo.
+- Active task: M2-T05 post-run tests, all code pushed (see `git log`). Green locally on Windows: `pnpm check`, coverage floors, e2e 10/10, audit. Next step: check the CI run for the latest commit; when all six jobs are green, flip M2-T05 to `[x]` with the run id. Commit `1f3844f` (a docs-only message) accidentally holds an early half of M2-T05 from a parallel session; its CI run may fail, which is expected; judge by the newest commit.
+- M2-T04 done: run 51144118727 on `d6e43cd`, all six jobs green.
+- What M2-T05 added: `packages/core/src/jobs/test-run.ts` (`runTests`, never throws), `util/resolve-command.ts` (PATH/PATHEXT lookup, Windows `.cmd` via `cmd.exe` with refused metacharacters), `runProcess` `keep: "tail"` and `windowsVerbatimArguments`, `sandboxEnv` in `agents/agent-runner.ts`. Job record: `test_command` (owner-only override, `[]` = none), `test_run` (summary); log entries `test_started` / `test_finished` (output tail). `JobManager` options `testCommand`, `testTimeoutMs`, `testEnv`. Daemon: workspace config `jobs.test_command` / `jobs.test_timeout_ms`, `GET /workspaces/:ws/job-defaults`, `test_command` on create. UI: form field plus "Run no tests", Tests section on review. Design: DECISIONS.md "Post-run tests (M2-T05)".
+- Then: M2-T06 approve path (merge or PR) behind the gate, then M2 exit demo.
+- Two other Claude sessions were open on this folder (one committed while this one was mid-task). Before committing, run `git status` and check that only your own files are staged.
 - After M2: new milestone M2b, Ask chat basics (SPEC F13, added 2026-12-22 at the owner's request; DECISIONS.md "Ask chat added to the spec (F13)"). Chat view plus a panel over any view, read and draft only, plus a job chat transcript.
-- Owner must run the three real-CLI checks in TESTING.md before M2 exit.
+- Owner must run the four real-machine checks in TESTING.md before M2 exit (three real-CLI, one Windows `pnpm test` through a job).
 - macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
@@ -37,7 +39,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
 - `packages/core/src/os/os-adapter.ts`: `OsAdapter`, `OsResult` (never throw for unsupported), `ResolvedMode`, `parseHotkey`. `packages/adapters/os-fake`: `FakeOsAdapter` (ordered call log, capability switches, `press`, `setMonitors`, `failNext`). `packages/adapters/os-system`: `SystemOsAdapter` (config dir per OS; desktop actions unsupported until M3).
 - `packages/pack-hello`: throwaway test pack (vocabulary, panel, commands, note type, scheduled task, connector-gated approval act).
-- `packages/ui-core/src/shell/jobs.tsx`: queue and review views. `apps/daemon/src/job-routes.ts`: job API.
+- `packages/ui-core/src/shell/jobs.tsx`: queue and review views (incl. Tests section). `apps/daemon/src/job-routes.ts`: job API.
+- `packages/core/src/jobs/test-run.ts` and `util/resolve-command.ts`: post-run tests and safe program lookup (Windows `.cmd`).
 - `packages/core/src/jobs/`: `JobManager` (queue, limits, approvals to continue, restart recovery, kill switch), `job-states.ts` (transition table), `crash-child.fixture.ts` (child process for the kill test). `packages/core/src/agents/agent-runner.ts`: `ClaudeCodeRunner`.
 - `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
@@ -82,6 +85,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Do not poll job records from tests at high rate without the guarded read path: on Windows an open reader makes the atomic rename fail. Wait on `job.state` bus events.
 - ui-core tests count as `packages/ui-core` for the boundary check: no domain words even in test labels (use neutral words like "Workbench").
 - Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4).
+- Windows: Node will not spawn `.cmd` / `.bat` without a shell (EINVAL). Use `resolveCommand` before `runProcess` for any owner-supplied program.
 
 ## Open questions for the owner
 - Repo is public; plan default was private. Keep public?

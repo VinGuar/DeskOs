@@ -682,5 +682,22 @@ describe("config", () => {
     await expect(readDaemonConfig(t.dir)).rejects.toThrow(/absolute/);
     write([{ id: "a", name: "A", type: "company", path: abs }]);
     await expect(readDaemonConfig(t.dir)).rejects.toThrow();
+    // A test command is a program and its arguments, never a shell string.
+    for (const jobs of [
+      { test_command: "npm test" },
+      { test_command: [] },
+      { test_command: [""] },
+      { test_timeout_ms: 0 },
+      { test_command: ["npm"], shell: true },
+    ]) {
+      write([{ id: "a", name: "A", type: "personal", path: abs, jobs }]);
+      await expect(readDaemonConfig(t.dir)).rejects.toThrow();
+    }
+    write([
+      { id: "a", name: "A", type: "personal", path: abs, jobs: { test_command: ["npm", "test"] } },
+    ]);
+    expect((await readDaemonConfig(t.dir)).workspaces[0]?.jobs).toEqual({
+      test_command: ["npm", "test"],
+    });
   });
 });

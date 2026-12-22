@@ -97,7 +97,11 @@ export const jobSchema = z.looseObject({
    * run, instead of the workspace default. Empty: run no tests. Only the
    * owner can set it (JobManager.create).
    */
-  test_command: z.array(z.string().min(1).max(4096)).max(64).optional(),
+  test_command: z
+    .array(z.string().max(4096))
+    .max(64)
+    .refine((argv) => argv.length === 0 || (argv[0] ?? "").length > 0, "program name is empty")
+    .optional(),
   /** Result of the most recent post-run test command. Its output is in the job log. */
   test_run: z
     .object({

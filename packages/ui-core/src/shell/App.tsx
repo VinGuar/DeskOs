@@ -92,6 +92,7 @@ export function App(props: AppProps): ReactNode {
   const [jobs, setJobs] = useState<JobView[]>(init.jobs ?? []);
   const [providers, setProviders] = useState<SandboxProviderView[]>(init.providers ?? []);
   const [vocabulary, setVocabulary] = useState<Vocabulary | null>(init.vocabulary ?? null);
+  const [defaultTests, setDefaultTests] = useState<string[] | null>(null);
   const [review, setReview] = useState<ReviewState | null>(init.review ?? null);
   const [newJobOpen, setNewJobOpen] = useState(init.newJobOpen ?? false);
   // The open job, read by the live-update handler without resubscribing.
@@ -187,6 +188,7 @@ export function App(props: AppProps): ReactNode {
     void loadJobs(current);
     void client.sandboxProviders(current).then(setProviders, fail);
     void client.vocabulary(current).then(setVocabulary, fail);
+    void client.jobDefaults(current).then((d) => setDefaultTests(d.test_command), fail);
     if (!stream) return;
     return stream.subscribe(current, LIVE_TOPICS, (event) => {
       if (event.topic.startsWith("approval.")) void loadPending(current);
@@ -454,6 +456,7 @@ export function App(props: AppProps): ReactNode {
           <QueueView
             jobs={jobs}
             providers={providers}
+            defaultTestCommand={defaultTests}
             labels={jobLabels(vocabulary)}
             creating={busy === "new-job"}
             newJobOpen={newJobOpen}

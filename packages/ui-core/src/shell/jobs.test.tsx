@@ -6,13 +6,16 @@ import { App } from "./App.tsx";
 import {
   describeLogEntry,
   diffLines,
+  formatCommand,
   isActive,
   JobReview,
   jobActions,
   jobLabels,
   newJobFromForm,
+  parseCommandLine,
   QueueView,
   stateLabel,
+  testOutcomeText,
 } from "./jobs.tsx";
 
 const at = "2026-01-01T00:00:00.000Z";
@@ -385,5 +388,157 @@ describe("queue and review rendering", () => {
     );
     expect(review).toContain("Back to queue");
     expectNoInlineStyles(review);
+  });
+});
+
+describe("post-run tests in the UI (M2-T05)", () => {
+  const review = (j: JobView, log: Parameters<typeof JobReview>[0]["log"]) =>
+    renderToString(
+      <JobReview
+        job={j}
+        log={log}
+        logTotal={log.length}
+        diff={{ status: "none" }}
+        labels={labels}
+        busy={false}
+        onBack={noop}
+        onAction={noop}
+        onRequestChanges={noop}
+        onOpenApprovals={noop}
+      />,
+    );
+  const run = (outcome: string, exit_code: number | null, extra = {}) => ({
+    command: ["pnpm", "test", "--filter", "my lib"],
+    outcome,
+    exit_code,
+    duration_ms: 2500,
+    finished_at: at,
+    ...extra,
+  });
+
+  it("splits a typed command into program and arguments, with no shell meaning", () => {
+    expect(parseCommandLine("pnpm test")).toEqual(["pnpm", "test"]);
+    expect(parseCommandLine('  node  "my script.js"  --x="a b" ')).toEqual([
+      "node",
+      "my script.js",
+      "--x=a b",
+    ]);
+    expect(parseCommandLine('run ""')).toEqual(["run", ""]);
+    expect(parseCommandLine("a && b; $(c) | d")).toEqual(["a", "&&", "b;", "$(c)", "|", "d"]);
+    expect(parseCommandLine('open "quote')).toBeNull();
+    expect(parseCommandLine("")).toEqual([]);
+    expect(formatCommand(["pnpm", "test", "my lib", ""])).toBe('pnpm test "my lib" ""');
+  });
+
+  it("the form sends a parsed command, an empty one for no tests, or none for the default", () => {
+    const base = {
+      title: "T",
+      instructions: "I",
+      provider: "core.scratch",
+      target: "",
+      cost: "",
+      minutes: "",
+      files: "",
+    };
+    expect(newJobFromForm({ ...base, tests: "pnpm test" })).toMatchObject({
+      ok: true,
+      input: { test_command: ["pnpm", "test"] },
+    });
+    expect(newJobFromForm({ ...base, tests: "pnpm test", noTests: true })).toMatchObject({
+      ok: true,
+      input: { test_command: [] },
+    });
+    const plain = newJobFromForm({ ...base, tests: "  " });
+    expect(plain.ok && "test_command" in plain.input).toBe(false);
+    expect(newJobFromForm({ ...base, tests: '"unclosed' })).toEqual({
+      ok: false,
+      error: "The test command has an unclosed quote.",
+    });
+    expect(newJobFromForm({ ...base, tests: '"" x' })).toEqual({
+      ok: false,
+      error: "The test command needs a program name.",
+    });
+  });
+
+  it("describes test results in plain words", () => {
+    expect(testOutcomeText("passed", 0)).toBe("Tests passed");
+    expect(testOutcomeText("failed", 2)).toBe("Tests failed (exit code 2)");
+    expect(testOutcomeText("failed", null)).toBe("Tests failed");
+    expect(testOutcomeText("timed_out", null)).toBe("Tests ran out of time and were stopped");
+    expect(testOutcomeText("error", null, "program not found: x")).toBe(
+      "Tests could not start: program not found: x",
+    );
+    expect(describeLogEntry({ kind: "test_started", at, command: ["pnpm", "test"] })).toBe(
+      "Tests started: pnpm test",
+    );
+    expect(describeLogEntry({ kind: "test_finished", at, outcome: "failed", exit_code: 1 })).toBe(
+      "Tests failed (exit code 1)",
+    );
+    expect(describeLogEntry({ kind: "test_finished", at, aborted: true, outcome: "failed" })).toBe(
+      "Tests stopped",
+    );
+  });
+
+  it("the review shows the result, the command, and the output as text", () => {
+    const html = review(job({ test_run: run("failed", 1) }), [
+      { kind: "started", at },
+      { kind: "finished", at, outcome: "success" },
+      { kind: "test_started", at, command: ["pnpm", "test"] },
+      {
+        kind: "test_finished",
+        at,
+        outcome: "failed",
+        exit_code: 1,
+        stdout: "1 failed <b>x</b>",
+        stderr: "AssertionError",
+        truncated: true,
+      },
+    ]);
+    expect(html).toContain("Tests failed (exit code 1)");
+    expect(html).toContain("in 2.5 s");
+    expect(html).toContain("pnpm test --filter &quot;my lib&quot;");
+    expect(html).toContain("1 failed &lt;b&gt;x&lt;/b&gt;");
+    expect(html).toContain("AssertionError");
+    expect(html).toContain("only its end is kept");
+    expect(html).not.toContain("<b>");
+    expectNoInlineStyles(html);
+  });
+
+  it("says when tests are running, and when none ran", () => {
+    const running = review(job({ state: "running", last_run: undefined }), [
+      { kind: "started", at },
+      { kind: "test_started", at, command: ["pnpm", "test"] },
+    ]);
+    expect(running).toContain("Tests are running.");
+    const rerun = review(job({ state: "running", test_run: run("passed", 0) }), [
+      { kind: "started", at },
+    ]);
+    expect(rerun).not.toContain("Tests passed");
+    expect(review(job(), [])).toContain("No tests ran for this run.");
+    // Output from an earlier run is not shown as this run's.
+    const stale = review(job({ test_run: run("passed", 0) }), [
+      { kind: "test_finished", at, outcome: "failed", stdout: "OLD OUTPUT" },
+      { kind: "started", at },
+    ]);
+    expect(stale).toContain("Tests passed");
+    expect(stale).not.toContain("OLD OUTPUT");
+  });
+
+  it("the new job form shows the workspace default", () => {
+    const html = renderToString(
+      <QueueView
+        jobs={[]}
+        providers={[{ id: "core.scratch", label: "Scratch folder" }]}
+        defaultTestCommand={["pnpm", "test"]}
+        labels={labels}
+        creating={false}
+        newJobOpen={true}
+        onNewJobToggle={noop}
+        onCreate={noop}
+        onOpen={noop}
+      />,
+    );
+    expect(html).toContain("Leave empty to use this workspace&#x27;s: pnpm test");
+    expect(html).toContain("Run no tests");
   });
 });

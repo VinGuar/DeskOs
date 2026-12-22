@@ -40,6 +40,13 @@ export const WORKSPACE_TYPES = [
   "school",
 ] as const;
 
+/** Program and arguments, never a shell string. The program name cannot be empty. */
+export const commandSchema = z
+  .array(z.string().max(4096))
+  .min(1)
+  .max(64)
+  .refine((argv) => (argv[0] ?? "").length > 0, "program name is empty");
+
 export const workspaceConfigSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
   name: z.string().min(1).max(80),
@@ -48,6 +55,19 @@ export const workspaceConfigSchema = z.object({
   path: z.string().min(1),
   /** Packs to enable, in order. */
   packs: z.array(z.string()).default([]),
+  jobs: z
+    .object({
+      /** Run in each job's sandbox after a successful agent run, unless the job names its own. */
+      test_command: commandSchema.optional(),
+      test_timeout_ms: z
+        .number()
+        .int()
+        .positive()
+        .max(24 * 60 * 60 * 1000)
+        .optional(),
+    })
+    .strict()
+    .default({}),
 });
 export type WorkspaceConfig = z.output<typeof workspaceConfigSchema>;
 export type WorkspaceConfigInput = z.input<typeof workspaceConfigSchema>;
@@ -212,6 +232,8 @@ export class WorkspaceRuntime {
       providers,
       bus: opts.bus,
       onError,
+      ...(config.jobs.test_command ? { testCommand: config.jobs.test_command } : {}),
+      ...(config.jobs.test_timeout_ms ? { testTimeoutMs: config.jobs.test_timeout_ms } : {}),
       ...withClock,
     });
     runtime = new WorkspaceRuntime({
