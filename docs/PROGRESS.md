@@ -1,9 +1,10 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 7)
 
 ## Status
-- Current milestone: M2 (code done; waits on the owner's exit demo and real-machine checks), M2b (all code done; CI green on every OS except macOS, which keeps getting cancelled by runner capacity), M3 (in progress: T01 and T05 committed, T06 halfway).
+- Current milestone: M3 (in progress: T01 and T05 code done, T06 backend done, UI next). M2 and M2b code done; both wait on one CI run green on all six jobs including macOS (macOS keeps getting cancelled or queued by runner capacity). The owner ran the M2 exit demo and real-machine checks on Windows with this session (TESTING.md, all pass after four fixes).
+- Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Next: a UI redesign for a cleaner, better organized app (plan in HANDOFF.md).
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1009 passed and 2 opt-in skipped locally on Windows; Playwright e2e 11/11 in CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 92.2% statements, 87.3% branches. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%. Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
+- Test summary: vitest 1137 passed and 2 opt-in skipped locally on Windows; Playwright e2e 16/16 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
 - Home assistant (owner's request): "Make this a job" checkbox, one-click Start of a fully written job card, job chat that takes messages while the agent works, Queue form removed: `packages/core/src/chat/chat-proposals.test.ts` ("Make this a job"), `packages/core/src/jobs/job-manager.test.ts` (talk while it works), `apps/daemon/src/chat-safety.test.ts`, `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/home.test.tsx`, Playwright `apps/web/e2e/home.spec.ts`. Local: vitest 1136 passed, 2 skipped; e2e 16/16.
