@@ -68,6 +68,12 @@ describe("shell rendering", () => {
     expect(html).toContain("Resume automation");
     expect(html).toContain('aria-label="Command palette"');
     expect(html).toContain("Switch workspace: Side thing");
+    // The sidebar: the open view is marked, and counts describe without renaming.
+    expect(html).toContain('aria-label="Views"');
+    expect(html).toMatch(/aria-current="page"[^>]*>(<svg[\s\S]*?<\/svg>)?<span>Approvals<\/span>/);
+    expect(html).toContain("1 waiting");
+    expect(html).toContain('aria-label="Workspace"');
+    expect(html).toContain(">New chat<");
     // Untrusted text is escaped, never rendered as markup.
     expect(html).not.toContain("<b>hello</b>");
     expect(html).toContain("&lt;b&gt;hello&lt;/b&gt;");
@@ -101,16 +107,15 @@ describe("shell rendering", () => {
     expect(html).toContain("Plain words");
     expect(html).toContain("not available in this build");
     expectNoInlineStyles(html);
-    expect(renderToString(<PanelGrid workspaceId="a" registry={registry} panels={[]} />)).toContain(
-      "No panels yet",
-    );
+    // No panels, no box: Home's rail shows only the jobs then.
+    expect(renderToString(<PanelGrid workspaceId="a" registry={registry} panels={[]} />)).toBe("");
   });
 
   it("renders approvals and audit views, including empty states", () => {
     const noop = () => {};
     expect(
       renderToString(<ApprovalsList pending={[]} busy={null} onApprove={noop} onReject={noop} />),
-    ).toContain("Nothing waiting");
+    ).toContain("Nothing waiting for approval.");
     const busy = renderToString(
       <ApprovalsList pending={[pending]} busy="p1" onApprove={noop} onReject={noop} />,
     );

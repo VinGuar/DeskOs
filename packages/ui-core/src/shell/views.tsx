@@ -2,15 +2,24 @@ import { Component, type ReactNode, useState } from "react";
 import type { AuditEntryView, PanelView, PendingActionView } from "../api/client.ts";
 import type { PaletteCommand } from "../palette/palette.ts";
 import type { PanelProps, PanelRegistry } from "../panels/registry.ts";
+import { formatTime, formatUntil } from "./format.ts";
+import { Icon, Logo } from "./icons.tsx";
+import { EmptyState, PageHeader, StatusDot } from "./ui.tsx";
+
+export { formatTime } from "./format.ts";
 
 export function NoToken(): ReactNode {
   return (
-    <main className="dk-empty" aria-labelledby="no-token-title">
-      <h1 id="no-token-title">DeskOS</h1>
-      <p>This page needs the link the daemon printed when it started.</p>
-      <p>
-        Open the <code>http://127.0.0.1:…/#token=…</code> link from the terminal running the daemon.
-      </p>
+    <main className="dk-notoken" aria-labelledby="no-token-title">
+      <div className="dk-notoken-card">
+        <Logo />
+        <h1 id="no-token-title">DeskOS</h1>
+        <p>This page needs the link the daemon printed when it started.</p>
+        <p>
+          Open the <code>http://127.0.0.1:…/#token=…</code> link from the terminal running the
+          daemon.
+        </p>
+      </div>
     </main>
   );
 }
@@ -40,30 +49,26 @@ class PanelBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
+/** Pack panels, each in its own card. A panel that breaks only breaks itself. */
 export function PanelGrid(props: {
   panels: readonly PanelView[];
   workspaceId: string;
   registry: PanelRegistry;
 }): ReactNode {
-  if (props.panels.length === 0) {
-    return (
-      <section className="dk-empty" aria-label="Dashboard">
-        <p>No panels yet. Panels appear here when a pack that provides them is enabled.</p>
-      </section>
-    );
-  }
+  if (props.panels.length === 0) return null;
   return (
-    <section className="dk-grid" aria-label="Dashboard">
+    <section className="dk-panels" aria-label="Panels">
       {props.panels.map((panel) => {
         const Render = props.registry.get(panel.value.component);
         return (
           <article
             key={panel.id}
-            className={`dk-panel dk-panel-${panel.value.size}`}
+            className="dk-panel"
+            data-size={panel.value.size}
             aria-label={panel.value.title}
             data-panel-id={panel.id}
           >
-            <h2>{panel.value.title}</h2>
+            <h3 className="dk-panel-title">{panel.value.title}</h3>
             {Render ? (
               <PanelBoundary>
                 <Render panel={panel} workspaceId={props.workspaceId} />
@@ -84,26 +89,30 @@ export function ApprovalsList(props: {
   onApprove: (id: string, note: string) => void;
   onReject: (id: string, note: string) => void;
 }): ReactNode {
-  if (props.pending.length === 0) {
-    return (
-      <section className="dk-empty" aria-label="Approvals">
-        <p>Nothing waiting for approval.</p>
-      </section>
-    );
-  }
   return (
-    <section aria-label="Approvals">
-      <ul className="dk-list">
-        {props.pending.map((p) => (
-          <ApprovalItem
-            key={p.id}
-            item={p}
-            busy={props.busy === p.id}
-            onApprove={props.onApprove}
-            onReject={props.onReject}
-          />
-        ))}
-      </ul>
+    <section className="dk-page dk-page-narrow" aria-labelledby="approvals-title">
+      <PageHeader
+        id="approvals-title"
+        title="Approvals"
+        subtitle="Actions waiting for your OK. Nothing runs until you approve it."
+      />
+      {props.pending.length === 0 ? (
+        <EmptyState icon="inbox" title="All clear">
+          Nothing waiting for approval. When something needs your OK, it shows up here.
+        </EmptyState>
+      ) : (
+        <ul className="dk-approvals">
+          {props.pending.map((p) => (
+            <ApprovalItem
+              key={p.id}
+              item={p}
+              busy={props.busy === p.id}
+              onApprove={props.onApprove}
+              onReject={props.onReject}
+            />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -118,58 +127,82 @@ function ApprovalItem(props: {
   const p = props.item;
   const noteId = `note-${p.id}`;
   return (
-    <li className="dk-card" data-pending-id={p.id}>
-      <h2>{p.title}</h2>
-      {p.summary ? <p>{p.summary}</p> : null}
-      <dl className="dk-facts">
-        <dt>Action</dt>
-        <dd>
-          <code>{p.action.type}</code>
-        </dd>
-        <dt>Target</dt>
-        <dd>
-          <code>{p.action.target}</code>
-        </dd>
-        <dt>Requested by</dt>
-        <dd>{p.requested_by.id}</dd>
-        <dt>Expires</dt>
-        <dd>
-          <time dateTime={p.expires_at}>{formatTime(p.expires_at)}</time>
-        </dd>
-      </dl>
-      <details>
-        <summary>Exactly what will run</summary>
+    <li className="dk-approval" data-pending-id={p.id}>
+      <div className="dk-approval-head">
+        <span className="dk-approval-icon" aria-hidden="true">
+          <Icon name="inbox" />
+        </span>
+        <div className="dk-approval-text">
+          <h2 className="dk-approval-title">{p.title}</h2>
+          {p.summary ? <p className="dk-approval-summary">{p.summary}</p> : null}
+          <p className="dk-approval-meta">
+            <span>
+              {"Action "}
+              <code>{p.action.type}</code>
+            </span>
+            <span>
+              {"Target "}
+              <code>{p.action.target}</code>
+            </span>
+            <span>{`From ${p.requested_by.id}`}</span>
+            <span>
+              {"Expires "}
+              <time dateTime={p.expires_at} title={formatTime(p.expires_at)}>
+                {formatUntil(p.expires_at)}
+              </time>
+            </span>
+          </p>
+        </div>
+      </div>
+      <details className="dk-disclosure">
+        <summary>
+          <Icon name="chevronRight" />
+          Exactly what will run
+        </summary>
         <pre className="dk-pre">{JSON.stringify(p.action.params, null, 2)}</pre>
       </details>
-      <label htmlFor={noteId}>Note (optional)</label>
-      <input
-        id={noteId}
-        className="dk-input"
-        value={note}
-        maxLength={500}
-        onChange={(e) => setNote(e.target.value)}
-      />
-      <div className="dk-actions">
+      <div className="dk-approval-foot">
+        <div className="dk-field">
+          <label className="dk-label" htmlFor={noteId}>
+            Note (optional)
+          </label>
+          <input
+            id={noteId}
+            className="dk-input"
+            value={note}
+            maxLength={500}
+            placeholder="Saved in the audit log"
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </div>
         <button
           type="button"
-          className="dk-button dk-primary"
-          disabled={props.busy}
-          onClick={() => props.onApprove(p.id, note)}
-        >
-          Approve
-        </button>
-        <button
-          type="button"
-          className="dk-button"
+          className="dk-btn"
           disabled={props.busy}
           onClick={() => props.onReject(p.id, note)}
         >
           Reject
         </button>
+        <button
+          type="button"
+          className="dk-btn dk-btn-primary"
+          disabled={props.busy}
+          onClick={() => props.onApprove(p.id, note)}
+        >
+          <Icon name="check" />
+          Approve
+        </button>
       </div>
     </li>
   );
 }
+
+const OUTCOME_TONE: Record<string, "ok" | "attention" | "danger" | "neutral"> = {
+  ok: "ok",
+  denied: "attention",
+  error: "danger",
+  info: "neutral",
+};
 
 export function AuditTable(props: {
   entries: readonly AuditEntryView[];
@@ -179,44 +212,62 @@ export function AuditTable(props: {
 }): ReactNode {
   const rows = [...props.entries].reverse();
   return (
-    <section aria-label="Audit log">
-      <label htmlFor="audit-filter">Filter by action</label>
-      <input
-        id="audit-filter"
-        className="dk-input"
-        placeholder="for example approval.*"
-        value={props.filter}
-        onChange={(e) => props.onFilter(e.target.value)}
+    <section className="dk-page" aria-labelledby="audit-title">
+      <PageHeader
+        id="audit-title"
+        title="Audit log"
+        subtitle="Every action DeskOS and its packs took or were refused, newest first."
       />
-      <p className="dk-muted">{`Showing ${rows.length} of ${props.total}, newest first.`}</p>
-      <table className="dk-table">
-        <thead>
-          <tr>
-            <th scope="col">Time</th>
-            <th scope="col">Actor</th>
-            <th scope="col">Action</th>
-            <th scope="col">Outcome</th>
-            <th scope="col">Target</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((e) => (
-            <tr key={e.id} data-action={e.action}>
-              <td>
-                <time dateTime={e.at}>{formatTime(e.at)}</time>
-              </td>
-              <td>
-                {e.actor.type}: {e.actor.id}
-              </td>
-              <td>
-                <code>{e.action}</code>
-              </td>
-              <td className={`dk-outcome dk-outcome-${e.outcome}`}>{e.outcome}</td>
-              <td>{e.target ?? ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="dk-toolbar">
+        <label htmlFor="audit-filter" className="dk-visually-hidden">
+          Filter by action
+        </label>
+        <div className="dk-search">
+          <Icon name="search" />
+          <input
+            id="audit-filter"
+            className="dk-input"
+            placeholder="Filter by action, for example approval.*"
+            value={props.filter}
+            onChange={(e) => props.onFilter(e.target.value)}
+          />
+        </div>
+        <p className="dk-muted">{`Showing ${rows.length} of ${props.total}, newest first.`}</p>
+      </div>
+      {rows.length === 0 ? (
+        <EmptyState icon="log" title="Nothing logged yet" />
+      ) : (
+        <div className="dk-table-card">
+          <table className="dk-table dk-audit">
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Action</th>
+                <th scope="col">Outcome</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Target</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((e) => (
+                <tr key={e.id} data-action={e.action}>
+                  <td className="dk-quiet">
+                    <time dateTime={e.at}>{formatTime(e.at)}</time>
+                  </td>
+                  <td>
+                    <code>{e.action}</code>
+                  </td>
+                  <td>
+                    <StatusDot tone={OUTCOME_TONE[e.outcome] ?? "neutral"} label={e.outcome} />
+                  </td>
+                  <td className="dk-quiet">{`${e.actor.type}: ${e.actor.id}`}</td>
+                  <td className="dk-audit-target">{e.target ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
@@ -231,13 +282,20 @@ export function CommandPaletteView(props: {
   onClose: () => void;
 }): ReactNode {
   return (
-    <div className="dk-overlay">
+    // biome-ignore lint/a11y/noStaticElementInteractions: a click on the backdrop closes; Escape does the same from the keyboard
+    <div
+      className="dk-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) props.onClose();
+      }}
+    >
       <section className="dk-palette" role="dialog" aria-modal="true" aria-label="Command palette">
         <div className="dk-palette-head">
+          <Icon name="search" />
           <input
-            className="dk-input"
+            className="dk-palette-input"
             aria-label="Search commands"
-            placeholder="Type a command"
+            placeholder="Search commands, or type a question"
             // biome-ignore lint/a11y/noAutofocus: the palette exists to be typed into
             autoFocus
             value={props.query}
@@ -257,33 +315,38 @@ export function CommandPaletteView(props: {
               }
             }}
           />
-          <button type="button" className="dk-button" onClick={props.onClose}>
-            Close
-          </button>
+          <kbd className="dk-kbd">Esc</kbd>
         </div>
         <ul className="dk-palette-list" aria-label="Commands">
           {props.commands.map((c, i) => (
             <li key={c.id}>
               <button
                 type="button"
-                className={i === props.selected ? "dk-command dk-selected" : "dk-command"}
+                className="dk-command"
                 aria-current={i === props.selected ? "true" : undefined}
                 onClick={() => props.onRun(c)}
               >
                 <span>{c.title}</span>
-                {c.hint ? <kbd>{c.hint}</kbd> : null}
+                {c.hint ? <kbd className="dk-kbd">{c.hint}</kbd> : null}
               </button>
             </li>
           ))}
-          {props.commands.length === 0 ? <li className="dk-muted">No matching commands.</li> : null}
+          {props.commands.length === 0 ? (
+            <li className="dk-palette-none">No matching commands.</li>
+          ) : null}
         </ul>
+        <div className="dk-palette-foot" aria-hidden="true">
+          <span>
+            <kbd className="dk-kbd">↑</kbd>
+            <kbd className="dk-kbd">↓</kbd>
+            to move
+          </span>
+          <span>
+            <kbd className="dk-kbd">Enter</kbd>
+            to run
+          </span>
+        </div>
       </section>
     </div>
   );
-}
-
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
 }

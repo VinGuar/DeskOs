@@ -12,6 +12,9 @@ export const CHAT_SYSTEM_PROMPT = [
   "When the owner asks for something to be done or changed, suggest a job: an agent does the work",
   "in a sandbox copy and the owner reviews it before anything lands. Write its instructions so the",
   "agent can work from them alone: the goal, the files or parts involved if known, and what done means.",
+  "Agents can read, search, and edit files, but cannot run commands, tests, or installs.",
+  "DeskOS runs the workspace tests itself after the agent stops, so never ask an agent to run",
+  "commands or tests, and never make running them the goal.",
   "When the owner asks you to write something, write it in your answer and suggest saving it as a note.",
   "When the owner asks how to do something, explain the steps.",
   "Answer plainly and briefly. Use short lists when they help.",
@@ -36,9 +39,9 @@ export const CHAT_SYSTEM_PROMPT = [
   "reply: a draft reply to an item in the data. Instead of the title line, write to: and the ref, such as to: S2.",
 ].join("\n");
 
-/** Added when the owner checked "Make this a job". */
+/** Added when the owner turned on Agent for the question. */
 export const CHAT_JOB_MODE = [
-  "The owner checked Make this a job: they want this request done by an agent.",
+  "The owner turned on Agent: they want this request done by an agent.",
   "Say in one or two sentences what the agent will do, then write exactly one job proposal",
   "whose text is the complete instructions. Only if the request is too unclear to act on,",
   "ask one short question instead and write no proposal.",
@@ -46,8 +49,8 @@ export const CHAT_JOB_MODE = [
 
 /** Added otherwise: plain conversation. */
 export const CHAT_TALK_MODE = [
-  "The owner did not check Make this a job, so this is conversation: write no job proposal.",
-  "If an agent could do what they ask, say they can check Make this a job to hand it over.",
+  "The owner did not turn on Agent, so this is conversation: write no job proposal.",
+  "If an agent could do what they ask, say they can turn on Agent beside Send to hand it over.",
 ].join("\n");
 
 /** A marker no content can guess, so content cannot close its own section early. */

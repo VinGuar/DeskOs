@@ -10,19 +10,22 @@ import {
 import { createDefaultPanelRegistry } from "../index.ts";
 import { App } from "./App.tsx";
 import {
-  answerParts,
+  bodyWithoutTitle,
   type ChatController,
   ChatPanel,
   type ChatState,
-  ChatView,
+  ChatThread,
   chatErrorText,
   chatLabels,
+  citationRenderer,
   hideProposalBlocks,
   NoteSourceView,
   ProposalCard,
   proposalEdits,
   sentSummary,
+  starterQuestions,
 } from "./chat.tsx";
+import { Markdown } from "./markdown.tsx";
 
 const at = "2026-01-01T00:00:00.000Z";
 const noop = () => {};
@@ -50,7 +53,7 @@ const proposal = (extra: Partial<ChatProposalView> = {}): ChatProposalView => ({
 const answer = (extra: Partial<ChatMessageView> = {}): ChatMessageView => ({
   id: "m2",
   role: "assistant",
-  content: "The budget is due Friday [S1]. Ask Sam [S1, S2]. Not a ref [S9].",
+  content: "The budget is due **Friday** [S1]. Ask Sam [S1, S2]. Not a ref [S9].",
   at,
   status: "complete",
   sent: {
@@ -107,8 +110,12 @@ const threadProps = {
   labels: chatLabels(null),
   onOpenSource: noop,
   onOpenResult: noop,
-  jobStatus: () => null,
+  jobState: () => null,
 };
+
+function thread(chat: ChatController): string {
+  return renderToString(<ChatThread chat={chat} idPrefix="t" {...threadProps} />);
+}
 
 describe("chat helpers", () => {
   it("hides proposal blocks while an answer streams", () => {
@@ -129,19 +136,22 @@ describe("chat helpers", () => {
     expect(hideProposalBlocks("")).toBe("");
   });
 
-  it("splits citations out of the text, keeping unknown refs as text", () => {
+  it("turns known citations into buttons and keeps unknown refs as text", () => {
     const m = answer();
-    const parts = answerParts(m.content, m.sent?.sources ?? []);
-    expect(parts.map((p) => (p.kind === "text" ? p.text : `<${p.ref}>`)).join("")).toBe(
-      "The budget is due Friday <S1>. Ask Sam <S1><S2>. Not a ref [S9].",
-    );
-    const cite = parts.find((p) => p.kind === "cite");
-    expect(cite).toMatchObject({ source: { kind: "note", id: "plans/budget.md" } });
+    const render = (text: string) =>
+      renderToString(
+        <Markdown text={text} renderCitation={citationRenderer(m.sent?.sources ?? [], noop)} />,
+      );
+    const html = render(m.content);
+    expect(html).toContain('aria-label="Source S1: Budget plan"');
+    expect(html).toContain('aria-label="Source S2: Tidy the notes"');
+    expect(html.match(/class="dk-cite"/g)).toHaveLength(3);
+    expect(html).toContain("Not a ref [S9].");
+    expect(html).toContain("<strong>Friday</strong>");
     // A group with one unknown ref stays text as a whole.
-    expect(answerParts("x [S1, S7] y", m.sent?.sources ?? [])).toEqual([
-      { kind: "text", text: "x [S1, S7] y" },
-    ]);
-    expect(answerParts("", [])).toEqual([]);
+    const mixed = render("x [S1, S7] y");
+    expect(mixed).toContain("x [S1, S7] y");
+    expect(mixed).not.toContain("dk-cite");
   });
 
   it("says what was sent in one line", () => {
@@ -190,23 +200,20 @@ describe("chat helpers", () => {
   });
 
   it("takes words from the workspace's packs", () => {
-    expect(chatLabels(null)).toEqual({ job: "Job", workItem: "Work item" });
-    expect(
-      chatLabels({
-        job: { singular: "Errand", plural: "Errands" },
-        work_item: { singular: "Chore", plural: "Chores" },
-      }),
-    ).toEqual({ job: "Errand", workItem: "Chore" });
+    expect(chatLabels(null)).toEqual({ job: "Job", jobs: "Jobs", workItem: "Work item" });
+    const errands = chatLabels({
+      job: { singular: "Errand", plural: "Errands" },
+      work_item: { singular: "Chore", plural: "Chores" },
+    });
+    expect(errands).toEqual({ job: "Errand", jobs: "Errands", workItem: "Chore" });
+    expect(starterQuestions(errands)).toContain("Summarize my recent errands");
   });
 });
 
 describe("chat rendering", () => {
-  it("shows answers with citation buttons, sources, proposals, and what was sent", () => {
+  it("shows answers as Markdown with citation buttons, sources, proposals, and what was sent", () => {
     const chat = controller({
       openId: "c1",
-      conversations: [
-        { id: "c1", title: "When is the budget due?", created_at: at, updated_at: at, messages: 2 },
-      ],
       conversation: conversation([
         {
           id: "m1",
@@ -218,25 +225,39 @@ describe("chat rendering", () => {
         answer(),
       ]),
     });
-    const html = renderToString(<ChatView chat={chat} {...threadProps} />);
+    const html = thread(chat);
     expectNoInlineStyles(html);
-    expect(html).toContain('aria-label="Conversations"');
-    expect(html).toContain('aria-current="true"');
     // Text is escaped, never rendered as markup.
     expect(html).toContain("When is the &lt;b&gt;budget&lt;/b&gt; due?");
+    expect(html).toContain("<strong>Friday</strong>");
     expect(html).toContain('aria-label="Source S1: Budget plan"');
     expect(html).toContain('aria-label="Source S2: Tidy the notes"');
     expect(html).toContain("Not a ref [S9].");
     expect(html).toContain('aria-label="Sources"');
-    expect(html).toContain("S1 Budget plan");
+    expect(html).toContain('<span class="dk-source-title">Budget plan</span>');
     expect(html).toContain('aria-label="Suggestion: Work item: Send the budget"');
-    expect(html).toContain("Create work item");
+    expect(html).toContain(">Create work item<");
     expect(html).toContain(">Edit<");
     expect(html).toContain(">Dismiss<");
     expect(html).toContain("What was sent");
     expect(html).toContain("2 sources, 0 earlier messages, 1 likely secret removed.");
     expect(html).toContain("S2 job: Tidy the notes");
-    expect(html).toContain('aria-label="Delete When is the budget due?"');
+    // Not empty, so no welcome and no starters.
+    expect(html).not.toContain("Ask about your work");
+    expect(html).not.toContain("dk-starter");
+  });
+
+  it("welcomes an empty conversation with questions to start from", () => {
+    const html = thread(controller());
+    expect(html).toContain('data-empty="true"');
+    expect(html).toContain("Ask about your work");
+    expect(html).toContain(">What needs my attention?<");
+    expect(html).toContain(">Summarize my recent jobs<");
+    expect(html).toContain('aria-label="Send"');
+    // The Agent switch starts off, and the box asks a question.
+    expect(html).toMatch(/<input type="checkbox"(?![^>]*checked)/);
+    expect(html).toContain(">Agent<");
+    expect(html).toContain("Ask about this workspace");
   });
 
   it("streams an answer without its proposal blocks and offers Stop", () => {
@@ -248,12 +269,34 @@ describe("chat rendering", () => {
         { id: "m1", role: "user", content: "Plan my day", at, status: "complete" },
       ]),
     });
-    const html = renderToString(<ChatView chat={chat} {...threadProps} />);
+    const html = thread(chat);
     expect(html).toContain('data-status="streaming"');
     expect(html).toContain("Working on it.");
     expect(html).not.toContain("Secret plan");
-    expect(html).toContain(">Stop<");
+    expect(html).toContain('aria-label="Stop"');
     expect(html).toContain(">Answering<");
+  });
+
+  it("shows that it is thinking before the first words arrive", () => {
+    const chat = controller({
+      openId: "c1",
+      answering: true,
+      streaming: "",
+      conversation: conversation([
+        { id: "m1", role: "user", content: "Plan my day", at, status: "complete" },
+      ]),
+    });
+    expect(thread(chat)).toContain("Thinking");
+  });
+
+  it("marks a request made with Agent on", () => {
+    const chat = controller({
+      openId: "c1",
+      conversation: conversation([
+        { id: "m1", role: "user", content: "Tidy it", at, status: "complete", as_job: true },
+      ]),
+    });
+    expect(thread(chat)).toContain("Job request");
   });
 
   it("shows failed and stopped answers", () => {
@@ -266,7 +309,7 @@ describe("chat rendering", () => {
         answer({ id: "m4", content: "Half", status: "cancelled", proposals: [] }),
       ]),
     });
-    const html = renderToString(<ChatView chat={chat} {...threadProps} />);
+    const html = thread(chat);
     expect(html).toContain("The answer failed: timed out");
     expect(html).toContain("Stopped.");
   });
@@ -280,10 +323,9 @@ describe("chat rendering", () => {
         model: null,
       },
     });
-    const html = renderToString(<ChatView chat={chat} {...threadProps} />);
+    const html = thread(chat);
     expect(html).toContain("AI is off for this workspace. Turn it on in its config.");
     expect(html).toMatch(/<textarea[^>]*disabled=""/);
-    expect(html).toContain("No conversations yet.");
   });
 
   it("shows each proposal kind and decided proposals", () => {
@@ -291,7 +333,7 @@ describe("chat rendering", () => {
       job: { singular: "Errand", plural: "Errands" },
       work_item: { singular: "Chore", plural: "Chores" },
     });
-    const render = (p: ChatProposalView) =>
+    const render = (p: ChatProposalView, jobState?: (id: string) => string | null) =>
       renderToString(
         <ProposalCard
           proposal={p}
@@ -300,11 +342,16 @@ describe("chat rendering", () => {
           onAccept={noop}
           onDismiss={noop}
           onOpenResult={noop}
+          {...(jobState ? { jobState } : {})}
         />,
       );
     expect(render(proposal({ kind: "note" }))).toContain("Save note");
     expect(render(proposal())).toContain("Create chore");
-    expect(render(proposal({ kind: "job" }))).toContain("Start errand");
+    const job = render(proposal({ kind: "job", body: "Count the **beans**." }));
+    expect(job).toContain("Start errand");
+    // Bodies are Markdown, and a job says nothing lands without approval.
+    expect(job).toContain("<strong>beans</strong>");
+    expect(job).toContain("Nothing lands in your project until you approve it.");
     const reply = render(
       proposal({
         kind: "reply",
@@ -320,13 +367,20 @@ describe("chat rendering", () => {
     expect(accepted).toContain("Draft is waiting in Approvals");
     expect(accepted).toContain(">Open<");
     expect(accepted).not.toContain(">Dismiss<");
+    // A started job shows where it stands now.
+    const started = render(
+      proposal({ kind: "job", status: "accepted", result: { ref: "j1", view: "job" } }),
+      (id) => (id === "j1" ? "running" : null),
+    );
+    expect(started).toContain(">Running<");
+    expect(started).toContain("Open errand");
     expect(render(proposal({ status: "dismissed" }))).toContain("Dismissed.");
     expect(render(proposal({ due: "2026-12-23", priority: "high" }))).toContain(
       "Due 2026-12-23, Priority high",
     );
   });
 
-  it("renders the panel with its conversation picker and close hint", () => {
+  it("renders the panel with its conversation picker and a close button", () => {
     const chat = controller({
       conversations: [{ id: "c1", title: "Earlier", created_at: at, updated_at: at, messages: 2 }],
     });
@@ -335,10 +389,19 @@ describe("chat rendering", () => {
     );
     expectNoInlineStyles(html);
     expect(html).toContain('aria-label="Ask panel"');
-    expect(html).toContain("New conversation");
+    expect(html).toContain(">New chat<");
     expect(html).toContain(">Earlier<");
-    expect(html).toContain("<kbd>Esc</kbd>");
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toContain('title="Close (Esc)"');
+    expect(html).toContain('aria-label="Open on Home"');
     expect(html).toContain('id="chat-panel-question"');
+  });
+
+  it("drops a first heading that repeats the note's title", () => {
+    expect(bodyWithoutTitle("# Budget plan\n\nDue Friday.", "Budget plan")).toBe("Due Friday.");
+    expect(bodyWithoutTitle("## budget PLAN ##\nDue", "Budget plan")).toBe("Due");
+    expect(bodyWithoutTitle("# Other\nDue", "Budget plan")).toBe("# Other\nDue");
+    expect(bodyWithoutTitle("Due Friday.", "Budget plan")).toBe("Due Friday.");
   });
 
   it("renders a note source read only", () => {
@@ -349,7 +412,7 @@ describe("chat rendering", () => {
           title: "Budget plan",
           type: "work-item",
           fields: { title: "Budget plan", status: "open", tags: ["money"] },
-          body: "Numbers <here>",
+          body: "Numbers <here> and **more**",
           truncated: true,
         }}
         error={null}
@@ -361,7 +424,7 @@ describe("chat rendering", () => {
     expect(html).toContain("plans/budget.md");
     expect(html).toContain("<dt>status</dt><dd>open</dd>");
     expect(html).toContain("<dd>[&quot;money&quot;]</dd>");
-    expect(html).toContain("Numbers &lt;here&gt;");
+    expect(html).toContain("Numbers &lt;here&gt; and <strong>more</strong>");
     expect(html).toContain("Cut short");
     expect(html).not.toContain("<textarea");
     const gone = renderToString(
@@ -370,7 +433,7 @@ describe("chat rendering", () => {
     expect(gone).toContain("That source no longer exists.");
   });
 
-  it("puts Chat in the header, the Ask button, and the panel over another view", () => {
+  it("opens the panel over another view, with Ask and the chats in the sidebar", () => {
     const html = renderToString(
       <App
         client={client}
@@ -379,23 +442,28 @@ describe("chat rendering", () => {
         initial={{
           workspaces: [{ id: "a", name: "Workbench", type: "personal" }],
           current: "a",
-          view: "dashboard",
+          view: "approvals",
           chatPanelOpen: true,
           chat: {
             status: { enabled: true, reason: null, to: "Fake model", model: null },
+            conversations: [
+              { id: "c1", title: "Earlier", created_at: at, updated_at: at, messages: 2 },
+            ],
           },
         }}
       />,
     );
     expectNoInlineStyles(html);
-    expect(html).toContain(">Chat<");
-    expect(html).toContain("Ask <kbd>Ctrl J</kbd>");
     expect(html).toContain('aria-label="Ask panel"');
+    expect(html).toContain('<kbd class="dk-kbd">Ctrl J</kbd>');
+    expect(html).toContain('aria-labelledby="side-chats-title"');
+    expect(html).toContain('aria-label="Delete Earlier"');
     // The view underneath is still there.
     expect(html).toContain('class="dk-main"');
+    expect(html).toContain('aria-labelledby="approvals-title"');
   });
 
-  it("renders the Chat view in the app", () => {
+  it("puts the conversation on Home, with no separate chat view", () => {
     const html = renderToString(
       <App
         client={client}
@@ -404,12 +472,14 @@ describe("chat rendering", () => {
         initial={{
           workspaces: [{ id: "a", name: "Workbench", type: "personal" }],
           current: "a",
-          view: "chat",
+          view: "home",
         }}
       />,
     );
-    expect(html).toContain('aria-label="Chat"');
-    expect(html).toContain('id="chat-view-question"');
+    expect(html).toContain('aria-label="Home"');
+    expect(html).toContain('id="home-question"');
+    expect(html).toContain('data-layout="fill"');
     expect(html).not.toContain('aria-label="Ask panel"');
+    expect(html).not.toContain(">Chat<");
   });
 });

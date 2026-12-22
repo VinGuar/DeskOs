@@ -364,7 +364,7 @@ describe("Ask proposals: the owner's accept", () => {
   });
 });
 
-describe("Make this a job", () => {
+describe("Agent on: make this a job", () => {
   async function engineWith(
     startJob?: (i: {
       title: string;
@@ -404,7 +404,9 @@ describe("Make this a job", () => {
     const c = await engine.get(h.conversation_id);
     expect(c?.messages[0]).toMatchObject({ role: "user", as_job: true });
     expect(model.calls[0]?.system).toContain("write no job proposal");
-    expect(model.calls[1]?.system).toContain("Make this a job: they want this request done");
+    expect(model.calls[1]?.system).toContain("turned on Agent: they want this request done");
+    // Job cards must not ask agents for what they cannot do.
+    expect(model.calls[1]?.system).toContain("cannot run commands, tests, or installs");
   });
 
   it("Start queues the job through the workspace and links the card to it", async () => {

@@ -23,20 +23,23 @@ async function jobCount(page: Page): Promise<number> {
 }
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Ask panel" });
+const homeView = (page: Page) => page.getByRole("main").getByRole("region", { name: "Home" });
+const chats = (page: Page) => page.getByRole("navigation", { name: "Chats" });
 
 test("the chat panel opens over a view, answers with citations, and runs proposals on click", async ({
   page,
 }) => {
   const violations = await open(page);
   const before = await jobCount(page);
-  await page.getByRole("button", { name: "Queue", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Queue" })).toBeVisible();
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
+  const jobs = page.getByRole("region", { name: "Jobs", exact: true });
+  await expect(jobs).toBeVisible();
 
-  // Ctrl+J opens the panel over the queue; the queue stays underneath (AC6).
+  // Ctrl+J opens the panel over the jobs list; the list stays underneath (AC6).
   await page.keyboard.press("Control+j");
   const ask = panel(page);
   await expect(ask).toBeVisible();
-  await expect(page.getByRole("region", { name: "Queue" })).toBeVisible();
+  await expect(jobs).toBeVisible();
   const box = ask.getByRole("textbox", { name: "Ask about this workspace" });
   await expect(box).toBeFocused();
   await box.fill("When is the budget due?");
@@ -51,7 +54,7 @@ test("the chat panel opens over a view, answers with citations, and runs proposa
   await expect(answer).toContainText("Budget plan");
 
   // A citation opens its source in the view under the panel (AC1).
-  await answer.getByRole("button", { name: "Source S1: Budget plan" }).click();
+  await answer.getByRole("button", { name: "Source S1: Budget plan" }).first().click();
   const source = page.getByRole("region", { name: "Source" });
   await expect(source).toContainText("Sam has the numbers.");
   await expect(ask).toBeVisible();
@@ -77,7 +80,7 @@ test("the chat panel opens over a view, answers with citations, and runs proposa
   await note.getByRole("button", { name: "Open" }).click();
   await expect(source.getByRole("heading", { name: "Budget in short" })).toBeVisible();
 
-  // A plain question never gets a job card: that takes "Make this a job".
+  // A plain question never gets a job card: that takes the Agent switch.
   await expect(ask.locator('[data-kind="job"]')).toHaveCount(0);
   expect(await jobCount(page)).toBe(before);
 
@@ -90,14 +93,9 @@ test("the chat panel opens over a view, answers with citations, and runs proposa
   // Dismissed and accepted proposals stay decided after a reload.
   await page.reload();
   await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
-  await page
-    .getByRole("navigation", { name: "Conversations" })
-    .getByRole("button", { name: "When is the budget due?", exact: true })
-    .click();
-  const chat = page.getByRole("region", { name: "Chat" });
+  await chats(page).getByRole("button", { name: "When is the budget due?", exact: true }).click();
   await expect(
-    chat
+    homeView(page)
       .getByRole("region", { name: "Suggestion: Work item: Send the budget" })
       .getByTestId("proposal-status"),
   ).toContainText("Work item created.");
@@ -122,28 +120,27 @@ test("the palette asks the typed question, Stop ends an answer, and delete remov
   await ask.getByRole("button", { name: "Close" }).click();
   await expect(ask).toBeHidden();
 
-  // The Chat view: a slow answer streams and Stop ends it.
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
-  const chat = page.getByRole("region", { name: "Chat" });
-  await chat.getByRole("button", { name: "New conversation" }).click();
-  const box = chat.getByRole("textbox", { name: "Ask about this workspace" });
+  // Home: a slow answer streams and Stop ends it.
+  await page.getByRole("button", { name: "New chat" }).click();
+  const home = homeView(page);
+  const box = home.getByRole("textbox", { name: "Ask about this workspace" });
+  await expect(box).toBeFocused();
   await box.fill("Take your time with this one");
-  await chat.getByRole("button", { name: "Send" }).click();
-  await expect(chat.locator('[data-status="streaming"]')).toContainText("Thinking it over");
-  await chat.getByRole("button", { name: "Stop" }).click();
-  await expect(chat.locator('[data-role="assistant"][data-status="cancelled"]')).toContainText(
+  await home.getByRole("button", { name: "Send" }).click();
+  await expect(home.locator('[data-status="streaming"]')).toContainText("Thinking it over");
+  await home.getByRole("button", { name: "Stop" }).click();
+  await expect(home.locator('[data-role="assistant"][data-status="cancelled"]')).toContainText(
     "Stopped.",
   );
 
   // Delete asks once more, then the conversation is gone, also after a reload (AC7).
-  const list = page.getByRole("navigation", { name: "Conversations" });
+  const list = chats(page);
   const title = "Take your time with this one";
   await list.getByRole("button", { name: `Delete ${title}` }).click();
-  await list.getByRole("button", { name: "Delete for good" }).click();
+  await list.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(list.getByRole("button", { name: title, exact: true })).toHaveCount(0);
   await page.reload();
   await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
   await expect(list.getByRole("button", { name: "what is on today", exact: true })).toBeVisible();
   await expect(list.getByRole("button", { name: title, exact: true })).toHaveCount(0);
   expect(violations).toEqual([]);
@@ -154,7 +151,7 @@ test("the panel opens from every view by hotkey and palette, keeps the view, and
 }) => {
   const violations = await open(page);
   // Each view is a region named after it; it must stay shown under the panel.
-  const views = ["Home", "Queue", "Chat", "Approvals", "Audit log"];
+  const views = ["Home", "Jobs", "Approvals", "Audit log"];
   for (const name of views) {
     const underneath = () => page.getByRole("main").getByRole("region", { name, exact: true });
     await page.getByRole("button", { name, exact: true }).click();
@@ -181,18 +178,18 @@ test("the panel opens from every view by hotkey and palette, keeps the view, and
     await expect(panel(page), name).toBeHidden();
   }
   // Focus goes back where it was before the panel opened.
-  await page.getByRole("button", { name: "Queue", exact: true }).focus();
+  await page.getByRole("button", { name: "Jobs", exact: true }).focus();
   await page.keyboard.press("Control+j");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Queue", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Jobs", exact: true })).toBeFocused();
   expect(violations).toEqual([]);
 });
 
 test("with AI off, Ask says why and cannot be used", async ({ page }) => {
   const violations = await open(page, "Day job");
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
-  const chat = page.getByRole("region", { name: "Chat" });
-  await expect(chat.getByRole("status").first()).toContainText("AI is off");
-  await expect(chat.getByRole("textbox", { name: "Ask about this workspace" })).toBeDisabled();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const home = homeView(page);
+  await expect(home.getByRole("status").first()).toContainText("AI is off");
+  await expect(home.getByRole("textbox", { name: "Ask about this workspace" })).toBeDisabled();
   expect(violations).toEqual([]);
 });

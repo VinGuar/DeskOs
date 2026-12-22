@@ -199,7 +199,8 @@ describe("ClaudeCodeRunner with the fake claude binary", () => {
   });
 
   it("hanging: the wall-time limit kills it", async () => {
-    const { finished } = await run(fakeClaudeScenarios.hanging(), { timeoutMs: 300 });
+    // Long enough for the fake agent to start and report its session on a busy machine.
+    const { finished } = await run(fakeClaudeScenarios.hanging(), { timeoutMs: 1500 });
     expect(finished).toMatchObject({ outcome: "timed_out", session_id: "fake-session-0001" });
   });
 

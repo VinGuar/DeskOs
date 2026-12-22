@@ -1,16 +1,35 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type {
   DeliveryModeView,
   JobAction,
   JobLogEntryView,
   JobView,
-  NewJobInput,
   SandboxDiffView,
-  SandboxProviderView,
   Vocabulary,
 } from "../api/client.ts";
-import { JobTranscript } from "./job-chat.tsx";
-import { formatTime } from "./views.tsx";
+import {
+  count,
+  formatClock,
+  formatRelative,
+  formatTime,
+  formatUsd,
+  withArticle,
+} from "./format.ts";
+import { Icon, type IconName } from "./icons.tsx";
+import { JobConversation } from "./job-chat.tsx";
+import {
+  formatCommand,
+  isActive,
+  jobActions,
+  limitText,
+  needsOwner,
+  outcomeText,
+  stateLabel,
+  testOutcomeText,
+} from "./job-state.ts";
+import { Markdown } from "./markdown.tsx";
+import { describeTool } from "./steps.ts";
+import { EmptyState, JobState, PageHeader, Spinner, TabPanel, Tabs } from "./ui.tsx";
 
 /** Words for jobs and sandboxes, from the workspace's packs. */
 export interface JobLabels {
@@ -23,53 +42,6 @@ export function jobLabels(vocabulary: Vocabulary | null | undefined): JobLabels 
     job: vocabulary?.job ?? { singular: "Job", plural: "Jobs" },
     sandbox: vocabulary?.sandbox ?? { singular: "Sandbox", plural: "Sandboxes" },
   };
-}
-
-const STATE_LABELS: Record<string, string> = {
-  queued: "Queued",
-  starting: "Starting",
-  running: "Running",
-  needs_input: "Waiting for you",
-  review: "Ready for review",
-  approved: "Approved",
-  rejected: "Rejected",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  interrupted: "Interrupted",
-};
-
-export function stateLabel(state: string): string {
-  return STATE_LABELS[state] ?? state;
-}
-
-const LIMIT_LABELS: Record<string, string> = {
-  max_cost_usd: "cost limit",
-  max_wall_ms: "time limit",
-  max_tokens: "token limit",
-  max_files_changed: "file change limit",
-  max_turns: "turn limit",
-};
-
-/** What the owner can do to a job in each state. Mirrors the daemon's state table. */
-export function jobActions(state: string): readonly (JobAction | "request-changes")[] {
-  switch (state) {
-    case "queued":
-    case "starting":
-    case "running":
-    case "needs_input":
-      return ["cancel"];
-    case "review":
-      return ["request-changes", "reject"];
-    case "interrupted":
-      return ["resume", "discard"];
-    default:
-      return [];
-  }
-}
-
-/** True while an agent may be working in the sandbox, so its changes cannot be read yet. */
-export function isActive(state: string): boolean {
-  return state === "queued" || state === "starting" || state === "running";
 }
 
 export type DiffLineKind = "file" | "hunk" | "add" | "del" | "note" | "context";
@@ -102,21 +74,27 @@ function str(v: unknown): string {
 }
 
 /** One line describing a job log entry. Untrusted agent output: shown as text only. */
-export function describeLogEntry(entry: JobLogEntryView): string {
+export function describeLogEntry(entry: JobLogEntryView, root?: string): string {
   const e = entry as Record<string, unknown>;
   switch (entry.kind) {
     case "started":
       return `Agent started${str(e.model) ? ` (${str(e.model)})` : ""}`;
     case "text":
       return clip(str(e.text));
-    case "tool_use":
-      return clip(`${str(e.tool)} ${JSON.stringify(e.input ?? {})}`);
+    case "tool_use": {
+      const s = describeTool(str(e.tool), e.input, root);
+      return clip(s.target ? `${s.verb} ${s.target}` : s.verb);
+    }
     case "tool_result":
       return e.is_error === true ? "Tool failed" : "Tool finished";
-    case "denied":
-      return clip(`Not allowed: ${str(e.tool)} ${JSON.stringify(e.input ?? {})}`);
+    case "denied": {
+      const s = describeTool(str(e.tool), e.input, root);
+      return clip(`Blocked: ${s.target ? `${s.verb} ${s.target}` : s.verb}`);
+    }
     case "stderr":
       return clip(str(e.text));
+    case "feedback":
+      return clip(`You: ${str(e.text)}`);
     case "malformed":
       return clip(`Unreadable output: ${str(e.line)}`);
     case "runner_error":
@@ -146,111 +124,147 @@ export function describeLogEntry(entry: JobLogEntryView): string {
   }
 }
 
-/** One line for a test result. */
-export function testOutcomeText(outcome: string, exitCode: number | null, error = ""): string {
-  switch (outcome) {
-    case "passed":
-      return "Tests passed";
-    case "failed":
-      return `Tests failed${exitCode === null ? "" : ` (exit code ${exitCode})`}`;
-    case "timed_out":
-      return "Tests ran out of time and were stopped";
-    case "error":
-      return clip(`Tests could not start${error ? `: ${error}` : ""}`);
-    default:
-      return `Tests: ${outcome}`;
+interface JobGroup {
+  id: string;
+  label: string;
+  jobs: JobView[];
+}
+
+/** Waiting on the owner first, then working, then done. Order within each is kept. */
+export function groupJobs(jobs: readonly JobView[]): JobGroup[] {
+  const groups: JobGroup[] = [
+    { id: "owner", label: "Needs you", jobs: [] },
+    { id: "active", label: "In progress", jobs: [] },
+    { id: "done", label: "Finished", jobs: [] },
+  ];
+  for (const j of jobs) {
+    const g = needsOwner(j.state) ? groups[0] : isActive(j.state) ? groups[1] : groups[2];
+    g?.jobs.push(j);
   }
+  return groups.filter((g) => g.jobs.length > 0);
+}
+
+/** "+12 −3" in color, or nothing. */
+function ChangeStat(props: { additions: number; deletions: number }): ReactNode {
+  return (
+    <span className="dk-stat">
+      <span className="dk-add">{`+${props.additions}`}</span>{" "}
+      <span className="dk-del">{`−${props.deletions}`}</span>
+    </span>
+  );
 }
 
 /**
- * Splits a command typed in one line into program and arguments, the way a
- * person reads it: spaces separate, double quotes group. No shell runs it;
- * nothing else is special. Null when a quote is left open.
+ * Every job and where it stands. Jobs are made on Home (turn on Agent and
+ * describe the task), not here: there is no form to fill in.
  */
-export function parseCommandLine(text: string): string[] | null {
-  const out: string[] = [];
-  let current = "";
-  let quoted = false;
-  let started = false;
-  for (const ch of text) {
-    if (ch === '"') {
-      quoted = !quoted;
-      started = true;
-    } else if (!quoted && /\s/.test(ch)) {
-      if (started) out.push(current);
-      current = "";
-      started = false;
-    } else {
-      current += ch;
-      started = true;
-    }
-  }
-  if (quoted) return null;
-  if (started) out.push(current);
-  return out;
-}
-
-/** A command for display, quoting arguments that need it. */
-export function formatCommand(argv: readonly string[]): string {
-  return argv.map((a) => (a === "" || /[\s"]/.test(a) ? `"${a}"` : a)).join(" ");
-}
-
-export function formatUsd(n: number): string {
-  return `$${n.toFixed(2)}`;
-}
-
-function formatLimitValue(limit: string, value: number | null): string {
-  if (value === null) return "unknown";
-  if (limit === "max_cost_usd") return formatUsd(value);
-  if (limit === "max_wall_ms") return `${Math.round(value / 1000)} s`;
-  return String(value);
-}
-
-/**
- * Every job and its state. Jobs are made in the assistant on Home ("Make
- * this a job"), not here: there is no form to fill in.
- */
-export function QueueView(props: {
+export function JobsView(props: {
   jobs: readonly JobView[];
   labels: JobLabels;
   onOpen: (id: string) => void;
+  onHome: () => void;
 }): ReactNode {
   const { labels } = props;
+  const plural = labels.job.plural;
+  const job = labels.job.singular.toLowerCase();
+  const groups = groupJobs(props.jobs);
   return (
-    <section aria-label="Queue" className="dk-queue">
+    <section className="dk-page" aria-labelledby="jobs-title">
+      <PageHeader
+        id="jobs-title"
+        title={plural}
+        subtitle={`Work you handed to an agent. Each runs in its own ${labels.sandbox.singular.toLowerCase()} and waits for your review.`}
+      />
       {props.jobs.length === 0 ? (
-        <p className="dk-empty">{`No ${labels.job.plural.toLowerCase()} yet. Start one from the assistant on Home: check "Make this a ${labels.job.singular.toLowerCase()}" and say what you want done.`}</p>
+        <EmptyState
+          icon="jobs"
+          title={`No ${plural.toLowerCase()} yet`}
+          action={
+            <button type="button" className="dk-btn dk-btn-primary" onClick={props.onHome}>
+              Go to Home
+            </button>
+          }
+        >
+          {`On Home, turn on Agent and describe the task. The assistant drafts ${withArticle(job)} for you to start.`}
+        </EmptyState>
       ) : (
-        <table className="dk-table" aria-label={labels.job.plural}>
-          <thead>
-            <tr>
-              <th scope="col">Title</th>
-              <th scope="col">State</th>
-              <th scope="col">Cost</th>
-              <th scope="col">Files changed</th>
-              <th scope="col">Updated</th>
-            </tr>
-          </thead>
-          <tbody>
-            {props.jobs.map((j) => (
-              <tr key={j.id} data-job-id={j.id} data-state={j.state}>
-                <td>
-                  <button type="button" className="dk-link" onClick={() => props.onOpen(j.id)}>
-                    {j.title}
-                  </button>
-                </td>
-                <td>
-                  <span className={`dk-state dk-state-${j.state}`}>{stateLabel(j.state)}</span>
-                </td>
-                <td>{formatUsd(j.cost_total_usd)}</td>
-                <td>{j.changes ? String(j.changes.files) : ""}</td>
-                <td>
-                  <time dateTime={j.updated_at}>{formatTime(j.updated_at)}</time>
-                </td>
+        <div className="dk-table-card">
+          <table className="dk-table" aria-label={plural}>
+            <thead>
+              <tr>
+                <th scope="col" className="dk-col-title">
+                  Title
+                </th>
+                <th scope="col">Status</th>
+                <th scope="col" className="dk-num">
+                  Changes
+                </th>
+                <th scope="col" className="dk-num">
+                  Cost
+                </th>
+                <th scope="col" className="dk-num">
+                  Updated
+                </th>
               </tr>
+            </thead>
+            {groups.map((g) => (
+              <tbody key={g.id}>
+                <tr className="dk-group">
+                  <th scope="rowgroup" colSpan={5}>
+                    {g.label}
+                    <span className="dk-count">{g.jobs.length}</span>
+                  </th>
+                </tr>
+                {g.jobs.map((j) => (
+                  <tr
+                    key={j.id}
+                    data-job-id={j.id}
+                    data-state={j.state}
+                    // The title button is the keyboard path; a row click only widens the mouse target.
+                    onClick={() => props.onOpen(j.id)}
+                  >
+                    <td>
+                      <button
+                        type="button"
+                        className="dk-cell-title"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onOpen(j.id);
+                        }}
+                      >
+                        {j.title}
+                      </button>
+                    </td>
+                    <td>
+                      <JobState state={j.state} />
+                    </td>
+                    <td className="dk-num">
+                      {j.changes && j.changes.files > 0 ? (
+                        <span className="dk-quiet">
+                          {`${count(j.changes.files, "file", "files")} `}
+                          <ChangeStat
+                            additions={j.changes.additions}
+                            deletions={j.changes.deletions}
+                          />
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="dk-num">{formatUsd(j.cost_total_usd)}</td>
+                    <td className="dk-num">
+                      <time
+                        className="dk-quiet"
+                        dateTime={j.updated_at}
+                        title={formatTime(j.updated_at)}
+                      >
+                        {formatRelative(j.updated_at)}
+                      </time>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
             ))}
-          </tbody>
-        </table>
+          </table>
+        </div>
       )}
     </section>
   );
@@ -263,7 +277,9 @@ export type DiffState =
   | { status: "error" }
   | { status: "ready"; diff: SandboxDiffView };
 
-export function JobReview(props: {
+export type JobTab = "conversation" | "changes" | "details";
+
+export interface JobPageProps {
   job: JobView;
   /** Delivery modes for a job in review; empty when approving only marks it approved. */
   modes?: readonly DeliveryModeView[];
@@ -278,190 +294,441 @@ export function JobReview(props: {
   /** The job chat: a message to the agent. */
   onMessage: (text: string) => void;
   onOpenApprovals: () => void;
-}): ReactNode {
+  /** The tab shown first. */
+  tab?: JobTab;
+}
+
+/** One job: where it stands, what to do next, and its conversation, changes, and details. */
+export function JobPage(props: JobPageProps): ReactNode {
   const { job, labels } = props;
-  const actions = jobActions(job.state);
+  const [tab, setTab] = useState<JobTab>(props.tab ?? "conversation");
+  const composer = useRef<HTMLTextAreaElement | null>(null);
+  const [focusAsk, setFocusAsk] = useState(0);
+  useEffect(() => {
+    if (focusAsk > 0) composer.current?.focus();
+  }, [focusAsk]);
+  const files = props.diff.status === "ready" ? props.diff.diff.files.length : job.changes?.files;
+  const budget = job.budget.max_cost_usd;
   return (
-    <section className="dk-review" aria-labelledby="review-title" data-job-id={job.id}>
-      <button type="button" className="dk-button" onClick={props.onBack}>
-        Back to queue
-      </button>
-      <h2 id="review-title">{job.title}</h2>
-      <p>
-        <span className={`dk-state dk-state-${job.state}`} data-testid="job-state">
-          {stateLabel(job.state)}
-        </span>
-      </p>
-      {job.limit_hit ? (
-        <div className="dk-banner" role="status">
-          <p>
-            {`Paused at its ${LIMIT_LABELS[job.limit_hit.limit] ?? "limit"}: used ${formatLimitValue(job.limit_hit.limit, job.limit_hit.used)}, limit ${formatLimitValue(job.limit_hit.limit, job.limit_hit.allowed)}.`}
-          </p>
-          {job.pending_approval ? (
-            <button type="button" className="dk-button" onClick={props.onOpenApprovals}>
-              Decide in Approvals
-            </button>
-          ) : null}
+    <section className="dk-page dk-page-narrow" aria-labelledby="job-title" data-job-id={job.id}>
+      <header className="dk-job-head">
+        <button
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-sm dk-back"
+          onClick={props.onBack}
+        >
+          <Icon name="back" />
+          {`All ${labels.job.plural.toLowerCase()}`}
+        </button>
+        <h1 id="job-title" className="dk-job-title">
+          {job.title}
+        </h1>
+        <div className="dk-job-meta">
+          <JobState state={job.state} testId="job-state" />
+          <span>
+            {budget !== undefined
+              ? `${formatUsd(job.cost_total_usd)} of ${formatUsd(budget)}`
+              : formatUsd(job.cost_total_usd)}
+          </span>
+          {job.model ? <span>{job.model}</span> : null}
+          <span>
+            {"Updated "}
+            <time dateTime={job.updated_at} title={formatTime(job.updated_at)}>
+              {formatRelative(job.updated_at)}
+            </time>
+          </span>
         </div>
-      ) : null}
-      {job.error ? (
-        <p className="dk-error" role="alert">
-          {job.error}
-        </p>
-      ) : null}
-      <JobTranscript
+      </header>
+      <StatusCard
         job={job}
-        log={props.log}
-        logTotal={props.logTotal}
         labels={labels}
-        busy={props.busy}
-        onMessage={props.onMessage}
-        onStop={() => props.onAction("cancel")}
-      />
-      <dl className="dk-facts">
-        <dt>{labels.sandbox.singular}</dt>
-        <dd>{job.sandbox ? <code>{job.sandbox.path}</code> : "None"}</dd>
-        {Object.entries(job.sandbox?.meta ?? {}).map(([k, v]) => (
-          <Fact key={k} name={k} value={v} />
-        ))}
-        <dt>Cost</dt>
-        <dd>
-          {`${formatUsd(job.cost_total_usd)}${job.budget.max_cost_usd !== undefined ? ` of ${formatUsd(job.budget.max_cost_usd)}` : ""}`}
-        </dd>
-        <dt>Tokens</dt>
-        <dd>{String(job.tokens_total)}</dd>
-        {job.changes ? (
-          <>
-            <dt>Files changed</dt>
-            <dd>{`${job.changes.files} (+${job.changes.additions} −${job.changes.deletions})`}</dd>
-          </>
-        ) : null}
-        {job.model ? <Fact name="Model" value={job.model} /> : null}
-      </dl>
-      <details>
-        <summary>Instructions</summary>
-        <pre className="dk-pre">{job.instructions}</pre>
-      </details>
-      {job.last_run ? (
-        <section aria-label="Agent summary">
-          <h3>Agent summary</h3>
-          {job.last_run.result ? (
-            <pre className="dk-pre dk-summary">{job.last_run.result}</pre>
-          ) : (
-            <p className="dk-muted">{`The last run ended with ${job.last_run.outcome} and no summary.`}</p>
-          )}
-          {job.last_run.errors.length > 0 ? (
-            <ul className="dk-list">
-              {job.last_run.errors.map((e, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: errors are plain strings and may repeat
-                <li key={i}>{e}</li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
-      <TestsSection job={job} log={props.log} />
-      <ApproveSection
-        job={job}
         modes={props.modes ?? []}
         busy={props.busy}
+        onAction={props.onAction}
         onApprove={props.onApprove ?? (() => {})}
         onOpenApprovals={props.onOpenApprovals}
+        onRequestChanges={() => {
+          setTab("conversation");
+          setFocusAsk((n) => n + 1);
+        }}
       />
-      <JobActions actions={actions} busy={props.busy} onAction={props.onAction} />
-      <DiffSection diff={props.diff} />
-      <section aria-label="Event log">
-        <h3>Event log</h3>
-        {props.log.length === 0 ? (
-          <p className="dk-muted">Nothing logged yet.</p>
+      {job.error && job.state !== "failed" ? (
+        <p className="dk-callout dk-job-error" data-tone="danger" role="alert">
+          <Icon name="alert" />
+          <span>{job.error}</span>
+        </p>
+      ) : null}
+      <Tabs
+        id="job"
+        label={labels.job.singular}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "conversation", label: "Conversation" },
+          {
+            id: "changes",
+            label: "Changes",
+            ...(files !== undefined && files > 0 ? { badge: String(files) } : {}),
+          },
+          { id: "details", label: "Details" },
+        ]}
+      />
+      <TabPanel id="job" tab={tab}>
+        {tab === "conversation" ? (
+          <JobConversation
+            job={job}
+            log={props.log}
+            logTotal={props.logTotal}
+            jobWord={labels.job.singular}
+            busy={props.busy}
+            onMessage={props.onMessage}
+            inputRef={composer}
+          />
+        ) : tab === "changes" ? (
+          <ChangesTab diff={props.diff} labels={labels} />
         ) : (
-          <>
-            {props.logTotal > props.log.length ? (
-              <p className="dk-muted">{`Showing the last ${props.log.length} of ${props.logTotal}.`}</p>
-            ) : null}
-            <ol className="dk-log">
-              {props.log.map((e, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: log lines have no id and never reorder
-                <li key={i} className={`dk-log-${e.kind}`} data-kind={e.kind}>
-                  <time dateTime={e.at}>{formatTime(e.at)}</time> <span>{describeLogEntry(e)}</span>
-                </li>
-              ))}
-            </ol>
-          </>
+          <DetailsTab job={job} log={props.log} logTotal={props.logTotal} labels={labels} />
         )}
-      </section>
+      </TabPanel>
     </section>
   );
 }
 
+interface CardSpec {
+  tone?: "review" | "ok" | "attention" | "danger";
+  icon: IconName | "spinner";
+  title: string;
+  detail?: ReactNode;
+}
+
+function cardSpec(job: JobView, labels: JobLabels): CardSpec {
+  const sandbox = labels.sandbox.singular.toLowerCase();
+  const safe = `It works in a ${sandbox}. Nothing lands until you approve it.`;
+  switch (job.state) {
+    case "queued":
+      return { icon: "clock", title: "Waiting to start", detail: safe };
+    case "starting":
+      return { icon: "spinner", title: "Starting the agent", detail: safe };
+    case "running":
+      return { icon: "spinner", title: "The agent is working", detail: safe };
+    case "needs_input":
+      return {
+        tone: "attention",
+        icon: "pause",
+        title: "Paused at a limit",
+        detail: job.limit_hit ? limitText(job.limit_hit) : "It needs your decision to go on.",
+      };
+    case "review":
+      return job.delivery
+        ? {
+            tone: "attention",
+            icon: "clock",
+            title: "Waiting for your decision in Approvals",
+            detail: job.delivery.summary,
+          }
+        : {
+            tone: "review",
+            icon: "checkCircle",
+            title: "Ready for review",
+            detail: "Look over the changes, then approve them or ask for changes.",
+          };
+    case "approved":
+      return {
+        tone: "ok",
+        icon: "check",
+        title: "Approved",
+        detail: job.delivered ? (
+          <span data-testid="delivered">{job.delivered.summary}</span>
+        ) : (
+          "The work stays where it is."
+        ),
+      };
+    case "rejected":
+      return { icon: "xCircle", title: "Rejected", detail: "Its work was deleted." };
+    case "cancelled":
+      return { icon: "stop", title: "Stopped", detail: "You stopped it. Its work was deleted." };
+    case "failed":
+      return {
+        tone: "danger",
+        icon: "alert",
+        title: "Failed",
+        detail: job.error ?? "Something went wrong. See the details.",
+      };
+    case "interrupted":
+      return {
+        tone: "attention",
+        icon: "pause",
+        title: "Interrupted",
+        detail:
+          "DeskOS stopped while the agent was working. Resume to go on where it left off, or discard the work.",
+      };
+    default:
+      return { icon: "info", title: stateLabel(job.state) };
+  }
+}
+
+const CONFIRM: Partial<Record<JobAction, { question: string; yes: string; no: string }>> = {
+  cancel: { question: "Stop and delete its work?", yes: "Stop and delete", no: "Keep going" },
+  reject: { question: "Reject and delete the work?", yes: "Reject and delete", no: "Cancel" },
+  discard: { question: "Discard the work?", yes: "Discard", no: "Cancel" },
+};
+
 /**
- * Approve only asks (F1 AC4): it puts a request in Approvals naming exactly
- * what will be delivered, and nothing moves until the owner approves it there.
+ * Where the job stands and the next step. Approve only asks (F1 AC4): it puts
+ * a request in Approvals naming exactly what will be delivered, and nothing
+ * moves until the owner approves it there. Stop, reject, and discard delete
+ * work, so each asks once more first.
  */
-function ApproveSection(props: {
+function StatusCard(props: {
   job: JobView;
+  labels: JobLabels;
   modes: readonly DeliveryModeView[];
   busy: boolean;
+  onAction: (action: JobAction) => void;
   onApprove: (mode: string | undefined) => void;
   onOpenApprovals: () => void;
+  onRequestChanges: () => void;
 }): ReactNode {
-  const { job, modes } = props;
-  const [picked, setPicked] = useState<string>("");
-  if (job.delivered) {
-    return (
-      <section aria-label="Approval" className="dk-card">
-        <p data-testid="delivered">{`Approved. ${job.delivered.summary}`}</p>
-      </section>
-    );
-  }
-  if (job.delivery) {
-    return (
-      <section aria-label="Approval" className="dk-banner" role="status">
-        <p>{`Waiting for your decision in Approvals: ${job.delivery.summary}`}</p>
-        <button type="button" className="dk-button" onClick={props.onOpenApprovals}>
-          Decide in Approvals
-        </button>
-      </section>
-    );
-  }
-  if (job.state !== "review") return null;
+  const { job, modes, busy } = props;
+  const [confirm, setConfirm] = useState<JobAction | null>(null);
+  const [picked, setPicked] = useState("");
+  const spec = cardSpec(job, props.labels);
+  const allowed = jobActions(job.state);
+  const reviewing = job.state === "review" && !job.delivery;
   const mode = picked || modes[0]?.id;
   const chosen = modes.find((m) => m.id === mode);
-  return (
-    <section aria-label="Approval" className="dk-card">
-      {modes.length > 1 ? (
-        <>
-          <label htmlFor="job-delivery">When approved</label>
-          <select
-            id="job-delivery"
-            className="dk-input"
-            value={mode}
-            onChange={(e) => setPicked(e.target.value)}
-          >
-            {modes.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </>
-      ) : null}
-      <p className="dk-muted">
-        {chosen
-          ? `Approving asks you to confirm in Approvals, then: ${chosen.label}.`
-          : "Approving asks you to confirm in Approvals, then marks it approved. The work stays where it is."}
-      </p>
-      <div className="dk-actions">
+  const ask = confirm !== null && allowed.includes(confirm) ? CONFIRM[confirm] : undefined;
+
+  let actions: ReactNode = null;
+  if (ask && confirm !== null) {
+    actions = (
+      <>
+        <span className="dk-confirm-text">{ask.question}</span>
+        <button type="button" className="dk-btn" onClick={() => setConfirm(null)}>
+          {ask.no}
+        </button>
         <button
           type="button"
-          className="dk-button dk-primary"
-          disabled={props.busy}
+          className="dk-btn dk-btn-danger-solid"
+          disabled={busy}
+          onClick={() => {
+            setConfirm(null);
+            props.onAction(confirm);
+          }}
+        >
+          {ask.yes}
+        </button>
+      </>
+    );
+  } else if (reviewing) {
+    actions = (
+      <>
+        <button
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-danger"
+          disabled={busy}
+          onClick={() => setConfirm("reject")}
+        >
+          Reject
+        </button>
+        <button type="button" className="dk-btn" disabled={busy} onClick={props.onRequestChanges}>
+          Request changes
+        </button>
+        {modes.length > 1 ? (
+          <>
+            <label htmlFor="job-delivery" className="dk-visually-hidden">
+              When approved
+            </label>
+            <select
+              id="job-delivery"
+              className="dk-input dk-input-sm"
+              value={mode}
+              onChange={(e) => setPicked(e.target.value)}
+            >
+              {modes.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+        <button
+          type="button"
+          className="dk-btn dk-btn-primary"
+          disabled={busy}
           onClick={() => props.onApprove(chosen?.id)}
         >
+          <Icon name="check" />
           Approve
         </button>
+      </>
+    );
+  } else {
+    const buttons: ReactNode[] = [];
+    if (job.pending_approval || job.delivery) {
+      buttons.push(
+        <button key="approvals" type="button" className="dk-btn" onClick={props.onOpenApprovals}>
+          Decide in Approvals
+        </button>,
+      );
+    }
+    if (allowed.includes("discard")) {
+      buttons.push(
+        <button
+          key="discard"
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-danger"
+          disabled={busy}
+          onClick={() => setConfirm("discard")}
+        >
+          Discard
+        </button>,
+      );
+    }
+    if (allowed.includes("resume")) {
+      buttons.push(
+        <button
+          key="resume"
+          type="button"
+          className="dk-btn dk-btn-primary"
+          disabled={busy}
+          onClick={() => props.onAction("resume")}
+        >
+          <Icon name="play" />
+          Resume
+        </button>,
+      );
+    }
+    if (allowed.includes("cancel")) {
+      buttons.push(
+        <button
+          key="cancel"
+          type="button"
+          className="dk-btn"
+          disabled={busy}
+          onClick={() => setConfirm("cancel")}
+        >
+          <Icon name="stop" />
+          Stop
+        </button>,
+      );
+    }
+    actions = buttons.length > 0 ? buttons : null;
+  }
+
+  return (
+    <section
+      className="dk-status-card"
+      aria-label="Status"
+      {...(spec.tone ? { "data-tone": spec.tone } : {})}
+    >
+      <span className="dk-status-icon" aria-hidden="true">
+        {spec.icon === "spinner" ? <Spinner /> : <Icon name={spec.icon} />}
+      </span>
+      <div className="dk-status-text">
+        <p className="dk-status-title">{spec.title}</p>
+        {spec.detail ? <p className="dk-status-detail">{spec.detail}</p> : null}
       </div>
+      {actions ? <div className="dk-status-actions">{actions}</div> : null}
+      {reviewing && !ask ? (
+        <p className="dk-status-note">
+          {chosen
+            ? `Approving asks you to confirm in Approvals, then: ${chosen.label}.`
+            : "Approving asks you to confirm in Approvals, then marks it approved. The work stays where it is."}
+        </p>
+      ) : null}
     </section>
+  );
+}
+
+function ChangesTab(props: { diff: DiffState; labels: JobLabels }): ReactNode {
+  const d = props.diff;
+  switch (d.status) {
+    case "loading":
+      return <p className="dk-muted">Loading…</p>;
+    case "running":
+      return (
+        <EmptyState icon="clock" title="Changes show here once the agent stops">
+          The agent is still editing its copy.
+        </EmptyState>
+      );
+    case "none":
+      return (
+        <EmptyState
+          icon="file"
+          title={`There is no ${props.labels.sandbox.singular.toLowerCase()} to show`}
+        />
+      );
+    case "error":
+      return (
+        <p className="dk-callout" data-tone="danger" role="alert">
+          <Icon name="alert" />
+          <span>The changes could not be read.</span>
+        </p>
+      );
+    case "ready":
+      return <DiffView diff={d.diff} />;
+    default:
+      return null;
+  }
+}
+
+const STATUS_MARK: Record<string, string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+};
+
+export function DiffView(props: { diff: SandboxDiffView }): ReactNode {
+  const { diff } = props;
+  if (diff.files.length === 0) return <EmptyState icon="file" title="No files changed" />;
+  let additions = 0;
+  let deletions = 0;
+  for (const f of diff.files) {
+    additions += f.additions ?? 0;
+    deletions += f.deletions ?? 0;
+  }
+  return (
+    <div className="dk-changes">
+      <p className="dk-changes-sum">
+        <span>{`${count(diff.files.length, "file", "files")} changed`}</span>
+        <ChangeStat additions={additions} deletions={deletions} />
+      </p>
+      <ul className="dk-files" aria-label="Files changed">
+        {diff.files.map((f) => (
+          <li key={f.path} className="dk-file" data-status={f.status}>
+            <abbr title={f.status} className="dk-file-mark">
+              {STATUS_MARK[f.status] ?? "?"}
+            </abbr>
+            <span className="dk-file-path">{f.from ? `${f.from} → ${f.path}` : f.path}</span>
+            {f.additions === null ? (
+              <span className="dk-quiet dk-small">binary</span>
+            ) : (
+              <ChangeStat additions={f.additions} deletions={f.deletions ?? 0} />
+            )}
+          </li>
+        ))}
+      </ul>
+      {diff.truncated ? (
+        <p className="dk-muted dk-small">
+          The patch is too large to show in full; it is cut off below.
+        </p>
+      ) : null}
+      <figure className="dk-figure" aria-label="Patch">
+        <pre className="dk-diff">
+          <code className="dk-diff-code">
+            {diffLines(diff.patch).map((l, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: patch lines are positional
+              <span key={i} className={`dk-diff-line dk-diff-${l.kind}`}>
+                {`${l.text}\n`}
+              </span>
+            ))}
+          </code>
+        </pre>
+      </figure>
+    </div>
   );
 }
 
@@ -485,8 +752,8 @@ function TestsSection(props: { job: JobView; log: readonly JobLogEntryView[] }):
   if (!run && !running) {
     if (job.state !== "review") return null;
     return (
-      <section aria-label="Tests">
-        <h3>Tests</h3>
+      <section aria-label="Tests" className="dk-section">
+        <h2 className="dk-section-title">Tests</h2>
         <p className="dk-muted">No tests ran for this run.</p>
       </section>
     );
@@ -495,39 +762,142 @@ function TestsSection(props: { job: JobView; log: readonly JobLogEntryView[] }):
   const stdout = str(finished?.stdout);
   const stderr = str(finished?.stderr);
   return (
-    <section aria-label="Tests">
-      <h3>Tests</h3>
+    <section aria-label="Tests" className="dk-section">
+      <h2 className="dk-section-title">Tests</h2>
       {running ? (
-        <p className="dk-muted">Tests are running.</p>
+        <p className="dk-test-result">
+          <Spinner />
+          Tests are running.
+        </p>
       ) : run ? (
         <>
-          <p>
-            <span className={`dk-test dk-test-${run.outcome}`} data-testid="test-outcome">
+          <p className="dk-test-result">
+            <span
+              className="dk-pill"
+              data-tone={
+                run.outcome === "passed" ? "ok" : run.outcome === "failed" ? "danger" : "neutral"
+              }
+              data-testid="test-outcome"
+            >
               {testOutcomeText(run.outcome, run.exit_code, run.error ?? "")}
             </span>
-            <span className="dk-muted">{` in ${(run.duration_ms / 1000).toFixed(1)} s`}</span>
-          </p>
-          <p>
             <code>{formatCommand(run.command)}</code>
+            <span className="dk-muted">{`${(run.duration_ms / 1000).toFixed(1)} s`}</span>
           </p>
           {finished?.truncated === true ? (
-            <p className="dk-muted">The output was long; only its end is kept.</p>
+            <p className="dk-muted dk-small">The output was long; only its end is kept.</p>
           ) : null}
           {stdout ? (
-            <details open={run.outcome !== "passed"}>
-              <summary>Output</summary>
-              <pre className="dk-pre dk-output">{stdout}</pre>
+            <details className="dk-disclosure" open={run.outcome !== "passed"}>
+              <summary>
+                <Icon name="chevronRight" />
+                Output
+              </summary>
+              <pre className="dk-pre">{stdout}</pre>
             </details>
           ) : null}
           {stderr ? (
-            <details open={run.outcome !== "passed"}>
-              <summary>Error output</summary>
-              <pre className="dk-pre dk-output">{stderr}</pre>
+            <details className="dk-disclosure" open={run.outcome !== "passed"}>
+              <summary>
+                <Icon name="chevronRight" />
+                Error output
+              </summary>
+              <pre className="dk-pre">{stderr}</pre>
             </details>
           ) : null}
         </>
       ) : null}
     </section>
+  );
+}
+
+function DetailsTab(props: {
+  job: JobView;
+  log: readonly JobLogEntryView[];
+  logTotal: number;
+  labels: JobLabels;
+}): ReactNode {
+  const { job, labels } = props;
+  const root = job.sandbox?.path;
+  return (
+    <div className="dk-details">
+      {job.last_run ? (
+        <section aria-label="Agent summary" className="dk-section">
+          <h2 className="dk-section-title">Agent summary</h2>
+          {job.last_run.result ? (
+            <Markdown className="dk-summary" text={job.last_run.result} />
+          ) : (
+            <p className="dk-muted">{`The last run ended (${outcomeText(job.last_run.outcome).toLowerCase()}) with no summary.`}</p>
+          )}
+          {job.last_run.errors.length > 0 ? (
+            <ul className="dk-errors">
+              {job.last_run.errors.map((e, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: errors are plain strings and may repeat
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
+      <TestsSection job={job} log={props.log} />
+      <section aria-label="Details" className="dk-section">
+        <h2 className="dk-section-title">Details</h2>
+        <dl className="dk-facts">
+          <dt>{labels.sandbox.singular}</dt>
+          <dd>{job.sandbox ? <code>{job.sandbox.path}</code> : "None"}</dd>
+          {Object.entries(job.sandbox?.meta ?? {}).map(([k, v]) => (
+            <Fact key={k} name={k} value={v} />
+          ))}
+          <dt>Cost</dt>
+          <dd>
+            {`${formatUsd(job.cost_total_usd)}${job.budget.max_cost_usd !== undefined ? ` of ${formatUsd(job.budget.max_cost_usd)}` : ""}`}
+          </dd>
+          <dt>Tokens</dt>
+          <dd>{job.tokens_total.toLocaleString()}</dd>
+          {job.changes ? (
+            <>
+              <dt>Files changed</dt>
+              <dd>{`${job.changes.files} (+${job.changes.additions} −${job.changes.deletions})`}</dd>
+            </>
+          ) : null}
+          {job.model ? <Fact name="Model" value={job.model} /> : null}
+          <dt>Created</dt>
+          <dd>
+            <time dateTime={job.created_at}>{formatTime(job.created_at)}</time>
+          </dd>
+        </dl>
+      </section>
+      <section aria-label="Instructions" className="dk-section">
+        <h2 className="dk-section-title">Instructions</h2>
+        <Markdown className="dk-card dk-instructions" text={job.instructions} />
+      </section>
+      <section aria-label="Event log" className="dk-section">
+        <details className="dk-disclosure">
+          <summary>
+            <Icon name="chevronRight" />
+            {`Event log (${props.logTotal})`}
+          </summary>
+          {props.log.length === 0 ? (
+            <p className="dk-muted">Nothing logged yet.</p>
+          ) : (
+            <>
+              {props.logTotal > props.log.length ? (
+                <p className="dk-muted dk-small">{`Showing the last ${props.log.length} of ${props.logTotal}.`}</p>
+              ) : null}
+              <ol className="dk-log">
+                {props.log.map((e, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: log lines have no id and never reorder
+                  <li key={i} data-kind={e.kind}>
+                    <time dateTime={e.at}>{formatClock(e.at)}</time>
+                    <span>{describeLogEntry(e, root)}</span>
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </details>
+      </section>
+    </div>
   );
 }
 
@@ -538,103 +908,6 @@ function Fact(props: { name: string; value: string }): ReactNode {
       <dd>
         <code>{props.value}</code>
       </dd>
-    </>
-  );
-}
-
-/** Everything but reply and stop, which the transcript holds. */
-function JobActions(props: {
-  actions: readonly (JobAction | "request-changes")[];
-  busy: boolean;
-  onAction: (action: JobAction) => void;
-}): ReactNode {
-  const shown = props.actions.filter(
-    (a): a is JobAction => a !== "request-changes" && a !== "cancel",
-  );
-  if (shown.length === 0) return null;
-  const labels: Record<JobAction, string> = {
-    cancel: "Cancel",
-    resume: "Resume",
-    discard: "Discard",
-    reject: "Reject and delete the work",
-  };
-  return (
-    <section aria-label="Actions" className="dk-card">
-      <div className="dk-actions">
-        {shown.map((a) => (
-          <button
-            key={a}
-            type="button"
-            className={a === "reject" || a === "discard" ? "dk-button dk-danger" : "dk-button"}
-            disabled={props.busy}
-            onClick={() => props.onAction(a)}
-          >
-            {labels[a]}
-          </button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function DiffSection(props: { diff: DiffState }): ReactNode {
-  const d = props.diff;
-  return (
-    <section aria-label="Changes">
-      <h3>Changes</h3>
-      {d.status === "loading" ? <p className="dk-muted">Loading…</p> : null}
-      {d.status === "running" ? (
-        <p className="dk-muted">Changes show here once the agent stops.</p>
-      ) : null}
-      {d.status === "none" ? <p className="dk-muted">There is no sandbox to show.</p> : null}
-      {d.status === "error" ? (
-        <p className="dk-error" role="alert">
-          The changes could not be read.
-        </p>
-      ) : null}
-      {d.status === "ready" ? <DiffView diff={d.diff} /> : null}
-    </section>
-  );
-}
-
-const STATUS_MARK: Record<string, string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  renamed: "R",
-};
-
-export function DiffView(props: { diff: SandboxDiffView }): ReactNode {
-  const { diff } = props;
-  if (diff.files.length === 0) return <p className="dk-muted">No files changed.</p>;
-  return (
-    <>
-      <ul className="dk-files" aria-label="Files changed">
-        {diff.files.map((f) => (
-          <li key={f.path} data-status={f.status}>
-            <abbr title={f.status} className={`dk-file-${f.status}`}>
-              {STATUS_MARK[f.status] ?? "?"}
-            </abbr>{" "}
-            <code>{f.from ? `${f.from} → ${f.path}` : f.path}</code>{" "}
-            <span className="dk-muted">
-              {f.additions === null ? "binary" : `+${f.additions} −${f.deletions ?? 0}`}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {diff.truncated ? (
-        <p className="dk-muted">The patch is too large to show in full; it is cut off below.</p>
-      ) : null}
-      <figure className="dk-figure" aria-label="Patch">
-        <pre className="dk-pre dk-diff">
-          {diffLines(diff.patch).map((l, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: patch lines are positional
-            <span key={i} className={`dk-diff-line dk-diff-${l.kind}`}>
-              {`${l.text}\n`}
-            </span>
-          ))}
-        </pre>
-      </figure>
     </>
   );
 }

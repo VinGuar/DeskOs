@@ -25,6 +25,7 @@ export { type PanelProps, PanelRegistry } from "./panels/registry.ts";
 export {
   App,
   type AppProps,
+  type NavView,
   THEME_STORAGE_KEY,
   type Theme,
   type View,

@@ -1,51 +1,89 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type RefObject, useState } from "react";
 import type { JobLogEntryView, JobView } from "../api/client.ts";
-import { describeLogEntry, formatUsd, isActive, type JobLabels } from "./jobs.tsx";
-import { formatTime } from "./views.tsx";
+import { formatClock, formatUsd } from "./format.ts";
+import { Icon } from "./icons.tsx";
+import { formatCommand, isActive, outcomeText, replyMode, testOutcomeText } from "./job-state.ts";
+import { Markdown } from "./markdown.tsx";
+import { describeTool, type StepKind, stepsSummary, type ToolStep } from "./steps.ts";
+import { Spinner } from "./ui.tsx";
 
 /**
- * Job chat (F13, M2b-T05): a job's event log as a live transcript on the
- * job screen, with a message box to the same agent session and a stop
- * button (cancel). In review a message sends the agent back to work; while
- * it works, the message waits and the agent reads it when its current run
- * ends. Agent output is shown as text only.
+ * Job chat (F13, M2b-T05): a job's event log as a conversation on the job
+ * page, with a message box to the same agent session. In review a message
+ * sends the agent back to work; while it works, the message waits and the
+ * agent reads it when its current run ends. Agent output is untrusted: it is
+ * shown as text and Markdown built from React elements, never as HTML.
  */
 
+export type StepStatus = "pending" | "done" | "failed" | "blocked";
+
+export interface StepItem {
+  step: ToolStep;
+  status: StepStatus;
+  /** The tool call id, to match its result. */
+  id: string | null;
+  /** The tool and input as sent, to match a denial (which has no id). */
+  call: string;
+  /** Warnings the agent printed are quieter than its steps. */
+  quiet?: boolean;
+}
+
 export type TranscriptItem =
-  /** The owner's turn: the job's instructions, or feedback sent later. */
-  | { kind: "owner"; label: string; text: string; at: string | null }
+  /** The owner's turn: the job's instructions, or a message sent later. */
+  | { kind: "owner"; label: string; text: string; at: string | null; waiting: boolean }
   /** What the agent said. Untrusted. */
   | { kind: "agent"; text: string; at: string }
-  /** A tool step, test step, denial, or error. */
+  /** Tool steps in a row, shown folded under one line. */
+  | { kind: "steps"; steps: StepItem[]; at: string }
+  /** The workspace test command, run by DeskOS after the agent stops. */
   | {
-      kind: "step";
-      tone: "normal" | "muted" | "warn" | "error";
+      kind: "tests";
+      status: "running" | "passed" | "failed" | "stopped";
       text: string;
+      command: string;
       at: string;
-      entry: string;
     }
-  /** A run started or stopped. */
-  | { kind: "marker"; text: string; at: string };
+  /** A run of the agent began. */
+  | { kind: "run"; text: string; model: string; at: string }
+  /** A run of the agent ended. */
+  | { kind: "end"; text: string; failed: boolean; at: string }
+  /** Something went wrong around the agent. */
+  | { kind: "notice"; text: string; at: string };
 
 /** A message the agent has not read yet: it arrives when its current run ends. */
-export const WAITING_LABEL = "You (the agent reads this when it finishes its current step)";
+export const WAITING_LABEL = "Waiting for the current run to end";
 
 /** Agent text kept per message. Longer messages are cut. */
 const MAX_AGENT_TEXT = 20_000;
+const MAX_NOTICE = 600;
 
 function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}...` : text;
+}
+
+function callKey(tool: string, input: unknown): string {
+  try {
+    return `${tool} ${JSON.stringify(input ?? null)}`;
+  } catch {
+    return tool;
+  }
+}
+
 /**
- * The transcript for a job's log. `complete`: the log starts at the
+ * The conversation for a job's log. `complete`: the log starts at the
  * beginning, so the instructions come first; otherwise earlier entries were
- * left out and the instructions are not repeated.
+ * left out and the instructions are not repeated. `root`: the sandbox
+ * folder, so paths show from there.
  */
 export function transcriptItems(
   job: Pick<JobView, "instructions" | "created_at">,
   log: readonly JobLogEntryView[],
   complete: boolean,
+  root?: string,
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   if (complete) {
@@ -54,91 +92,145 @@ export function transcriptItems(
       label: "Instructions",
       text: job.instructions,
       at: job.created_at,
+      waiting: false,
     });
   }
+  // Steps of the current run, for matching results and denials.
+  let runSteps: StepItem[] = [];
+  let runs = 0;
+  const group = (at: string): StepItem[] => {
+    const last = items.at(-1);
+    if (last?.kind === "steps") return last.steps;
+    const steps: StepItem[] = [];
+    items.push({ kind: "steps", steps, at });
+    return steps;
+  };
   for (const entry of log) {
     const e = entry as Record<string, unknown>;
     const at = entry.at;
     switch (entry.kind) {
-      case "feedback":
+      case "feedback": {
+        const waiting = e.queued === true;
         items.push({
           kind: "owner",
-          label: e.queued === true ? WAITING_LABEL : "You",
+          label: waiting ? WAITING_LABEL : "You",
           text: str(e.text),
           at,
+          waiting,
         });
         break;
+      }
       case "text": {
         const text = str(e.text);
         if (text.trim().length === 0) break;
+        items.push({ kind: "agent", text: clip(text, MAX_AGENT_TEXT), at });
+        break;
+      }
+      case "started": {
+        runs++;
+        runSteps = [];
+        // The agent has the waiting messages now.
+        for (const item of items) {
+          if (item.kind === "owner" && item.waiting) {
+            item.waiting = false;
+            item.label = "You";
+          }
+        }
         items.push({
-          kind: "agent",
-          text: text.length > MAX_AGENT_TEXT ? `${text.slice(0, MAX_AGENT_TEXT)}...` : text,
+          kind: "run",
+          text: complete && runs === 1 ? "Agent started" : "Agent continued",
+          model: str(e.model),
           at,
         });
         break;
       }
-      case "started":
-        // The agent has the waiting messages now.
-        for (const item of items) {
-          if (item.kind === "owner" && item.label === WAITING_LABEL) item.label = "You";
+      case "finished": {
+        for (const s of runSteps) if (s.status === "pending") s.status = "done";
+        const outcome = str(e.outcome);
+        const cost = typeof e.cost_usd === "number" ? ` · ${formatUsd(e.cost_usd)}` : "";
+        items.push({
+          kind: "end",
+          text: `${outcomeText(outcome)}${cost}`,
+          failed: outcome !== "success" && outcome !== "cancelled",
+          at,
+        });
+        break;
+      }
+      case "tool_use": {
+        const tool = str(e.tool);
+        const step: StepItem = {
+          step: describeTool(tool, e.input, root),
+          status: "pending",
+          id: typeof e.id === "string" ? e.id : null,
+          call: callKey(tool, e.input),
+        };
+        group(at).push(step);
+        runSteps.push(step);
+        break;
+      }
+      case "tool_result": {
+        const step = runSteps.find((s) => s.id !== null && s.id === e.id);
+        if (step && step.status !== "blocked")
+          step.status = e.is_error === true ? "failed" : "done";
+        break;
+      }
+      case "denied": {
+        // Reported when a run ends, without the call's id: match tool and input.
+        const call = callKey(str(e.tool), e.input);
+        const step = runSteps.find((s) => s.call === call && s.status !== "blocked");
+        if (step) step.status = "blocked";
+        else {
+          const added: StepItem = {
+            step: describeTool(str(e.tool), e.input, root),
+            status: "blocked",
+            id: null,
+            call,
+          };
+          group(at).push(added);
+          runSteps.push(added);
         }
-        items.push({ kind: "marker", text: describeLogEntry(entry), at });
         break;
-      case "finished":
-        items.push({ kind: "marker", text: describeLogEntry(entry), at });
-        break;
-      case "tool_use":
-      case "test_started":
-        items.push({
-          kind: "step",
-          tone: "normal",
-          text: describeLogEntry(entry),
-          at,
-          entry: entry.kind,
-        });
-        break;
-      case "tool_result":
-        // A finished tool is noise in a transcript; a failed one is not.
-        if (e.is_error === true) {
-          items.push({ kind: "step", tone: "error", text: "Tool failed", at, entry: entry.kind });
-        }
-        break;
-      case "test_finished":
-        items.push({
-          kind: "step",
-          tone: e.outcome === "passed" || e.aborted === true ? "normal" : "error",
-          text: describeLogEntry(entry),
-          at,
-          entry: entry.kind,
-        });
-        break;
-      case "denied":
-        items.push({
-          kind: "step",
-          tone: "warn",
-          text: describeLogEntry(entry),
-          at,
-          entry: entry.kind,
-        });
-        break;
+      }
       case "stderr":
-        items.push({
-          kind: "step",
-          tone: "muted",
-          text: describeLogEntry(entry),
-          at,
-          entry: entry.kind,
+        group(at).push({
+          step: { kind: "other", icon: "alert", verb: "Warning", target: clip(str(e.text), 300) },
+          status: "done",
+          id: null,
+          call: "",
+          quiet: true,
         });
+        break;
+      case "test_started": {
+        const command = Array.isArray(e.command) ? formatCommand(e.command.map(String)) : "";
+        items.push({ kind: "tests", status: "running", text: "Running tests", command, at });
+        break;
+      }
+      case "test_finished": {
+        const text =
+          e.aborted === true
+            ? "Tests stopped"
+            : testOutcomeText(
+                str(e.outcome),
+                typeof e.exit_code === "number" ? e.exit_code : null,
+                str(e.error),
+              );
+        const status =
+          e.aborted === true ? "stopped" : e.outcome === "passed" ? "passed" : "failed";
+        const last = items.at(-1);
+        if (last?.kind === "tests" && last.status === "running") {
+          last.status = status;
+          last.text = text;
+        } else items.push({ kind: "tests", status, text, command: "", at });
+        break;
+      }
+      case "runner_error":
+        items.push({ kind: "notice", text: clip(str(e.message), MAX_NOTICE), at });
         break;
       case "malformed":
-      case "runner_error":
         items.push({
-          kind: "step",
-          tone: "error",
-          text: describeLogEntry(entry),
+          kind: "notice",
+          text: clip(`The agent printed something unreadable: ${str(e.line)}`, MAX_NOTICE),
           at,
-          entry: entry.kind,
         });
         break;
       default:
@@ -149,145 +241,290 @@ export function transcriptItems(
   return items;
 }
 
-const WORKING: Record<string, string> = {
-  queued: "Waiting to start. ",
-  starting: "The agent is starting. ",
-  running: "The agent is working. ",
-  needs_input: "Paused at a limit: decide in Approvals. ",
+const STATUS_TEXT: Record<StepStatus, string> = {
+  pending: "",
+  done: "",
+  failed: "Failed",
+  blocked: "Blocked",
 };
 
-/**
- * `reply`: in review, a message sends the agent back. `working`: the agent is
- * at work; a message waits for it, and Stop cancels. `closed`: neither.
- */
-export function replyMode(state: string): "reply" | "working" | "closed" {
-  if (state === "review") return "reply";
-  return isActive(state) || state === "needs_input" ? "working" : "closed";
+function StepsView(props: { steps: readonly StepItem[]; live: boolean }): ReactNode {
+  const { steps } = props;
+  const blocked = steps.filter((s) => s.status === "blocked").length;
+  const failed = steps.filter((s) => s.status === "failed").length;
+  const counted = steps.filter((s) => !s.quiet).map((s) => ({ kind: s.step.kind as StepKind }));
+  const warnings = steps.length - counted.length;
+  const summary = [
+    counted.length > 0 ? stepsSummary(counted) : "",
+    warnings > 0 ? `${warnings} ${warnings === 1 ? "warning" : "warnings"}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <details className="dk-steps" data-role="steps">
+      <summary>
+        <Icon name="chevronRight" />
+        <span className="dk-steps-text">{summary}</span>
+        {blocked > 0 ? (
+          <span className="dk-flag" data-tone="warn">{`${blocked} blocked`}</span>
+        ) : null}
+        {failed > 0 ? (
+          <span className="dk-flag" data-tone="danger">{`${failed} failed`}</span>
+        ) : null}
+        {props.live ? <Spinner /> : null}
+      </summary>
+      <ol className="dk-step-list">
+        {steps.map((s, i) => (
+          <li
+            // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
+            key={i}
+            className="dk-step"
+            data-status={s.status}
+            data-kind={s.step.kind}
+            {...(s.quiet ? { "data-tone": "muted" } : {})}
+          >
+            <Icon name={s.status === "blocked" ? "ban" : s.step.icon} />
+            <span>{s.step.verb}</span>
+            <span className="dk-step-target" title={s.step.target}>
+              {s.step.target}
+            </span>
+            <span className="dk-step-status">
+              {s.status === "failed" ? <Icon name="xCircle" /> : null}
+              {STATUS_TEXT[s.status]}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
+const TEST_TONE: Record<string, string> = {
+  running: "neutral",
+  passed: "ok",
+  failed: "danger",
+  stopped: "neutral",
+};
+
+/** Long instructions fold to a preview so the conversation stays in view. */
+function InstructionsBubble(props: { text: string }): ReactNode {
+  const long = props.text.length > 700 || props.text.split("\n").length > 14;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="dk-bubble" data-clamped={long && !open ? "true" : undefined}>
+      <Markdown text={props.text} />
+      {long ? (
+        <button type="button" className="dk-link dk-show-all" onClick={() => setOpen((o) => !o)}>
+          {open ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function Time(props: { at: string | null }): ReactNode {
+  return props.at ? <time dateTime={props.at}>{formatClock(props.at)}</time> : null;
+}
+
+/** The transcript alone: turns, steps, and where each run began and ended. */
 export function JobTranscript(props: {
   job: JobView;
   log: readonly JobLogEntryView[];
   logTotal: number;
-  labels: JobLabels;
+}): ReactNode {
+  const { job } = props;
+  const complete = props.logTotal <= props.log.length;
+  const items = transcriptItems(job, props.log, complete, job.sandbox?.path);
+  const active = isActive(job.state);
+  return (
+    <>
+      {complete ? null : (
+        <p className="dk-muted dk-small">{`Earlier entries are left out. Showing the last ${props.log.length} of ${props.logTotal}.`}</p>
+      )}
+      <ol className="dk-transcript" aria-label="Transcript">
+        {items.map((item, i) => {
+          const key = `${i}`;
+          const prev = items[i - 1];
+          switch (item.kind) {
+            case "owner":
+              return (
+                <li
+                  key={key}
+                  className="dk-turn-owner"
+                  data-role="owner"
+                  data-waiting={item.waiting ? "true" : undefined}
+                >
+                  <p className="dk-turn-label">
+                    {item.waiting ? <Icon name="clock" /> : null}
+                    <span>{item.label}</span>
+                    <Time at={item.at} />
+                  </p>
+                  {item.label === "Instructions" ? (
+                    <InstructionsBubble text={item.text} />
+                  ) : (
+                    <p className="dk-bubble dk-prewrap">{item.text}</p>
+                  )}
+                </li>
+              );
+            case "agent": {
+              // One name line per stretch of agent output.
+              const first = !(prev?.kind === "agent" || prev?.kind === "steps");
+              return (
+                <li key={key} className="dk-turn-agent" data-role="agent">
+                  {first ? (
+                    <p className="dk-turn-who">
+                      <span className="dk-avatar" aria-hidden="true">
+                        <Icon name="bolt" />
+                      </span>
+                      <span>Agent</span>
+                      <Time at={item.at} />
+                    </p>
+                  ) : null}
+                  <Markdown text={item.text} />
+                </li>
+              );
+            }
+            case "steps":
+              return (
+                <li key={key}>
+                  <StepsView steps={item.steps} live={active && i === items.length - 1} />
+                </li>
+              );
+            case "tests":
+              return (
+                <li key={key} className="dk-test-line" data-tone={TEST_TONE[item.status]}>
+                  {item.status === "running" ? (
+                    <Spinner />
+                  ) : (
+                    <Icon
+                      name={
+                        item.status === "passed"
+                          ? "checkCircle"
+                          : item.status === "failed"
+                            ? "xCircle"
+                            : "stop"
+                      }
+                    />
+                  )}
+                  <strong>{item.text}</strong>
+                  {item.command ? <code>{item.command}</code> : null}
+                </li>
+              );
+            case "run":
+              return (
+                <li key={key} className="dk-divider" data-role="run">
+                  {[item.text, item.model, formatClock(item.at)].filter(Boolean).join(" · ")}
+                </li>
+              );
+            case "end":
+              return (
+                <li
+                  key={key}
+                  className="dk-divider"
+                  data-role="end"
+                  data-tone={item.failed ? "danger" : undefined}
+                >
+                  {item.text}
+                </li>
+              );
+            case "notice":
+              return (
+                <li key={key} className="dk-callout" data-tone="danger" data-role="notice">
+                  <Icon name="alert" />
+                  <span>{item.text}</span>
+                </li>
+              );
+            default:
+              return null;
+          }
+        })}
+      </ol>
+      {active ? (
+        <p className="dk-working" role="status">
+          <Spinner />
+          {`${job.state === "running" ? "The agent is working" : job.state === "starting" ? "The agent is starting" : "Waiting to start"} · ${formatUsd(job.cost_total_usd)} so far`}
+        </p>
+      ) : (
+        <p
+          className="dk-visually-hidden"
+          role="status"
+        >{`${formatUsd(job.cost_total_usd)} spent`}</p>
+      )}
+    </>
+  );
+}
+
+/** The Conversation tab: the transcript and a box to message the agent. */
+export function JobConversation(props: {
+  job: JobView;
+  log: readonly JobLogEntryView[];
+  logTotal: number;
+  /** The job's word, such as "Job". */
+  jobWord: string;
   busy: boolean;
   /** A message to the agent: sent now in review, or waiting for it while it works. */
   onMessage: (text: string) => void;
-  onStop: () => void;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }): ReactNode {
-  const { job, labels } = props;
-  const complete = props.logTotal <= props.log.length;
-  const items = transcriptItems(job, props.log, complete);
+  const { job } = props;
   const mode = replyMode(job.state);
-  const [feedback, setFeedback] = useState("");
+  const [text, setText] = useState("");
+  const send = () => {
+    if (props.busy || text.trim().length === 0) return;
+    props.onMessage(text.trim());
+    setText("");
+  };
   return (
-    <section aria-label="Transcript" className="dk-transcript">
-      <h3>Transcript</h3>
-      {complete ? null : (
-        <p className="dk-muted">{`Earlier entries are left out. Showing the last ${props.log.length} of ${props.logTotal}.`}</p>
-      )}
-      <ol className="dk-thread">
-        {items.map((item, i) => {
-          const time = item.at ? (
-            <time className="dk-muted" dateTime={item.at}>
-              {formatTime(item.at)}
-            </time>
-          ) : null;
-          if (item.kind === "owner") {
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: transcript items never reorder
-              <li key={i} className="dk-msg dk-msg-user" data-role="user">
-                <p className="dk-msg-meta">
-                  {item.label} {time}
-                </p>
-                <p className="dk-msg-text">{item.text}</p>
-              </li>
-            );
-          }
-          if (item.kind === "agent") {
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: transcript items never reorder
-              <li key={i} className="dk-msg dk-msg-assistant" data-role="assistant">
-                <p className="dk-msg-meta">Agent {time}</p>
-                <p className="dk-msg-text">{item.text}</p>
-              </li>
-            );
-          }
-          if (item.kind === "marker") {
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: transcript items never reorder
-              <li key={i} className="dk-marker" data-role="marker">
-                <span>{item.text}</span> {time}
-              </li>
-            );
-          }
-          return (
-            <li
-              // biome-ignore lint/suspicious/noArrayIndexKey: transcript items never reorder
-              key={i}
-              className={`dk-step dk-step-${item.tone}`}
-              data-role="step"
-              data-kind={item.entry}
-            >
-              <span>{item.text}</span>
-            </li>
-          );
-        })}
-      </ol>
-      <p className="dk-muted" role="status">
-        {`${WORKING[job.state] ?? ""}Cost so far ${formatUsd(job.cost_total_usd)}.`}
-      </p>
+    <section aria-label="Conversation" className="dk-conversation">
+      <JobTranscript job={job} log={props.log} logTotal={props.logTotal} />
       {mode === "closed" ? (
-        <p className="dk-muted">{`The agent is done: this ${labels.job.singular.toLowerCase()} is ${job.state}.`}</p>
+        <p className="dk-closed">{`The agent is done. This ${props.jobWord.toLowerCase()} is ${job.state === "needs_input" ? "paused" : job.state}.`}</p>
       ) : (
-        <form
-          className="dk-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (feedback.trim().length === 0) return;
-            props.onMessage(feedback.trim());
-            setFeedback("");
-          }}
-        >
-          <label htmlFor="job-feedback">
-            {mode === "reply"
-              ? "Message the agent: ask for changes and it continues in the same session"
-              : "Message the agent: it reads this when it finishes its current step"}
-          </label>
-          <textarea
-            id="job-feedback"
-            className="dk-input dk-textarea"
-            rows={3}
-            maxLength={20_000}
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-          />
-          <div className="dk-actions">
-            <button
-              type="submit"
-              className="dk-button dk-primary"
-              disabled={props.busy || feedback.trim().length === 0}
-            >
-              Send
-            </button>
-            {mode === "working" ? (
-              <>
-                <button
-                  type="button"
-                  className="dk-button dk-danger"
-                  disabled={props.busy}
-                  aria-describedby="job-stop-hint"
-                  onClick={props.onStop}
-                >
-                  Stop
-                </button>
-                <span id="job-stop-hint" className="dk-muted">
-                  {`Stop cancels the ${labels.job.singular.toLowerCase()} and deletes its work so far.`}
-                </span>
-              </>
-            ) : null}
-          </div>
-        </form>
+        <div className="dk-job-composer">
+          <form
+            className="dk-composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+          >
+            <label htmlFor="job-feedback" className="dk-visually-hidden">
+              Message the agent
+            </label>
+            <textarea
+              id="job-feedback"
+              ref={props.inputRef}
+              className="dk-composer-input"
+              rows={1}
+              maxLength={20_000}
+              placeholder={mode === "reply" ? "Ask for changes" : "Add a note for the agent"}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            <div className="dk-composer-bar">
+              <span className="dk-composer-hint">
+                {mode === "reply"
+                  ? "The agent continues in the same session."
+                  : "The agent reads this when its current run ends."}
+              </span>
+              <button
+                type="submit"
+                className="dk-round"
+                aria-label="Send"
+                title="Send"
+                disabled={props.busy || text.trim().length === 0}
+              >
+                <Icon name="send" />
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </section>
   );

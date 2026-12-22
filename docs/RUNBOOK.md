@@ -47,11 +47,13 @@ This also sets `core.hooksPath` to `.githooks`, which turns on the pre-commit se
 - Default place for jobs started from Home: `"jobs": { "default_provider": "<provider id>", "default_target": "<path>" }`. Unset: the first pack sandbox provider when the workspace folder holds `.git` (target: the workspace folder), else a scratch folder.
 
 ## Using the app
-- Home is the assistant. Ask a question, ask for something written, or ask how to do something. Answers cite their sources; click a citation to open it.
-- To hand work to an agent, check "Make this a job" before sending. The reply is one job card, already written. Start runs it; Edit changes it first; Dismiss drops it. Without the box checked it is only conversation.
+- The sidebar holds everything: the workspace switcher, New chat, the views (Home, Jobs, Approvals, Audit log; a count shows what needs you), your past chats, and at the bottom Ask, Commands, Pause automation, the connection status, and the theme.
+- Home is the assistant. Ask a question, ask for something written, or ask how to do something. Answers cite their sources; click a citation number to open it. Your jobs are listed on the right (on a wide enough window).
+- To hand work to an agent, turn on "Agent" in the message box before sending. The reply is one job card, already written. Start runs it; Edit changes it first; Dismiss drops it. With Agent off it is only conversation. The switch turns itself off after each message.
 - Agents work in a sandbox copy. They can read, search, and change files, but they cannot run commands or reach the network. If the workspace has `jobs.test_command`, DeskOS runs it after the agent stops and shows the result.
+- A job's page has a status card on top that says what is happening and what you can do now, then three tabs: Conversation (what the agent did, and a box to message it), Changes (the files it changed), Details (summary, tests, settings, the full event log).
 - Talk to a running job on its own page, not on Home. A message sent while it works reaches the agent when its current run ends. In review, a message asks for changes and the agent continues in the same session.
-- Approve on a job page asks in Approvals first; nothing lands until you approve it there. Reject deletes the job's work.
+- Approve on a job page asks in Approvals first; nothing lands until you approve it there. Reject and Stop delete the job's work, and ask once more before they do.
 - Ctrl+J (Cmd+J) opens the Ask panel over any view; Escape closes it. Ctrl+K (Cmd+K) opens the command palette.
 
 ## Troubleshooting

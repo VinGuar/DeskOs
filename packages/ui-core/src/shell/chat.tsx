@@ -23,13 +23,17 @@ import {
   type Vocabulary,
 } from "../api/client.ts";
 import type { EventStream } from "../api/event-stream.ts";
-import { formatTime } from "./views.tsx";
+import { withArticle } from "./format.ts";
+import { Icon, type IconName } from "./icons.tsx";
+import { type CitationRenderer, Markdown } from "./markdown.tsx";
+import { JobState } from "./ui.tsx";
 
 /**
- * Ask (F13, M2b-T04): the Chat view and the chat panel. Both show the same
- * conversations through one `ChatController`. Answers are shown as plain
- * text (no markup is rendered); citations and proposals are buttons the
- * owner clicks. Nothing here acts without that click.
+ * Ask (F13): the conversation on Home and the Ask panel over any view. Both
+ * show the same conversations through one `ChatController`. Answers render
+ * as Markdown through React elements only (no HTML); citations and
+ * proposals are buttons the owner clicks. Nothing here acts without that
+ * click.
  */
 
 /** Same limit the daemon applies. */
@@ -38,7 +42,6 @@ const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 
 const OPEN = /^[ \t]*:::[ \t]*proposal[ \t]+([A-Za-z-]+)[ \t]*$/;
 const CLOSE = /^[ \t]*:::[ \t]*$/;
-const CITE = /\[((?:S\d{1,3})(?:\s*,\s*S\d{1,3})*)\]/g;
 
 /**
  * An answer as it streams, without proposal blocks: they show as proposal
@@ -60,37 +63,44 @@ export function hideProposalBlocks(text: string): string {
   return out.join("\n").replace(/\n+$/, "");
 }
 
-export type AnswerPart =
-  | { kind: "text"; text: string }
-  | { kind: "cite"; ref: string; source: ChatSourceRefView };
-
-/** Answer text split around citations such as `[S1]` or `[S1, S3]`. Unknown refs stay text. */
-export function answerParts(content: string, sources: readonly ChatSourceRefView[]): AnswerPart[] {
-  const byRef = new Map<string, ChatSourceRefView>();
-  for (const s of sources) if (s.ref !== undefined && !byRef.has(s.ref)) byRef.set(s.ref, s);
-  const parts: AnswerPart[] = [];
-  const text = (t: string) => {
-    if (t.length === 0) return;
-    const prev = parts.at(-1);
-    if (prev?.kind === "text") prev.text += t;
-    else parts.push({ kind: "text", text: t });
-  };
-  let at = 0;
-  for (const m of content.matchAll(CITE)) {
-    const refs = (m[1] ?? "").split(",").map((r) => r.trim());
-    if (!refs.every((r) => byRef.has(r))) continue;
-    text(content.slice(at, m.index));
-    for (const ref of refs)
-      parts.push({ kind: "cite", ref, source: byRef.get(ref) as ChatSourceRefView });
-    at = m.index + m[0].length;
-  }
-  text(content.slice(at));
-  return parts;
-}
-
 /** Everything a message can be cited by: what was sent, then the citations. */
 export function messageSources(m: ChatMessageView): ChatSourceRefView[] {
   return [...(m.sent?.sources ?? []), ...(m.citations ?? [])];
+}
+
+/**
+ * Citation buttons for `[S1]` or `[S1, S3]`, only when every ref in the
+ * group was sent with the question; otherwise the text stays as written.
+ */
+export function citationRenderer(
+  sources: readonly ChatSourceRefView[],
+  onOpen: (source: ChatSourceRefView) => void,
+): CitationRenderer {
+  const byRef = new Map<string, ChatSourceRefView>();
+  for (const s of sources) if (s.ref !== undefined && !byRef.has(s.ref)) byRef.set(s.ref, s);
+  return (refs, key) => {
+    if (!refs.every((r) => byRef.has(r))) return null;
+    return (
+      <Fragment key={key}>
+        {refs.map((ref) => {
+          const src = byRef.get(ref) as ChatSourceRefView;
+          const name = src.title ?? src.id;
+          return (
+            <button
+              key={ref}
+              type="button"
+              className="dk-cite"
+              title={name}
+              aria-label={`Source ${ref}: ${name}`}
+              onClick={() => onOpen(src)}
+            >
+              {ref.slice(1)}
+            </button>
+          );
+        })}
+      </Fragment>
+    );
+  };
 }
 
 /** One line on what left the machine for an answer (F13). */
@@ -415,25 +425,43 @@ export function useChat(opts: {
 /** Words for the things proposals make, from the workspace's packs. */
 export interface ChatLabels {
   job: string;
+  jobs: string;
   workItem: string;
 }
 
 export function chatLabels(vocabulary: Vocabulary | null | undefined): ChatLabels {
   return {
     job: vocabulary?.job?.singular ?? "Job",
+    jobs: vocabulary?.job?.plural ?? "Jobs",
     workItem: vocabulary?.work_item?.singular ?? "Work item",
   };
+}
+
+/** Questions offered on an empty conversation. */
+export function starterQuestions(labels: ChatLabels): string[] {
+  return [
+    "What needs my attention?",
+    `Summarize my recent ${labels.jobs.toLowerCase()}`,
+    "Plan my next steps",
+  ];
+}
+
+function sourceIcon(kind: string): IconName {
+  if (kind === "job") return "jobs";
+  if (kind === "work-item") return "task";
+  if (kind === "message") return "chat";
+  return "file";
 }
 
 export interface ChatThreadProps {
   chat: ChatController;
   labels: ChatLabels;
-  /** Makes element ids unique when the view and the panel are both shown. */
+  /** Makes element ids unique when Home and the panel are both shown. */
   idPrefix: string;
   onOpenSource: (source: ChatSourceRefView) => void;
   onOpenResult: (result: { ref: string; view: string }) => void;
-  /** Where a started job stands now, in words, or null when it is not known here. */
-  jobStatus?: (jobId: string) => string | null;
+  /** Where a started job stands now (its state), or null when it is not known here. */
+  jobState?: (jobId: string) => string | null;
   composerRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -443,6 +471,9 @@ export function ChatThread(props: ChatThreadProps): ReactNode {
   const s = chat.state;
   const messages = s.conversation?.messages ?? [];
   const off = s.status !== null && !s.status.enabled;
+  // A conversation that is still loading is not empty: keep the hero away.
+  const empty =
+    s.streaming === null && messages.length === 0 && (s.openId === null || s.conversation !== null);
   const end = useRef<HTMLLIElement>(null);
   const lastLength = messages.length + (s.streaming?.length ?? 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the thread grows
@@ -453,66 +484,110 @@ export function ChatThread(props: ChatThreadProps): ReactNode {
   // A job card starts its job; every other card does its one thing.
   const accept = (m: ChatMessageView, p: ChatProposalView, edits?: ProposalEditsInput) =>
     chat.accept(m.id, p.id, edits, p.kind === "job" ? { start: true } : {});
+  const streamed = s.streaming === null ? "" : hideProposalBlocks(s.streaming);
 
   return (
-    <div className="dk-chat-thread">
-      {off ? (
-        <p className="dk-banner" role="status">
-          {s.status?.reason ?? "AI is off for this workspace."}
-        </p>
-      ) : null}
-      {s.error ? (
-        <p className="dk-error" role="alert">
-          {s.error}
-        </p>
-      ) : null}
-      {messages.length === 0 && s.streaming === null ? (
-        <p className="dk-muted dk-chat-empty">
-          {`Ask, plan, or think out loud. To hand work to an agent, check "Make this a ${labels.job.toLowerCase()}" and say what you want done. Nothing changes without your click.`}
-        </p>
-      ) : (
-        <ol className="dk-thread" aria-label="Conversation">
-          {messages.map((m) =>
-            m.role === "user" ? (
-              <li key={m.id} className="dk-msg dk-msg-user" data-role="user">
-                {m.as_job ? <p className="dk-msg-meta">{`${labels.job} request`}</p> : null}
-                <p className="dk-msg-text">{m.content}</p>
-              </li>
-            ) : (
-              <AnswerView
-                key={m.id}
-                message={m}
-                labels={labels}
-                deciding={s.deciding}
-                onOpenSource={props.onOpenSource}
-                onOpenResult={props.onOpenResult}
-                {...(props.jobStatus ? { jobStatus: props.jobStatus } : {})}
-                onAccept={(p, edits) => void accept(m, p, edits)}
-                onDismiss={(p) => void chat.dismiss(m.id, p.id)}
-              />
-            ),
-          )}
-          {s.streaming !== null ? (
-            <li className="dk-msg dk-msg-assistant" data-role="assistant" data-status="streaming">
-              <p className="dk-msg-text">{hideProposalBlocks(s.streaming) || "Thinking..."}</p>
-            </li>
+    <div className="dk-chat-thread" data-empty={empty ? "true" : undefined}>
+      {off || s.error ? (
+        <div className="dk-chat-notices">
+          {off ? (
+            <p className="dk-callout" role="status">
+              <Icon name="info" />
+              <span>{s.status?.reason ?? "AI is off for this workspace."}</span>
+            </p>
           ) : null}
-          <li ref={end} className="dk-thread-end" aria-hidden="true" />
-        </ol>
-      )}
+          {s.error ? (
+            <p className="dk-callout" data-tone="danger" role="alert">
+              <Icon name="alert" />
+              <span>{s.error}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="dk-thread-scroll">
+        {empty ? (
+          <div className="dk-hero">
+            <h2 className="dk-hero-title">Ask about your work</h2>
+            <p className="dk-hero-text">
+              Answers come from this workspace and show their sources. Turn on Agent to hand off a
+              task.
+            </p>
+          </div>
+        ) : (
+          <ol className="dk-thread" aria-label="Conversation">
+            {messages.map((m) =>
+              m.role === "user" ? (
+                <li key={m.id} className="dk-msg dk-msg-user" data-role="user">
+                  {m.as_job ? (
+                    <span className="dk-msg-tag">
+                      <Icon name="bolt" />
+                      {`${labels.job} request`}
+                    </span>
+                  ) : null}
+                  {m.content}
+                </li>
+              ) : (
+                <AnswerView
+                  key={m.id}
+                  message={m}
+                  labels={labels}
+                  deciding={s.deciding}
+                  onOpenSource={props.onOpenSource}
+                  onOpenResult={props.onOpenResult}
+                  {...(props.jobState ? { jobState: props.jobState } : {})}
+                  onAccept={(p, edits) => void accept(m, p, edits)}
+                  onDismiss={(p) => void chat.dismiss(m.id, p.id)}
+                />
+              ),
+            )}
+            {s.streaming !== null ? (
+              <li className="dk-msg dk-msg-assistant" data-role="assistant" data-status="streaming">
+                {streamed ? (
+                  <Markdown className="dk-answer" text={streamed} />
+                ) : (
+                  <p className="dk-thinking">
+                    <i aria-hidden="true" />
+                    <i aria-hidden="true" />
+                    <i aria-hidden="true" />
+                    Thinking
+                  </p>
+                )}
+              </li>
+            ) : null}
+            <li ref={end} className="dk-thread-end" aria-hidden="true" />
+          </ol>
+        )}
+      </div>
       <p className="dk-visually-hidden" role="status">
         {s.answering ? "Answering" : ""}
       </p>
-      <Composer
-        id={`${props.idPrefix}-question`}
-        disabled={off}
-        answering={s.answering}
-        sending={s.sending}
-        jobLabel={labels.job}
-        onAsk={chat.ask}
-        onCancel={chat.cancel}
-        {...(props.composerRef ? { inputRef: props.composerRef } : {})}
-      />
+      <div className="dk-composer-wrap">
+        <Composer
+          id={`${props.idPrefix}-question`}
+          disabled={off}
+          answering={s.answering}
+          sending={s.sending}
+          jobLabel={labels.job}
+          onAsk={chat.ask}
+          onCancel={chat.cancel}
+          {...(props.composerRef ? { inputRef: props.composerRef } : {})}
+        />
+      </div>
+      {empty ? (
+        <div className="dk-starters">
+          {starterQuestions(labels).map((q) => (
+            <button
+              key={q}
+              type="button"
+              className="dk-starter"
+              disabled={off || s.sending}
+              onClick={() => void chat.ask(q)}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -544,22 +619,27 @@ function Composer(props: {
     void send();
   };
   return (
-    <form className="dk-composer" onSubmit={submit} aria-label="Ask">
+    <form
+      className="dk-composer"
+      data-agent={asJob ? "true" : undefined}
+      onSubmit={submit}
+      aria-label="Ask"
+    >
       <label htmlFor={props.id} className="dk-visually-hidden">
         {asJob ? `Describe the ${job}` : "Ask about this workspace"}
       </label>
       <textarea
         id={props.id}
         ref={props.inputRef}
-        className="dk-input dk-textarea"
-        rows={3}
+        className="dk-composer-input"
+        rows={1}
         maxLength={MAX_QUESTION_CHARS}
         placeholder={
           props.disabled
             ? "Ask is off for this workspace"
             : asJob
-              ? `What should the agent do? The ${job} is drafted for you to start.`
-              : "Ask, plan, or think out loud"
+              ? "Describe what the agent should do"
+              : "Ask anything about your work"
         }
         disabled={props.disabled}
         value={text}
@@ -571,27 +651,42 @@ function Composer(props: {
           }
         }}
       />
-      <div className="dk-actions">
-        <label className="dk-check">
+      <div className="dk-composer-bar">
+        <label
+          className="dk-toggle"
+          title={`Make this ${withArticle(job)}: the assistant drafts it and you start it`}
+        >
           <input
             type="checkbox"
             checked={asJob}
             disabled={props.disabled}
             onChange={(e) => setAsJob(e.target.checked)}
           />
-          {`Make this a ${job}`}
+          <Icon name="bolt" />
+          <span>Agent</span>
         </label>
+        {asJob ? (
+          <span className="dk-composer-hint">{`Drafts ${withArticle(job)} for you to review and start`}</span>
+        ) : null}
         {props.answering ? (
-          <button type="button" className="dk-button dk-danger" onClick={props.onCancel}>
-            Stop
+          <button
+            type="button"
+            className="dk-round dk-round-stop"
+            aria-label="Stop"
+            title="Stop"
+            onClick={props.onCancel}
+          >
+            <Icon name="stop" />
           </button>
         ) : null}
         <button
           type="submit"
-          className="dk-button dk-primary"
+          className="dk-round"
+          aria-label="Send"
+          title="Send"
           disabled={blocked || text.trim().length === 0}
         >
-          Send
+          <Icon name="send" />
         </button>
       </div>
     </form>
@@ -604,52 +699,28 @@ function AnswerView(props: {
   deciding: string | null;
   onOpenSource: (source: ChatSourceRefView) => void;
   onOpenResult: (result: { ref: string; view: string }) => void;
-  jobStatus?: (jobId: string) => string | null;
+  jobState?: (jobId: string) => string | null;
   onAccept: (p: ChatProposalView, edits?: ProposalEditsInput) => void;
   onDismiss: (p: ChatProposalView) => void;
 }): ReactNode {
   const m = props.message;
-  const parts = answerParts(m.content, messageSources(m));
   const cited = m.citations ?? [];
   return (
     <li className="dk-msg dk-msg-assistant" data-role="assistant" data-status={m.status}>
       {m.content.trim().length > 0 ? (
-        <p className="dk-msg-text">
-          {parts.map((p, i) =>
-            p.kind === "text" ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: parts never reorder
-              <span key={i}>{p.text}</span>
-            ) : (
-              <button
-                // biome-ignore lint/suspicious/noArrayIndexKey: parts never reorder
-                key={i}
-                type="button"
-                className="dk-cite"
-                title={p.source.title ?? p.source.id}
-                aria-label={`Source ${p.ref}: ${p.source.title ?? p.source.id}`}
-                onClick={() => props.onOpenSource(p.source)}
-              >
-                {p.ref}
-              </button>
-            ),
-          )}
-        </p>
+        <Markdown
+          className="dk-answer"
+          text={m.content}
+          renderCitation={citationRenderer(messageSources(m), props.onOpenSource)}
+        />
       ) : null}
       {m.status === "error" ? (
-        <p className="dk-error">{`The answer failed: ${m.error ?? "unknown error"}`}</p>
+        <p className="dk-inline-error">
+          <Icon name="alert" />
+          {`The answer failed: ${m.error ?? "unknown error"}`}
+        </p>
       ) : m.status === "cancelled" ? (
-        <p className="dk-muted">Stopped.</p>
-      ) : null}
-      {cited.length > 0 ? (
-        <ul className="dk-sources" aria-label="Sources">
-          {cited.map((c) => (
-            <li key={`${c.kind}:${c.id}`}>
-              <button type="button" className="dk-link" onClick={() => props.onOpenSource(c)}>
-                {c.ref ? `${c.ref} ${c.title ?? c.id}` : (c.title ?? c.id)}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <p className="dk-muted dk-small">Stopped.</p>
       ) : null}
       {(m.proposals ?? []).map((p) => (
         <ProposalCard
@@ -660,23 +731,51 @@ function AnswerView(props: {
           onAccept={(edits) => props.onAccept(p, edits)}
           onDismiss={() => props.onDismiss(p)}
           onOpenResult={props.onOpenResult}
-          {...(props.jobStatus ? { jobStatus: props.jobStatus } : {})}
+          {...(props.jobState ? { jobState: props.jobState } : {})}
         />
       ))}
-      {m.sent ? (
-        <details className="dk-sent">
-          <summary>What was sent</summary>
-          <p className="dk-muted">{sentSummary(m.sent)}</p>
-          {m.sent.sources.length > 0 ? (
-            <ul className="dk-list">
-              {m.sent.sources.map((src) => (
-                <li key={`${src.kind}:${src.id}`}>
-                  {`${src.ref ? `${src.ref} ` : ""}${src.kind}: ${src.title ?? src.id}`}
+      {cited.length > 0 || m.sent ? (
+        <div className="dk-answer-foot">
+          {cited.length > 0 ? (
+            <ul className="dk-sources" aria-label="Sources">
+              {cited.map((c) => (
+                <li key={`${c.kind}:${c.id}`}>
+                  <button
+                    type="button"
+                    className="dk-source"
+                    title={c.title ?? c.id}
+                    onClick={() => props.onOpenSource(c)}
+                  >
+                    <span className="dk-source-num">
+                      {c.ref ? c.ref.slice(1) : <Icon name={sourceIcon(c.kind)} />}
+                    </span>
+                    <span className="dk-source-title">{c.title ?? c.id}</span>
+                  </button>
                 </li>
               ))}
             </ul>
           ) : null}
-        </details>
+          {m.sent ? (
+            <details className="dk-sent">
+              <summary>
+                <Icon name="info" />
+                What was sent
+              </summary>
+              <div className="dk-sent-body">
+                <p>{sentSummary(m.sent)}</p>
+                {m.sent.sources.length > 0 ? (
+                  <ul>
+                    {m.sent.sources.map((src) => (
+                      <li key={`${src.kind}:${src.id}`}>
+                        {`${src.ref ? `${src.ref} ` : ""}${src.kind}: ${src.title ?? src.id}`}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
+        </div>
       ) : null}
     </li>
   );
@@ -688,6 +787,13 @@ function kindLabel(kind: string, labels: ChatLabels): string {
   if (kind === "job") return labels.job;
   if (kind === "reply") return "Reply draft";
   return kind;
+}
+
+function kindIcon(kind: string): IconName {
+  if (kind === "work-item") return "task";
+  if (kind === "job") return "bolt";
+  if (kind === "reply") return "reply";
+  return "file";
 }
 
 function acceptLabel(kind: string, labels: ChatLabels): string {
@@ -714,7 +820,7 @@ export function ProposalCard(props: {
   onAccept: (edits?: ProposalEditsInput) => void;
   onDismiss: () => void;
   onOpenResult: (result: { ref: string; view: string }) => void;
-  jobStatus?: (jobId: string) => string | null;
+  jobState?: (jobId: string) => string | null;
 }): ReactNode {
   const p = props.proposal;
   const { labels } = props;
@@ -728,19 +834,28 @@ export function ProposalCard(props: {
   const set = (key: keyof typeof draft) => (e: { target: { value: string } }) =>
     setDraft((d) => ({ ...d, [key]: e.target.value }));
   const field = `proposal-${p.id}`;
-  const name = `${kindLabel(p.kind, labels)}: ${p.kind === "reply" ? (p.target?.title ?? p.title) : p.title}`;
+  const kind = kindLabel(p.kind, labels);
+  const title = p.kind === "reply" ? (p.target?.title ?? p.title) : p.title;
+  const name = `${kind}: ${title}`;
+  const open = p.status === "open";
+  const jobNow = p.kind === "job" && p.result ? (props.jobState?.(p.result.ref) ?? null) : null;
   return (
-    <section className="dk-card dk-proposal" aria-label={`Suggestion: ${name}`} data-kind={p.kind}>
-      <h3 className="dk-proposal-title">{name}</h3>
+    <section className="dk-proposal" aria-label={`Suggestion: ${name}`} data-kind={p.kind}>
+      <p className="dk-proposal-kind">
+        <Icon name={kindIcon(p.kind)} />
+        {kind}
+      </p>
+      <h3 className="dk-proposal-title">{title}</h3>
       {p.kind === "work-item" && (p.due || p.priority) ? (
-        <p className="dk-muted">
+        <p className="dk-proposal-meta">
           {[p.due ? `Due ${p.due}` : "", p.priority ? `Priority ${p.priority}` : ""]
             .filter(Boolean)
             .join(", ")}
         </p>
       ) : null}
-      {editing && p.status === "open" ? (
+      {editing && open ? (
         <form
+          className="dk-proposal-form"
           aria-label={`Edit ${name}`}
           onSubmit={(e) => {
             e.preventDefault();
@@ -749,8 +864,10 @@ export function ProposalCard(props: {
           }}
         >
           {p.kind !== "reply" ? (
-            <>
-              <label htmlFor={`${field}-title`}>Title</label>
+            <div className="dk-field">
+              <label className="dk-label" htmlFor={`${field}-title`}>
+                Title
+              </label>
               <input
                 id={`${field}-title`}
                 className="dk-input"
@@ -758,79 +875,91 @@ export function ProposalCard(props: {
                 value={draft.title}
                 onChange={set("title")}
               />
-            </>
+            </div>
           ) : null}
-          <label htmlFor={`${field}-body`}>Text</label>
-          <textarea
-            id={`${field}-body`}
-            className="dk-input dk-textarea"
-            rows={5}
-            maxLength={20_000}
-            value={draft.body}
-            onChange={set("body")}
-          />
+          <div className="dk-field">
+            <label className="dk-label" htmlFor={`${field}-body`}>
+              {p.kind === "job" ? "Instructions" : "Text"}
+            </label>
+            <textarea
+              id={`${field}-body`}
+              className="dk-input"
+              rows={p.kind === "job" ? 9 : 5}
+              maxLength={20_000}
+              value={draft.body}
+              onChange={set("body")}
+            />
+          </div>
           {p.kind === "work-item" ? (
-            <>
-              <label htmlFor={`${field}-due`}>Due</label>
-              <input
-                id={`${field}-due`}
-                className="dk-input"
-                type="date"
-                value={draft.due}
-                onChange={set("due")}
-              />
-              <label htmlFor={`${field}-priority`}>Priority</label>
-              <select
-                id={`${field}-priority`}
-                className="dk-input"
-                value={draft.priority}
-                onChange={set("priority")}
-              >
-                <option value="">None</option>
-                {PRIORITIES.map((x) => (
-                  <option key={x} value={x}>
-                    {x}
-                  </option>
-                ))}
-              </select>
-            </>
+            <div className="dk-proposal-row">
+              <div className="dk-field">
+                <label className="dk-label" htmlFor={`${field}-due`}>
+                  Due
+                </label>
+                <input
+                  id={`${field}-due`}
+                  className="dk-input"
+                  type="date"
+                  value={draft.due}
+                  onChange={set("due")}
+                />
+              </div>
+              <div className="dk-field">
+                <label className="dk-label" htmlFor={`${field}-priority`}>
+                  Priority
+                </label>
+                <select
+                  id={`${field}-priority`}
+                  className="dk-input"
+                  value={draft.priority}
+                  onChange={set("priority")}
+                >
+                  <option value="">None</option>
+                  {PRIORITIES.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           ) : null}
-          <div className="dk-actions">
-            <button type="submit" className="dk-button dk-primary" disabled={props.busy}>
+          <div className="dk-proposal-actions">
+            <button type="submit" className="dk-btn dk-btn-primary" disabled={props.busy}>
               {acceptLabel(p.kind, labels)}
             </button>
-            <button type="button" className="dk-button" onClick={() => setEditing(false)}>
+            <button type="button" className="dk-btn" onClick={() => setEditing(false)}>
               Cancel
             </button>
           </div>
         </form>
       ) : (
         <>
-          {p.kind === "job" ? <p className="dk-msg-meta">What the agent will be told</p> : null}
-          <p className="dk-proposal-body">{p.body}</p>
-          {p.kind === "job" && p.status === "open" ? (
-            <p className="dk-muted">
-              It works in a sandbox copy. Nothing lands in your project until you approve it.
+          <Markdown className="dk-proposal-body" text={p.body} />
+          {p.kind === "job" && open ? (
+            <p className="dk-proposal-note">
+              Runs in a sandbox copy. Nothing lands in your project until you approve it.
             </p>
           ) : null}
         </>
       )}
-      {p.status === "open" && !editing ? (
-        <div className="dk-actions">
+      {open && !editing ? (
+        <div className="dk-proposal-actions">
           <button
             type="button"
-            className="dk-button dk-primary"
+            className="dk-btn dk-btn-primary"
             disabled={props.busy}
             onClick={() => props.onAccept()}
           >
+            {p.kind === "job" ? <Icon name="play" /> : null}
             {acceptLabel(p.kind, labels)}
           </button>
-          <button type="button" className="dk-button" onClick={() => setEditing(true)}>
+          <button type="button" className="dk-btn" onClick={() => setEditing(true)}>
             Edit
           </button>
           <button
             type="button"
-            className="dk-button"
+            className="dk-btn dk-btn-ghost"
             disabled={props.busy}
             onClick={props.onDismiss}
           >
@@ -839,9 +968,14 @@ export function ProposalCard(props: {
         </div>
       ) : p.status === "accepted" ? (
         <p className="dk-proposal-done" data-testid="proposal-status">
-          {p.kind === "job" && p.result
-            ? (props.jobStatus?.(p.result.ref) ?? doneText(p, labels))
-            : doneText(p, labels)}{" "}
+          {jobNow !== null ? (
+            <JobState state={jobNow} />
+          ) : (
+            <>
+              <Icon name="checkCircle" />
+              <span>{doneText(p, labels)}</span>
+            </>
+          )}
           {p.result ? (
             <button
               type="button"
@@ -849,11 +983,12 @@ export function ProposalCard(props: {
               onClick={() => props.onOpenResult(p.result as { ref: string; view: string })}
             >
               {p.kind === "job" ? `Open ${labels.job.toLowerCase()}` : "Open"}
+              <Icon name="forward" />
             </button>
           ) : null}
         </p>
       ) : p.status === "dismissed" ? (
-        <p className="dk-muted" data-testid="proposal-status">
+        <p className="dk-proposal-done dk-muted" data-testid="proposal-status">
           Dismissed.
         </p>
       ) : null}
@@ -861,88 +996,8 @@ export function ProposalCard(props: {
   );
 }
 
-/** Past conversations with open and delete. Delete asks once more before it removes the file. */
-export function ConversationList(props: {
-  conversations: readonly ConversationSummaryView[];
-  openId: string | null;
-  onOpen: (id: string | null) => void;
-  onDelete: (id: string) => void;
-}): ReactNode {
-  const [confirming, setConfirming] = useState<string | null>(null);
-  return (
-    <nav className="dk-chat-list" aria-label="Conversations">
-      <button type="button" className="dk-button dk-primary" onClick={() => props.onOpen(null)}>
-        New conversation
-      </button>
-      {props.conversations.length === 0 ? (
-        <p className="dk-muted">No conversations yet.</p>
-      ) : (
-        <ul className="dk-list">
-          {props.conversations.map((c) => (
-            <li key={c.id} className="dk-chat-item" data-chat-id={c.id}>
-              <button
-                type="button"
-                className="dk-link"
-                aria-current={c.id === props.openId ? "true" : undefined}
-                onClick={() => props.onOpen(c.id)}
-              >
-                {c.title}
-              </button>
-              <time className="dk-muted" dateTime={c.updated_at}>
-                {formatTime(c.updated_at)}
-              </time>
-              {confirming === c.id ? (
-                <span className="dk-actions">
-                  <button
-                    type="button"
-                    className="dk-button dk-danger"
-                    onClick={() => {
-                      setConfirming(null);
-                      props.onDelete(c.id);
-                    }}
-                  >
-                    Delete for good
-                  </button>
-                  <button type="button" className="dk-button" onClick={() => setConfirming(null)}>
-                    Keep
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="dk-button"
-                  aria-label={`Delete ${c.title}`}
-                  onClick={() => setConfirming(c.id)}
-                >
-                  Delete
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </nav>
-  );
-}
-
-/** The Chat view in the rail: conversation list beside the open conversation. */
-export function ChatView(props: Omit<ChatThreadProps, "idPrefix">): ReactNode {
-  const s = props.chat.state;
-  return (
-    <section className="dk-chat" aria-label="Chat">
-      <ConversationList
-        conversations={s.conversations}
-        openId={s.openId}
-        onOpen={props.chat.select}
-        onDelete={(id) => void props.chat.remove(id)}
-      />
-      <ChatThread {...props} idPrefix="chat-view" />
-    </section>
-  );
-}
-
 /**
- * The chat panel over any view (F13 AC6). Not modal: the view underneath
+ * The Ask panel over any view (F13 AC6). Not modal: the view underneath
  * stays usable, so a citation opens there beside the conversation.
  */
 export function ChatPanel(
@@ -958,27 +1013,46 @@ export function ChatPanel(
         </label>
         <select
           id="chat-panel-pick"
-          className="dk-input"
+          className="dk-input dk-input-sm"
           value={s.openId ?? ""}
           onChange={(e) => props.chat.select(e.target.value === "" ? null : e.target.value)}
         >
-          <option value="">New conversation</option>
+          <option value="">New chat</option>
           {s.conversations.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
             </option>
           ))}
         </select>
-        <button type="button" className="dk-button" onClick={props.onOpenView}>
-          Full view
+        <button
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-icon"
+          title="Open on Home"
+          aria-label="Open on Home"
+          onClick={props.onOpenView}
+        >
+          <Icon name="expand" />
         </button>
-        <button type="button" className="dk-button" onClick={props.onClose}>
-          Close <kbd>Esc</kbd>
+        <button
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-icon"
+          title="Close (Esc)"
+          aria-label="Close"
+          onClick={props.onClose}
+        >
+          <Icon name="close" />
         </button>
       </header>
       <ChatThread {...props} idPrefix="chat-panel" />
     </aside>
   );
+}
+
+/** The body without a first heading that repeats the title shown above it. */
+export function bodyWithoutTitle(body: string, title: string): string {
+  const m = /^\s*#{1,6}[ \t]+(.*?)[ \t#]*(?:\r?\n|$)/.exec(body);
+  if (!m || (m[1] ?? "").trim().toLowerCase() !== title.trim().toLowerCase()) return body;
+  return body.slice(m[0].length).replace(/^\s*\n/, "");
 }
 
 /** A note or work item opened from a citation or an accepted proposal. Read only. */
@@ -988,33 +1062,44 @@ export function NoteSourceView(props: {
   onBack: () => void;
 }): ReactNode {
   const n = props.note;
+  const fields = n ? Object.entries(n.fields).filter(([k]) => k !== "title") : [];
   return (
-    <section className="dk-source" aria-label="Source">
-      <button type="button" className="dk-button" onClick={props.onBack}>
-        Back
-      </button>
+    <section className="dk-page dk-page-narrow" aria-label="Source">
+      <div className="dk-back-row">
+        <button
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-sm dk-back"
+          onClick={props.onBack}
+        >
+          <Icon name="back" />
+          Back
+        </button>
+      </div>
       {props.error ? (
-        <p className="dk-error" role="alert">
-          {props.error}
+        <p className="dk-callout" data-tone="danger" role="alert">
+          <Icon name="alert" />
+          <span>{props.error}</span>
         </p>
       ) : n === null ? (
-        <p className="dk-muted">Loading...</p>
+        <p className="dk-loading">Loading…</p>
       ) : (
-        <article className="dk-card">
-          <h2>{n.title}</h2>
-          <p className="dk-muted dk-mono">{n.path}</p>
-          <dl className="dk-facts">
-            {Object.entries(n.fields)
-              .filter(([k]) => k !== "title")
-              .map(([k, v]) => (
+        <article>
+          <h1 className="dk-note-title">{n.title}</h1>
+          <p className="dk-note-path">{n.path}</p>
+          {fields.length > 0 ? (
+            <dl className="dk-facts dk-note-fields">
+              {fields.map(([k, v]) => (
                 <Fragment key={k}>
                   <dt>{k}</dt>
                   <dd>{typeof v === "string" ? v : JSON.stringify(v)}</dd>
                 </Fragment>
               ))}
-          </dl>
-          <pre className="dk-pre dk-note-body">{n.body}</pre>
-          {n.truncated ? <p className="dk-muted">Cut short: the note is very long.</p> : null}
+            </dl>
+          ) : null}
+          <Markdown className="dk-note-body" text={bodyWithoutTitle(n.body, n.title)} />
+          {n.truncated ? (
+            <p className="dk-muted dk-small">Cut short: the note is very long.</p>
+          ) : null}
         </article>
       )}
     </section>

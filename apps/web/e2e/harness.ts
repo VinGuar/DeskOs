@@ -66,7 +66,7 @@ writeFileSync(
 const chatModel = new FakeChatModel((req) => {
   const question = req.messages.at(-1)?.content ?? "";
   const ref = req.data?.find((d) => d.relevance === "match")?.ref;
-  // "Make this a job" checked: one job card, filled in from the request.
+  // Agent on: one job card, filled in from the request.
   if (req.system.includes("they want this request done by an agent")) {
     return {
       deltas: [

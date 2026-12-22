@@ -34,19 +34,19 @@ Exit: UI shows an empty dashboard with working workspace switching, approvals in
 - [x] M2-T04 (CI run 51144118727) Queue UI and review screen (diff view, event log, test results, approve/reject/request changes). Test results land with M2-T05, approve with M2-T06, open in editor with M3 (see DECISIONS.md).
 - [x] M2-T05 (CI run 51162811523) Post-run test execution in sandbox with configurable command, captured results.
 - [x] M2-T06 (CI run 51162811523) Approve path: open PR or merge behind the approval gate. Merge now; open PR with the GitHub connector (M4-T01, M4-T06), see DECISIONS.md.
-Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and approved from the UI.
+Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and approved from the UI. Met: F1 AC tests green on all OSes in run 51188170916 (open PR delivery moved to M4, see DECISIONS.md); demo run 2026-12-22 on Windows with three real jobs (TESTING.md), approvals made through the API the UI calls rather than by clicking.
 
 ## M2b: Ask chat basics (F13)
 - [x] M2b-T01 (CI run 51162811523) Chat engine in core: conversation store, `ChatModel` interface, fake chat model, Claude Code CLI print mode with every tool disabled (verify flags), streaming, AI-off check, workspace scope.
 - [x] M2b-T02 (CI run 51162811523) Context sources: `chat-context-source` extension point, core sources (notes, work items, jobs), retrieval, size budget, delimited untrusted data, citations.
-- [~] M2b-T03 Proposals (note, work item, prefilled job, reply draft into Approvals), all needing a click; bypass hunt and injection corpus.
-- [~] M2b-T04 UI: Chat view, chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming, citations, conversation list and delete.
-- [~] M2b-T05 Job chat: live transcript of a job's events with reply (request changes) and stop (cancel).
-- [~] M2b-T06 Tests and e2e for F13 AC; eval fixtures for grounding.
-Exit: F13 AC met for notes, work items, and jobs.
+- [x] M2b-T03 (CI run 51188170916) Proposals (note, work item, prefilled job, reply draft into Approvals), all needing a click; bypass hunt and injection corpus.
+- [x] M2b-T04 (CI run 51188170916) UI: Chat view, chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming, citations, conversation list and delete.
+- [x] M2b-T05 (CI run 51188170916) Job chat: live transcript of a job's events with reply (request changes) and stop (cancel).
+- [x] M2b-T06 (CI run 51188170916) Tests and e2e for F13 AC; eval fixtures for grounding.
+Exit: F13 AC met for notes, work items, and jobs. Met: AC1 to AC7 tests (TESTING.md, Ask) green on all OSes in run 51188170916; real-CLI owner checks pass. Still owed by the owner: `pnpm eval` on the real model.
 
 ## M3: Modes (F2), OS adapters, hotkeys
-- [~] M3-T01 Layout resolver (pure), monitor degradation, property tests.
+- [x] M3-T01 (CI run 51188170916) Layout resolver (pure), monitor degradation, property tests.
 - [ ] M3-T02 `os-mac` adapter.
 - [ ] M3-T03 `os-windows` adapter.
 - [ ] M3-T04 `os-linux` best-effort adapter.

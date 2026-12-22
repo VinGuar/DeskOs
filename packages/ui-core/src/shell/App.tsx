@@ -21,21 +21,22 @@ import type { PanelRegistry } from "../panels/registry.ts";
 import {
   ChatPanel,
   type ChatState,
-  ChatView,
   chatErrorText,
   chatLabels,
   NoteSourceView,
   useChat,
 } from "./chat.tsx";
 import { HomeView } from "./home.tsx";
-import { type DiffState, isActive, JobReview, jobLabels, QueueView, stateLabel } from "./jobs.tsx";
+import { Icon } from "./icons.tsx";
+import { isActive, needsOwner } from "./job-state.ts";
+import { type DiffState, JobPage, JobsView, jobLabels } from "./jobs.tsx";
+import { type NavItem, type NavView, Sidebar, type Theme } from "./sidebar.tsx";
+import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
 
-/** Views in the header. */
-export type NavView = "dashboard" | "queue" | "chat" | "approvals" | "audit";
+export type { NavView, Theme } from "./sidebar.tsx";
 /** `source`: a note or work item opened from Ask. */
 export type View = NavView | "source";
-export type Theme = "system" | "light" | "dark";
 
 export const WORKSPACE_STORAGE_KEY = "deskos.workspace";
 export const THEME_STORAGE_KEY = "deskos.theme";
@@ -78,20 +79,12 @@ export interface AppProps {
   }>;
 }
 
-const VIEW_LABELS: Record<NavView, string> = {
-  dashboard: "Home",
-  queue: "Queue",
-  chat: "Chat",
-  approvals: "Approvals",
-  audit: "Audit log",
-};
-
 export function App(props: AppProps): ReactNode {
   const { client, stream, registry, storage } = props;
   const init = props.initial ?? {};
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(init.workspaces ?? null);
   const [current, setCurrent] = useState<string | null>(init.current ?? null);
-  const [view, setView] = useState<View>(init.view ?? "dashboard");
+  const [view, setView] = useState<View>(init.view ?? "home");
   const [panels, setPanels] = useState<PanelView[]>(init.panels ?? []);
   const [pending, setPending] = useState<PendingActionView[]>(init.pending ?? []);
   const [audit, setAudit] = useState(init.audit ?? { entries: [], total: 0 });
@@ -116,8 +109,10 @@ export function App(props: AppProps): ReactNode {
     note: null,
     error: null,
   });
-  const sourceBack = useRef<View>("dashboard");
+  const sourceBack = useRef<View>("home");
   const composer = useRef<HTMLTextAreaElement | null>(null);
+  const homeComposer = useRef<HTMLTextAreaElement | null>(null);
+  const [focusHome, setFocusHome] = useState(0);
   const focusBeforePanel = useRef<HTMLElement | null>(null);
   const panelOpenRef = useRef(chatPanelOpen);
 
@@ -159,12 +154,9 @@ export function App(props: AppProps): ReactNode {
 
   const loadJobs = useCallback((ws: string) => client.jobs(ws).then(setJobs, fail), [client, fail]);
 
-  // A started job's card in the assistant shows where it stands now.
-  const jobStatus = useCallback(
-    (id: string) => {
-      const j = jobs.find((x) => x.id === id);
-      return j ? `${stateLabel(j.state)}.` : null;
-    },
+  // A started job's card in the conversation shows where it stands now.
+  const jobState = useCallback(
+    (id: string) => jobs.find((x) => x.id === id)?.state ?? null,
     [jobs],
   );
 
@@ -229,13 +221,39 @@ export function App(props: AppProps): ReactNode {
     setChatPanelOpen(next);
   }, []);
 
+  const goTo = useCallback(
+    (v: NavView) => {
+      if (v === "jobs") openReview(null);
+      setView(v);
+    },
+    [openReview],
+  );
+
+  const openJobPage = useCallback(
+    (id: string) => {
+      openReview(id);
+      setView("jobs");
+    },
+    [openReview],
+  );
+
+  /** Home with a conversation (or a new one), its box ready to type in. */
+  const openChat = useCallback(
+    (id: string | null) => {
+      toggleChatPanel(false);
+      chat.select(id);
+      setView("home");
+      setFocusHome((n) => n + 1);
+    },
+    [chat.select, toggleChatPanel],
+  );
+
   // Where an Ask citation or an accepted proposal leads (F13 AC1).
   const openTarget = useCallback(
     async (target: { view: string; id: string }) => {
       if (current === null) return;
       if (target.view === "job") {
-        openReview(target.id);
-        setView("queue");
+        openJobPage(target.id);
         return;
       }
       if (target.view === "approvals") {
@@ -261,7 +279,7 @@ export function App(props: AppProps): ReactNode {
         setSource({ note: null, error: chatErrorText(err) });
       }
     },
-    [client, current, openReview],
+    [client, current, openJobPage],
   );
 
   const openSource = useCallback(
@@ -285,6 +303,11 @@ export function App(props: AppProps): ReactNode {
   useEffect(() => {
     if (chatPanelOpen) composer.current?.focus();
   }, [chatPanelOpen]);
+
+  // A new or picked chat: its box takes focus once Home shows it.
+  useEffect(() => {
+    if (focusHome > 0) homeComposer.current?.focus();
+  }, [focusHome]);
 
   // Workspaces and kill switch state on start.
   useEffect(() => {
@@ -339,7 +362,7 @@ export function App(props: AppProps): ReactNode {
     shownWorkspace.current = current;
     openJob.current = null;
     setReview(null);
-    setView((v) => (v === "source" ? "dashboard" : v));
+    setView((v) => (v === "source" ? "home" : v));
   }, [current]);
 
   useEffect(() => {
@@ -410,12 +433,47 @@ export function App(props: AppProps): ReactNode {
     [storage],
   );
 
+  const labels = jobLabels(vocabulary);
+  const askLabels = chatLabels(vocabulary);
+  const waitingJobs = jobs.filter((j) => needsOwner(j.state)).length;
+  const nav: NavItem[] = [
+    { id: "home", label: "Home", icon: "home" },
+    {
+      id: "jobs",
+      label: labels.job.plural,
+      icon: "jobs",
+      count: waitingJobs,
+      countLabel: "need you",
+    },
+    {
+      id: "approvals",
+      label: "Approvals",
+      icon: "inbox",
+      count: pending.length,
+      countLabel: "waiting",
+    },
+    { id: "audit", label: "Audit log", icon: "log" },
+  ];
+  const jobsWord = labels.job.plural;
+
   const commands = useMemo<PaletteCommand[]>(() => {
-    const list: PaletteCommand[] = (Object.keys(VIEW_LABELS) as NavView[]).map((v) => ({
-      id: `view.${v}`,
-      title: `Go to ${VIEW_LABELS[v]}`,
-      run: () => setView(v),
-    }));
+    const views: [NavView, string][] = [
+      ["home", "Home"],
+      ["jobs", jobsWord],
+      ["approvals", "Approvals"],
+      ["audit", "Audit log"],
+    ];
+    const list: PaletteCommand[] = [
+      {
+        id: "chat.new",
+        title: "New chat",
+        keywords: ["conversation", "ask", "question"],
+        run: () => openChat(null),
+      },
+    ];
+    for (const [id, title] of views) {
+      list.push({ id: `view.${id}`, title: `Go to ${title}`, run: () => goTo(id) });
+    }
     list.push({
       id: "chat.panel",
       title: "Ask",
@@ -433,7 +491,7 @@ export function App(props: AppProps): ReactNode {
     }
     list.push({
       id: "automation.toggle",
-      title: paused ? "Resume automation" : "Pause all automation",
+      title: paused ? "Resume automation" : "Pause automation",
       keywords: ["kill switch", "stop"],
       run: togglePause,
     });
@@ -441,7 +499,7 @@ export function App(props: AppProps): ReactNode {
       list.push({ id: `theme.${t}`, title: `Theme: ${t}`, run: () => chooseTheme(t) });
     }
     return list;
-  }, [workspaces, paused, togglePause, chooseTheme, toggleChatPanel]);
+  }, [workspaces, paused, togglePause, chooseTheme, toggleChatPanel, openChat, goTo, jobsWord]);
 
   const shown = useMemo(() => {
     const found = filterCommands(commands, palette.query);
@@ -487,174 +545,156 @@ export function App(props: AppProps): ReactNode {
 
   const currentWorkspace = workspaces?.find((w) => w.id === current) ?? null;
 
+  let content: ReactNode;
+  if (workspaces !== null && workspaces.length === 0) {
+    content = (
+      <div className="dk-page">
+        <EmptyState icon="folder" title="No workspaces yet">
+          Add one to the daemon's config.json and restart it.
+        </EmptyState>
+      </div>
+    );
+  } else if (currentWorkspace === null) {
+    content = <p className="dk-loading">Loading…</p>;
+  } else if (view === "home") {
+    content = (
+      <HomeView
+        chat={chat}
+        labels={askLabels}
+        jobLabels={labels}
+        jobs={jobs}
+        panels={panels}
+        workspaceId={currentWorkspace.id}
+        registry={registry}
+        composerRef={homeComposer}
+        jobState={jobState}
+        onOpenJob={openJobPage}
+        onOpenJobs={() => goTo("jobs")}
+        onOpenSource={(src) => void openSource(src)}
+        onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
+      />
+    );
+  } else if (view === "jobs" && review !== null) {
+    content = (
+      <JobPage
+        key={review.job.id}
+        job={review.job}
+        log={review.log}
+        logTotal={review.logTotal}
+        diff={review.diff}
+        labels={labels}
+        busy={busy === review.job.id}
+        onBack={() => openReview(null)}
+        onAction={(action: JobAction) =>
+          void actOnJob(review.job.id, (ws) => client.jobAction(ws, review.job.id, action))
+        }
+        onMessage={(text) =>
+          void actOnJob(review.job.id, (ws) => client.sayToJob(ws, review.job.id, text))
+        }
+        modes={review.modes ?? []}
+        onApprove={(mode) =>
+          void actOnJob(review.job.id, (ws) => client.approveJob(ws, review.job.id, mode))
+        }
+        onOpenApprovals={() => setView("approvals")}
+      />
+    );
+  } else if (view === "jobs") {
+    content =
+      openJob.current !== null ? (
+        <p className="dk-loading">Loading…</p>
+      ) : (
+        <JobsView jobs={jobs} labels={labels} onOpen={openJobPage} onHome={() => openChat(null)} />
+      );
+  } else if (view === "source") {
+    content = (
+      <NoteSourceView
+        note={source.note}
+        error={source.error}
+        onBack={() => setView(sourceBack.current)}
+      />
+    );
+  } else if (view === "approvals") {
+    content = (
+      <ApprovalsList
+        pending={pending}
+        busy={busy}
+        onApprove={(id, note) => void decide("approve", id, note)}
+        onReject={(id, note) => void decide("reject", id, note)}
+      />
+    );
+  } else {
+    content = (
+      <AuditTable
+        entries={audit.entries}
+        total={audit.total}
+        filter={auditFilter}
+        onFilter={setAuditFilter}
+      />
+    );
+  }
+
   return (
     <div className="dk-app">
-      <header className="dk-header">
-        <span className="dk-brand">DeskOS</span>
-        <label className="dk-switcher">
-          <span className="dk-visually-hidden">Workspace</span>
-          <select
-            aria-label="Workspace"
-            value={current ?? ""}
-            onChange={(e) => setCurrent(e.target.value)}
-            disabled={!workspaces || workspaces.length === 0}
-          >
-            {(workspaces ?? []).map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <nav aria-label="Views" className="dk-nav">
-          {(Object.keys(VIEW_LABELS) as NavView[]).map((v) => (
-            <button
-              key={v}
-              type="button"
-              className="dk-tab"
-              aria-pressed={view === v}
-              onClick={() => {
-                if (v === "queue") openReview(null);
-                setView(v);
-              }}
-            >
-              {VIEW_LABELS[v]}
-              {v === "approvals" && pending.length > 0 ? (
-                <span className="dk-badge">
-                  {pending.length}
-                  <span className="dk-visually-hidden"> waiting</span>
-                </span>
-              ) : null}
+      <Sidebar
+        workspaces={workspaces}
+        current={current}
+        onWorkspace={setCurrent}
+        nav={nav}
+        active={view === "source" ? null : view}
+        onView={goTo}
+        chats={chat.state.conversations}
+        openChat={view === "home" ? chat.state.openId : null}
+        onOpenChat={(id) => openChat(id)}
+        onNewChat={() => openChat(null)}
+        onDeleteChat={(id) => void chat.remove(id)}
+        askOpen={chatPanelOpen}
+        onAsk={() => toggleChatPanel()}
+        onCommands={() => setPalette({ open: true, query: "", selected: 0 })}
+        paused={paused}
+        onTogglePause={() => void togglePause()}
+        streamStatus={streamStatus}
+        theme={theme}
+        onTheme={chooseTheme}
+      />
+      <div className="dk-content">
+        {paused ? (
+          <p className="dk-banner" data-tone="warn" role="status">
+            <Icon name="pause" />
+            <span>Automation is paused. Acts are blocked and scheduled work is stopped.</span>
+            <button type="button" className="dk-btn dk-btn-sm" onClick={() => void togglePause()}>
+              Resume
             </button>
-          ))}
-        </nav>
-        <span className={`dk-live dk-live-${streamStatus}`} title={`Live updates: ${streamStatus}`}>
-          {streamStatus === "open" ? "Live" : "Offline"}
-        </span>
-        <button
-          type="button"
-          className={paused ? "dk-button dk-danger" : "dk-button"}
-          aria-pressed={paused}
-          onClick={() => void togglePause()}
-        >
-          {paused ? "Resume automation" : "Pause all automation"}
-        </button>
-        <button
-          type="button"
-          className="dk-button"
-          aria-pressed={chatPanelOpen}
-          onClick={() => toggleChatPanel()}
-        >
-          Ask <kbd>Ctrl J</kbd>
-        </button>
-        <button
-          type="button"
-          className="dk-button"
-          onClick={() => setPalette({ open: true, query: "", selected: 0 })}
-        >
-          Commands <kbd>Ctrl K</kbd>
-        </button>
-      </header>
-      {paused ? (
-        <p className="dk-banner" role="status">
-          Automation is paused. Acts are blocked and scheduled work is stopped.
-        </p>
-      ) : null}
-      {error ? (
-        <p className="dk-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <main className="dk-main">
-        {workspaces !== null && workspaces.length === 0 ? (
-          <section className="dk-empty">
-            <p>No workspaces yet. Add one to the daemon's config.json and restart it.</p>
-          </section>
-        ) : currentWorkspace === null ? (
-          <p className="dk-muted">Loading…</p>
-        ) : view === "dashboard" ? (
-          <HomeView
-            chat={chat}
-            labels={chatLabels(vocabulary)}
-            jobLabels={jobLabels(vocabulary)}
-            jobs={jobs}
-            panels={panels}
-            workspaceId={currentWorkspace.id}
-            registry={registry}
-            jobStatus={jobStatus}
-            onOpenJob={(id) => {
-              openReview(id);
-              setView("queue");
-            }}
-            onOpenSource={(src) => void openSource(src)}
-            onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
-          />
-        ) : view === "queue" && review !== null ? (
-          <JobReview
-            job={review.job}
-            log={review.log}
-            logTotal={review.logTotal}
-            diff={review.diff}
-            labels={jobLabels(vocabulary)}
-            busy={busy === review.job.id}
-            onBack={() => openReview(null)}
-            onAction={(action: JobAction) =>
-              void actOnJob(review.job.id, (ws) => client.jobAction(ws, review.job.id, action))
-            }
-            onMessage={(text) =>
-              void actOnJob(review.job.id, (ws) => client.sayToJob(ws, review.job.id, text))
-            }
-            modes={review.modes ?? []}
-            onApprove={(mode) =>
-              void actOnJob(review.job.id, (ws) => client.approveJob(ws, review.job.id, mode))
-            }
-            onOpenApprovals={() => setView("approvals")}
-          />
-        ) : view === "queue" ? (
-          <QueueView jobs={jobs} labels={jobLabels(vocabulary)} onOpen={openReview} />
-        ) : view === "chat" ? (
-          <ChatView
-            chat={chat}
-            labels={chatLabels(vocabulary)}
-            onOpenSource={(src) => void openSource(src)}
-            onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
-            jobStatus={jobStatus}
-          />
-        ) : view === "source" ? (
-          <NoteSourceView
-            note={source.note}
-            error={source.error}
-            onBack={() => setView(sourceBack.current)}
-          />
-        ) : view === "approvals" ? (
-          <ApprovalsList
-            pending={pending}
-            busy={busy}
-            onApprove={(id, note) => void decide("approve", id, note)}
-            onReject={(id, note) => void decide("reject", id, note)}
-          />
-        ) : (
-          <AuditTable
-            entries={audit.entries}
-            total={audit.total}
-            filter={auditFilter}
-            onFilter={setAuditFilter}
-          />
-        )}
-      </main>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="dk-banner" data-tone="danger" role="alert">
+            <Icon name="alert" />
+            <span>{error}</span>
+            <button
+              type="button"
+              className="dk-btn dk-btn-ghost dk-btn-sm dk-btn-icon"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onClick={() => setError(null)}
+            >
+              <Icon name="close" />
+            </button>
+          </p>
+        ) : null}
+        <main className="dk-main" data-layout={view === "home" ? "fill" : undefined}>
+          {content}
+        </main>
+      </div>
       {chatPanelOpen && currentWorkspace !== null ? (
         <ChatPanel
           chat={chat}
-          labels={chatLabels(vocabulary)}
+          labels={askLabels}
           composerRef={composer}
           onOpenSource={(src) => void openSource(src)}
           onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
-          jobStatus={jobStatus}
+          jobState={jobState}
           onClose={() => toggleChatPanel(false)}
-          onOpenView={() => {
-            toggleChatPanel(false);
-            setView("chat");
-          }}
+          onOpenView={() => openChat(chat.state.openId)}
         />
       ) : null}
       {palette.open ? (

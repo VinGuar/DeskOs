@@ -1,20 +1,30 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DaemonClient, type JobView } from "../api/client.ts";
+import { DaemonClient, type JobLogEntryView, type JobView } from "../api/client.ts";
 import { createDefaultPanelRegistry } from "../index.ts";
 import { App } from "./App.tsx";
 import {
-  describeLogEntry,
-  diffLines,
   formatCommand,
   isActive,
-  JobReview,
   jobActions,
-  jobLabels,
+  limitText,
+  needsOwner,
+  outcomeText,
   parseCommandLine,
-  QueueView,
   stateLabel,
+  stateTone,
   testOutcomeText,
+} from "./job-state.ts";
+import {
+  type DiffState,
+  describeLogEntry,
+  diffLines,
+  groupJobs,
+  JobPage,
+  type JobPageProps,
+  JobsView,
+  type JobTab,
+  jobLabels,
 } from "./jobs.tsx";
 
 const at = "2026-01-01T00:00:00.000Z";
@@ -52,6 +62,37 @@ function expectNoInlineStyles(html: string): void {
   expect(html).not.toContain("<script");
 }
 
+function page(
+  j: JobView,
+  opts: {
+    tab?: JobTab;
+    log?: JobLogEntryView[];
+    logTotal?: number;
+    diff?: DiffState;
+    busy?: boolean;
+    modes?: JobPageProps["modes"];
+  } = {},
+): string {
+  const log = opts.log ?? [];
+  return renderToString(
+    <JobPage
+      job={j}
+      log={log}
+      logTotal={opts.logTotal ?? log.length}
+      diff={opts.diff ?? { status: "none" }}
+      labels={labels}
+      busy={opts.busy ?? false}
+      onBack={noop}
+      onAction={noop}
+      onMessage={noop}
+      onOpenApprovals={noop}
+      onApprove={noop}
+      {...(opts.modes ? { modes: opts.modes } : {})}
+      {...(opts.tab ? { tab: opts.tab } : {})}
+    />,
+  );
+}
+
 describe("job view helpers", () => {
   it("classifies unified diff lines", () => {
     expect(
@@ -70,15 +111,17 @@ describe("job view helpers", () => {
     expect(diffLines("")).toEqual([]);
   });
 
-  it("describes every log entry kind in one line", () => {
+  it("describes every log entry kind in one plain line", () => {
     const cases: [Record<string, unknown>, string | RegExp][] = [
       [{ kind: "started", model: "sonnet" }, "Agent started (sonnet)"],
       [{ kind: "started", model: null }, "Agent started"],
       [{ kind: "text", text: "Hello" }, "Hello"],
-      [{ kind: "tool_use", tool: "Edit", input: { file: "a" } }, 'Edit {"file":"a"}'],
+      [{ kind: "tool_use", tool: "Edit", input: { file_path: "/w/s/a.md" } }, "Edited s/a.md"],
+      [{ kind: "tool_use", tool: "Bash", input: { command: "npm test" } }, "Ran npm test"],
       [{ kind: "tool_result", is_error: true }, "Tool failed"],
       [{ kind: "tool_result", is_error: false }, "Tool finished"],
-      [{ kind: "denied", tool: "Bash", input: { command: "rm" } }, /^Not allowed: Bash/],
+      [{ kind: "denied", tool: "Bash", input: { command: "rm x" } }, "Blocked: Ran rm x"],
+      [{ kind: "feedback", text: "More please" }, "You: More please"],
       [{ kind: "stderr", text: "warn" }, "warn"],
       [{ kind: "malformed", line: "{x" }, "Unreadable output: {x"],
       [{ kind: "runner_error", message: "broke" }, "broke"],
@@ -89,7 +132,7 @@ describe("job view helpers", () => {
       [{ kind: "future_kind" }, "future_kind"],
     ];
     for (const [entry, want] of cases) {
-      const got = describeLogEntry({ at, ...entry } as never);
+      const got = describeLogEntry({ at, ...entry } as never, "/w");
       if (typeof want === "string") expect(got).toBe(want);
       else expect(got).toMatch(want);
     }
@@ -98,7 +141,7 @@ describe("job view helpers", () => {
     );
   });
 
-  it("offers the actions each state allows", () => {
+  it("offers the actions each state allows, and colors each state", () => {
     expect(jobActions("review")).toEqual(["request-changes", "reject"]);
     expect(jobActions("interrupted")).toEqual(["resume", "discard"]);
     for (const s of ["queued", "starting", "running", "needs_input"]) {
@@ -108,8 +151,20 @@ describe("job view helpers", () => {
       expect(jobActions(s)).toEqual([]);
     expect(isActive("running")).toBe(true);
     expect(isActive("review")).toBe(false);
+    expect(needsOwner("interrupted")).toBe(true);
+    expect(needsOwner("running")).toBe(false);
     expect(stateLabel("needs_input")).toBe("Waiting for you");
     expect(stateLabel("odd")).toBe("odd");
+    expect(stateTone("running")).toBe("active");
+    expect(stateTone("review")).toBe("attention");
+    expect(stateTone("approved")).toBe("ok");
+    expect(stateTone("failed")).toBe("danger");
+    expect(stateTone("cancelled")).toBe("neutral");
+    expect(outcomeText("max_budget")).toBe("Stopped at the cost limit");
+    expect(outcomeText("")).toBe("Ended");
+    expect(limitText({ limit: "max_tokens", used: 10, allowed: 5 })).toBe(
+      "Paused at its token limit: used 10, limit 5.",
+    );
   });
 
   it("uses the pack's words when it has them", () => {
@@ -121,193 +176,210 @@ describe("job view helpers", () => {
     expect(swe.job.plural).toBe("Agent runs");
     expect(swe.sandbox.singular).toBe("Workbench");
   });
+
+  it("groups jobs: waiting on the owner, in progress, finished", () => {
+    const groups = groupJobs([
+      job({ id: "a", state: "approved" }),
+      job({ id: "b", state: "running" }),
+      job({ id: "c", state: "review" }),
+      job({ id: "d", state: "queued" }),
+    ]);
+    expect(groups.map((g) => [g.label, g.jobs.map((j) => j.id)])).toEqual([
+      ["Needs you", ["c"]],
+      ["In progress", ["b", "d"]],
+      ["Finished", ["a"]],
+    ]);
+    expect(groupJobs([])).toEqual([]);
+  });
 });
 
-describe("queue and review rendering", () => {
-  it("lists jobs with state and cost, and says jobs come from the assistant", () => {
+describe("jobs list and job page rendering", () => {
+  it("lists jobs in groups with status, changes, and cost, and says jobs come from Home", () => {
     const html = renderToString(
-      <QueueView
+      <JobsView
         jobs={[job(), job({ id: "j2", title: "Second", state: "running", changes: undefined })]}
         labels={labels}
         onOpen={noop}
+        onHome={noop}
       />,
     );
     expect(html).toContain("Tidy the notes");
     expect(html).toContain("Ready for review");
+    expect(html).toContain("Needs you");
+    expect(html).toContain("In progress");
     expect(html).toContain("$0.25");
+    expect(html).toContain("1 file");
     expect(html).toContain('data-state="running"');
-    // No form: jobs are made in the assistant.
+    // No form: jobs are made on Home.
     expect(html).not.toContain("<form");
     expectNoInlineStyles(html);
     const empty = renderToString(
-      <QueueView
+      <JobsView
         jobs={[]}
         labels={jobLabels({ job: { singular: "Agent run", plural: "Agent runs" } })}
         onOpen={noop}
+        onHome={noop}
       />,
     );
-    expect(empty).toContain("No agent runs yet.");
-    expect(empty).toContain("Make this a agent run");
+    expect(empty).toContain("No agent runs yet");
+    expect(empty).toContain("turn on Agent and describe the task");
+    expect(empty).toContain("drafts an agent run for you to start");
+    expect(empty).toContain(">Go to Home<");
   });
 
-  it("shows a review with summary, changes, log, and the review actions", () => {
-    const html = renderToString(
-      <JobReview
-        job={job({
-          sandbox: { provider: "x", path: "/p", created_at: at, meta: { base: "abc123" } },
-        })}
-        log={[
+  it("opens on the conversation with the status, the decision, and the tabs", () => {
+    const html = page(
+      job({ sandbox: { provider: "x", path: "/p", created_at: at, meta: { base: "abc123" } } }),
+      {
+        log: [
           { kind: "started", at, session_id: "s", model: null },
           { kind: "text", at, text: "<img src=x onerror=alert(1)>" },
-        ]}
-        logTotal={5}
-        diff={{
-          status: "ready",
-          diff: {
-            files: [
-              { path: "a.md", status: "added", additions: 2, deletions: 0 },
-              { path: "b.md", status: "renamed", from: "old.md", additions: 0, deletions: 0 },
-              { path: "c.bin", status: "modified", additions: null, deletions: null },
-            ],
-            patch: "+++ b/a.md\n+one\n",
-            truncated: true,
-          },
-        }}
-        labels={labels}
-        busy={false}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-      />,
+        ],
+        logTotal: 5,
+      },
     );
-    expect(html).toContain("Sorted.");
-    expect(html).toContain("old.md → b.md");
-    expect(html).toContain("binary");
-    expect(html).toContain('class="dk-diff-line dk-diff-add"');
-    expect(html).toContain("too large to show in full");
-    expect(html).toContain("Showing the last 2 of 5.");
-    expect(html).toContain(">Send<");
-    expect(html).toContain("Reject and delete the work");
-    expect(html).toContain("abc123");
+    expect(html).toContain('<h1 id="job-title" class="dk-job-title">Tidy the notes</h1>');
+    expect(html).toContain("All jobs");
+    expect(html).toContain('data-testid="job-state"');
+    expect(html).toContain("Ready for review");
+    expect(html).toContain(">Request changes<");
+    expect(html).toContain(">Reject<");
+    expect(html).toMatch(/>Approve</);
+    expect(html).toContain('role="tablist"');
+    expect(html).toMatch(/aria-selected="true"[^>]*>Conversation</);
+    expect(html).toContain('aria-label="Transcript"');
+    expect(html).toContain("Earlier entries are left out. Showing the last 2 of 5.");
+    expect(html).toContain('aria-label="Send"');
     // Agent output is data: escaped, never markup.
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toContain("<img");
     expectNoInlineStyles(html);
   });
 
-  it("shows a running job with Stop in the transcript and no changes yet", () => {
-    const html = renderToString(
-      <JobReview
-        job={job({ state: "running", last_run: undefined, changes: undefined })}
-        log={[]}
-        logTotal={0}
-        diff={{ status: "running" }}
-        labels={labels}
-        busy={false}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-      />,
+  it("shows the changes on their own tab", () => {
+    const html = page(job(), {
+      tab: "changes",
+      diff: {
+        status: "ready",
+        diff: {
+          files: [
+            { path: "a.md", status: "added", additions: 2, deletions: 0 },
+            { path: "b.md", status: "renamed", from: "old.md", additions: 0, deletions: 0 },
+            { path: "c.bin", status: "modified", additions: null, deletions: null },
+          ],
+          patch: "+++ b/a.md\n+one\n",
+          truncated: true,
+        },
+      },
+    });
+    expect(html).toContain("3 files changed");
+    expect(html).toContain('aria-label="Files changed"');
+    expect(html).toContain("old.md → b.md");
+    expect(html).toContain("binary");
+    expect(html).toContain('class="dk-diff-line dk-diff-add"');
+    expect(html).toContain("too large to show in full");
+    expect(html).toMatch(/aria-selected="true"[^>]*>Changes/);
+    expect(html).not.toContain('aria-label="Transcript"');
+    expectNoInlineStyles(html);
+  });
+
+  it("shows the summary, facts, instructions, and event log on Details", () => {
+    const html = page(
+      job({
+        sandbox: { provider: "x", path: "/p", created_at: at, meta: { base: "abc123" } },
+        last_run: {
+          outcome: "success",
+          finished_at: at,
+          cost_usd: 0.25,
+          turns: 2,
+          result: "Sorted **all** of them.",
+          errors: [],
+        },
+      }),
+      {
+        tab: "details",
+        log: [
+          { kind: "started", at, session_id: "s", model: null },
+          { kind: "tool_use", at, tool: "Read", id: "t1", input: { file_path: "/p/a.md" } },
+        ],
+      },
     );
-    expect(html).toContain("Changes show here once the agent stops.");
+    expect(html).toContain('aria-label="Agent summary"');
+    expect(html).toContain("Sorted <strong>all</strong> of them.");
+    expect(html).toContain("abc123");
+    expect(html).toContain('aria-label="Instructions"');
+    expect(html).toContain("Sort them");
+    expect(html).toContain("Event log (2)");
+    expect(html).toContain("Read a.md");
+  });
+
+  it("shows a running job with Stop and no changes yet", () => {
+    const j = job({ state: "running", last_run: undefined, changes: undefined });
+    const html = page(j, { diff: { status: "running" } });
+    expect(html).toContain("The agent is working");
     expect(html).toContain(">Stop<");
-    expect(html).toContain("Stop cancels the job and deletes its work so far.");
-    expect(html).toContain("it reads this when it finishes its current step");
-    expect(html).toContain("The agent is working. Cost so far $0.25.");
-    expect(html).not.toContain(">Cancel<");
-    expect(html).toContain("Nothing logged yet.");
+    expect(html).not.toMatch(/>Approve</);
+    expect(html).toContain("The agent is working · $0.25 so far");
+    expect(html).toContain("The agent reads this when its current run ends.");
+    expect(page(j, { tab: "changes", diff: { status: "running" } })).toContain(
+      "Changes show here once the agent stops",
+    );
+    expect(page(j, { tab: "details" })).toContain("Nothing logged yet.");
   });
 
   it("explains a job paused at a limit and links to its approval", () => {
-    const html = renderToString(
-      <JobReview
-        job={job({
-          state: "needs_input",
-          budget: { max_cost_usd: 2 },
-          cost_total_usd: 2,
-          limit_hit: { limit: "max_cost_usd", used: 2, allowed: 2 },
-          pending_approval: "p1",
-          error: "something odd",
-        })}
-        log={[]}
-        logTotal={0}
-        diff={{ status: "error" }}
-        labels={labels}
-        busy={true}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-      />,
-    );
+    const j = job({
+      state: "needs_input",
+      budget: { max_cost_usd: 2 },
+      cost_total_usd: 2,
+      limit_hit: { limit: "max_cost_usd", used: 2, allowed: 2 },
+      pending_approval: "p1",
+      error: "something odd",
+    });
+    const html = page(j, { busy: true });
+    expect(html).toContain("Paused at a limit");
     expect(html).toContain("Paused at its cost limit: used $2.00, limit $2.00.");
     expect(html).toContain("Decide in Approvals");
     expect(html).toContain("$2.00 of $2.00");
     expect(html).toContain("something odd");
-    expect(html).toContain("could not be read");
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>Stop/);
-    expect(html).toContain("Paused at a limit: decide in Approvals.");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>(<svg[\s\S]*?<\/svg>)?Stop/);
+    expect(page(j, { tab: "changes", diff: { status: "error" } })).toContain("could not be read");
   });
 
   it("shows other limits and states in plain words", () => {
-    const time = renderToString(
-      <JobReview
-        job={job({
-          state: "needs_input",
-          limit_hit: { limit: "max_wall_ms", used: 61_000, allowed: null },
-          last_run: {
-            outcome: "timed_out",
-            finished_at: at,
-            cost_usd: null,
-            turns: null,
-            result: null,
-            errors: ["timed out"],
-          },
-          sandbox: undefined,
-          model: "opus",
-        })}
-        log={[]}
-        logTotal={0}
-        diff={{ status: "none" }}
-        labels={labels}
-        busy={false}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-      />,
-    );
-    expect(time).toContain("Paused at its time limit: used 61 s, limit unknown.");
-    expect(time).toContain("no summary");
-    expect(time).toContain("timed out");
-    expect(time).toContain("There is no sandbox to show.");
-    expect(time).toContain("opus");
-    const loading = renderToString(
-      <JobReview
-        job={job({
-          state: "interrupted",
-          limit_hit: { limit: "max_files_changed", used: 3, allowed: 2 },
-        })}
-        log={[]}
-        logTotal={0}
-        diff={{ status: "loading" }}
-        labels={labels}
-        busy={false}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-      />,
-    );
-    expect(loading).toContain("Loading");
-    expect(loading).toContain("file change limit: used 3, limit 2");
-    expect(loading).toContain(">Resume<");
-    expect(loading).toContain(">Discard<");
+    const time = job({
+      state: "needs_input",
+      limit_hit: { limit: "max_wall_ms", used: 61_000, allowed: null },
+      last_run: {
+        outcome: "timed_out",
+        finished_at: at,
+        cost_usd: null,
+        turns: null,
+        result: null,
+        errors: ["timed out"],
+      },
+      sandbox: undefined,
+      model: "opus",
+    });
+    expect(page(time)).toContain("Paused at its time limit: used 61 s, limit unknown.");
+    expect(page(time)).toContain("opus");
+    const details = page(time, { tab: "details" });
+    expect(details).toContain("with no summary");
+    expect(details).toContain("timed out");
+    expect(page(time, { tab: "changes" })).toContain("There is no sandbox to show");
+    const interrupted = page(job({ state: "interrupted" }), {
+      tab: "changes",
+      diff: { status: "loading" },
+    });
+    expect(interrupted).toContain("Loading");
+    expect(interrupted).toContain("Interrupted");
+    expect(interrupted).toMatch(/>(<svg[\s\S]*?<\/svg>)?Resume</);
+    expect(interrupted).toContain(">Discard<");
+    expect(page(job({ state: "failed", error: "Agent broke" }))).toContain("Agent broke");
+    expect(page(job({ state: "cancelled" }))).toContain("Its work was deleted.");
   });
 
-  it("the app shows the queue and an open review from its initial state", () => {
+  it("the app shows the jobs list and an open job from its initial state", () => {
     const client = new DaemonClient({
       baseUrl: "",
       token: "t",
@@ -318,52 +390,41 @@ describe("queue and review rendering", () => {
       stream: null,
       registry: createDefaultPanelRegistry(),
     };
-    const queue = renderToString(
+    const list = renderToString(
       <App
         {...common}
         initial={{
           workspaces: [{ id: "a", name: "A", type: "personal" }],
           current: "a",
-          view: "queue",
+          view: "jobs",
           jobs: [job()],
           vocabulary: { job: { singular: "Agent run", plural: "Agent runs" } },
         }}
       />,
     );
-    expect(queue).toContain("Queue");
-    expect(queue).toContain("Tidy the notes");
-    const review = renderToString(
+    expect(list).toContain('<h1 class="dk-page-title" id="jobs-title">Agent runs</h1>');
+    expect(list).toContain("Tidy the notes");
+    // The sidebar counts jobs that wait on the owner, without renaming the item.
+    expect(list).toContain('aria-describedby="nav-jobs-count"');
+    expect(list).toContain("1 need you");
+    const open = renderToString(
       <App
         {...common}
         initial={{
           workspaces: [{ id: "a", name: "A", type: "personal" }],
           current: "a",
-          view: "queue",
+          view: "jobs",
           review: { job: job(), log: [], logTotal: 0, diff: { status: "loading" } },
         }}
       />,
     );
-    expect(review).toContain("Back to queue");
-    expectNoInlineStyles(review);
+    expect(open).toContain("All jobs");
+    expectNoInlineStyles(open);
   });
 });
 
 describe("post-run tests in the UI (M2-T05)", () => {
-  const review = (j: JobView, log: Parameters<typeof JobReview>[0]["log"]) =>
-    renderToString(
-      <JobReview
-        job={j}
-        log={log}
-        logTotal={log.length}
-        diff={{ status: "none" }}
-        labels={labels}
-        busy={false}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-      />,
-    );
+  const details = (j: JobView, log: JobLogEntryView[]) => page(j, { tab: "details", log });
   const run = (outcome: string, exit_code: number | null, extra = {}) => ({
     command: ["pnpm", "test", "--filter", "my lib"],
     outcome,
@@ -406,8 +467,8 @@ describe("post-run tests in the UI (M2-T05)", () => {
     );
   });
 
-  it("the review shows the result, the command, and the output as text", () => {
-    const html = review(job({ test_run: run("failed", 1) }), [
+  it("Details shows the result, the command, and the output as text", () => {
+    const html = details(job({ test_run: run("failed", 1) }), [
       { kind: "started", at },
       { kind: "finished", at, outcome: "success" },
       { kind: "test_started", at, command: ["pnpm", "test"] },
@@ -422,7 +483,7 @@ describe("post-run tests in the UI (M2-T05)", () => {
       },
     ]);
     expect(html).toContain("Tests failed (exit code 1)");
-    expect(html).toContain("in 2.5 s");
+    expect(html).toContain("2.5 s");
     expect(html).toContain("pnpm test --filter &quot;my lib&quot;");
     expect(html).toContain("1 failed &lt;b&gt;x&lt;/b&gt;");
     expect(html).toContain("AssertionError");
@@ -432,18 +493,18 @@ describe("post-run tests in the UI (M2-T05)", () => {
   });
 
   it("says when tests are running, and when none ran", () => {
-    const running = review(job({ state: "running", last_run: undefined }), [
+    const running = details(job({ state: "running", last_run: undefined }), [
       { kind: "started", at },
       { kind: "test_started", at, command: ["pnpm", "test"] },
     ]);
     expect(running).toContain("Tests are running.");
-    const rerun = review(job({ state: "running", test_run: run("passed", 0) }), [
+    const rerun = details(job({ state: "running", test_run: run("passed", 0) }), [
       { kind: "started", at },
     ]);
     expect(rerun).not.toContain("Tests passed");
-    expect(review(job(), [])).toContain("No tests ran for this run.");
+    expect(details(job(), [])).toContain("No tests ran for this run.");
     // Output from an earlier run is not shown as this run's.
-    const stale = review(job({ test_run: run("passed", 0) }), [
+    const stale = details(job({ test_run: run("passed", 0) }), [
       { kind: "test_finished", at, outcome: "failed", stdout: "OLD OUTPUT" },
       { kind: "started", at },
     ]);
@@ -452,44 +513,28 @@ describe("post-run tests in the UI (M2-T05)", () => {
   });
 });
 
-describe("approve in the review (M2-T06)", () => {
-  const review = (j: JobView, modes: { id: string; label: string }[] = []) =>
-    renderToString(
-      <JobReview
-        job={j}
-        modes={modes}
-        log={[]}
-        logTotal={0}
-        diff={{ status: "none" }}
-        labels={labels}
-        busy={false}
-        onBack={noop}
-        onAction={noop}
-        onMessage={noop}
-        onOpenApprovals={noop}
-        onApprove={noop}
-      />,
-    );
-
+describe("approve on the job page (M2-T06)", () => {
   it("says what approving will do, and that it asks first", () => {
-    const one = review(job(), [{ id: "publish", label: "Publish to the shelf" }]);
-    expect(one).toContain(">Approve<");
+    const one = page(job(), { modes: [{ id: "publish", label: "Publish to the shelf" }] });
+    expect(one).toMatch(/>Approve</);
     expect(one).toContain(
       "Approving asks you to confirm in Approvals, then: Publish to the shelf.",
     );
-    expect(one).not.toContain("<select");
-    const two = review(job(), [
-      { id: "publish", label: "Publish to the shelf" },
-      { id: "copy", label: "Copy out" },
-    ]);
+    expect(one).not.toContain('id="job-delivery"');
+    const two = page(job(), {
+      modes: [
+        { id: "publish", label: "Publish to the shelf" },
+        { id: "copy", label: "Copy out" },
+      ],
+    });
     expect(two).toContain('id="job-delivery"');
     expect(two).toContain("Copy out");
-    expect(review(job())).toContain("then marks it approved. The work stays where it is.");
-    expect(review(job({ state: "running" }))).not.toContain(">Approve<");
+    expect(page(job())).toContain("then marks it approved. The work stays where it is.");
+    expect(page(job({ state: "running" }))).not.toMatch(/>Approve</);
   });
 
   it("shows a waiting request and the result", () => {
-    const waiting = review(
+    const waiting = page(
       job({
         delivery: {
           pending_approval: "p1",
@@ -498,17 +543,17 @@ describe("approve in the review (M2-T06)", () => {
         },
       }),
     );
-    expect(waiting).toContain(
-      "Waiting for your decision in Approvals: Publish draft 3 to the shelf",
-    );
+    expect(waiting).toContain("Waiting for your decision in Approvals");
+    expect(waiting).toContain("Publish draft 3 to the shelf");
     expect(waiting).toContain("Decide in Approvals");
-    expect(waiting).not.toContain(">Approve<");
-    const done = review(
+    expect(waiting).not.toMatch(/>Approve</);
+    const done = page(
       job({
         state: "approved",
         delivered: { mode: "publish", summary: "Published to the shelf as v3", at },
       }),
     );
-    expect(done).toContain("Approved. Published to the shelf as v3");
+    expect(done).toContain('<span data-testid="delivered">Published to the shelf as v3</span>');
+    expect(done).toContain("Approved");
   });
 });

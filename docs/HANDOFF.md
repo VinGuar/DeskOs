@@ -1,49 +1,47 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 7, after: Home assistant pushed (`3635ee6`), docs rewritten for a cold start. Next: the UI redesign the owner asked for (plan below).
+Last updated: 2026-12-22, Claude Code session 8, after: UI redesign finished and checked locally, docs updated, committing and pushing. Next: CI for that commit, then M3-T06 Modes UI.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. History goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Read CLAUDE.md, then this file. The owner talks casually and wants things done, not options. Ask only when blocked.
-- Active: UI redesign (owner, 2026-12-22: "make it look better, cleaner, and easier to use, and better organized so it's intuitive and easy"). Not a TASKS.md item. Plan and status in "UI redesign" below. Log it in DECISIONS.md when done.
-- After that: M3-T06 Modes UI (plan below), then M3-T07, then M3-T02..T04 (need real machines for the final check).
-- CI: check `https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`, then `.../runs/<id>/jobs`. The last code commit is `3635ee6`; the commits after it are docs only, so the newest run covers the same code. Its run was queued at handoff (the docs pushes cancelled the earlier runs). Run 51179259014 on `8d06e36`: five jobs green, macOS cancelled (runner capacity, not a failure).
-- Demo daemon from session 7 may still be running on port 47900 with the pre-redesign UI. Restart it after the redesign (see "Showing the owner the app").
-- Flip to `[x]` only after one run is green on all six jobs including macOS: M2b-T03..T06, M3-T01 (code done, `[~]`). M2 exit also waits on that. A cancelled or long-queued macOS job is infrastructure: push the next commit for a fresh run.
-- Owner still owes: install the standalone `claude` CLI on PATH (only the VS Code extension copy exists: `C:\Users\bosto\.vscode\extensions\anthropic.claude-code-2.1.355-win32-x64\resources\native-binary\claude.exe`), run `pnpm eval` (commit the report under `docs/evals/`), and a mac run of the checks when M3 needs one.
+- Read CLAUDE.md, then this file. The owner talks casually and wants things done, not options. Ask only when blocked. Standing instruction (2026-12-22): keep going with the whole project; show the app in the browser at stopping points (open it yourself with `Start-Process`).
+- Just done: the UI redesign the owner asked for (DECISIONS.md "UI redesign (owner's request)"). Local: `pnpm check` green (1170 tests, 2 skipped), `pnpm test:e2e` 16/16, `pnpm audit --audit-level high` clean of high.
+- Next: check CI for the redesign commit, then M3-T06 Modes UI (plan below), then M3-T07, then M3-T02..T04 (need real machines for the final check).
+- CI: `https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`, then `.../runs/<id>/jobs`. Run 51188170916 on `536eb40` was green on all six jobs including macOS, so M2b-T03..T06 and M3-T01 are `[x]` and the M2 and M2b exits are recorded as met in TASKS.md.
+- Owner still owes: install the standalone `claude` CLI on PATH (only the VS Code extension copy exists: `C:\Users\bosto\.vscode\extensions\anthropic.claude-code-2.1.355-win32-x64\resources\native-binary\claude.exe`), run `pnpm eval` again (the Ask prompt changed in session 8; commit the report under `docs/evals/`), and a mac run of the checks when M3 needs one.
 - Other Claude sessions sometimes work in this folder. Before committing, run `git status` and stage only your own files.
-- Uncommitted work: none.
 
 ## What the app does now (owner's view)
-- Home is the assistant (Ask). Typing a question gets an answer with citations. The "Make this a job" box next to Send makes the reply one fully written job card; Start runs it in a sandbox. Unchecked, it is plain conversation and never makes jobs.
-- A started job is talked to only on its own page (job chat). Messages sent while it works wait and reach the agent when its current run ends, in the same session. In review, a message asks for changes.
-- Approve on a job page puts a request in Approvals; nothing lands until it is approved there. Approvals and Audit log have their own views. Ctrl+J opens the Ask panel over any view, Ctrl+K the command palette.
-- Agents can read, search, and edit files in their sandbox but cannot run commands (`--permission-mode acceptEdits`, no allowed Bash). DeskOS runs the workspace's `jobs.test_command` after the agent stops. A job that says "run the tests" will show its command as blocked; the Tests result is DeskOS's own run.
+- Left sidebar: workspace switcher, New chat, the views (Home, Jobs (the pack's plural, "Agent runs" with pack-swe), Approvals, Audit log; counts show what needs the owner), the Chats list, and a footer: Ask (Ctrl+J), Commands (Ctrl+K), Pause automation, the Live status, theme (System, Light, Dark).
+- Home is the assistant: the conversation in a reading column with the message box at the bottom, starter questions when empty, and on windows over 1100 px a right column with the jobs and pack panels. Answers render markdown; citation numbers open their source.
+- "Agent" switch in the message box: on, the reply is one fully written job card; Start runs it in a sandbox, Edit changes it, Dismiss drops it. Off, it is conversation. The switch resets after each send.
+- Job page: header (back, title, state, cost of budget, model, updated), a status card that says what is happening and holds the decision (Approve with a delivery mode, Reject, Request changes, Stop, Resume, Discard; destructive ones confirm inline), then tabs: Conversation (transcript with tool steps as sentences in collapsible groups, and the message box), Changes (files and patch), Details (summary, tests, facts, instructions, event log). A message sent while the agent works waits for the run to end; in review a message asks for changes.
+- Approve on a job page puts a request in Approvals; nothing lands until it is approved there.
+- Agents can read, search, and edit files in their sandbox but cannot run commands (`--permission-mode acceptEdits`, no allowed Bash). DeskOS runs the workspace's `jobs.test_command` after the agent stops. The Ask prompt tells the model this, so job cards no longer ask agents to run tests.
 
-## UI redesign (active)
-Owner's screenshots showed: raw JSON tool steps, markdown shown as `**text**`, lopsided chat layout with big gaps, one long job page, inconsistent labels. Plan:
-1. Shell: left rail (SPEC 6) with nav (Home, Jobs (pack plural), Approvals, Audit log) and the conversation list; slim top bar (brand, workspace switcher, Commands, Ask, Live, Pause). Drop the separate Chat view: Home is the Chat placement (SPEC F13 "two placements" still holds with the panel). Keep the panel on every view (F13 AC6).
-2. Home: center thread in a reading column with the composer pinned at the bottom; right column with "Your jobs" and pack panels. Empty state with starter prompts.
-3. Safe markdown renderer (`shell/markdown.tsx`): React elements only, no HTML, links shown as text, citations inline. Used for answers, agent messages, summaries, instructions, notes.
-4. Job page: header (back, title, state, cost), status card with the decision (Approve, Reject, Stop, Resume, Discard), tabs Conversation / Changes / Details. Readable tool steps ("Read src/a.js", "Run npm test: blocked"), grouped.
-5. Jobs list, Approvals, Audit log: page headers, cleaner tables and cards. New palette and design tokens (spacing scale, light and dark).
-6. Assistant job prompt says agents cannot run commands, so job cards stop asking them to.
-Then: update unit tests and e2e (they use region names, tab clicks), `pnpm check`, `pnpm test:e2e`, rebuild and restart the demo.
-
-## Showing the owner the app (demo)
-- This session's demo lives in `C:\Users\bosto\AppData\Local\Temp\claude\s\810487211078\scratchpad` (may be cleaned): `deskos-home\config.json` (workspace `demo`, `packs: ["swe"]`, `jobs.test_command: ["npm","test"]`, path `...\scratchpad\demo-project`, a small git repo). To recreate anywhere: make a folder with `config.json` like that (see RUNBOOK "Running the app") and a git project.
-- Run it: `pnpm build`, then start the daemon with `DESKOS_HOME=<that folder>`, `DESKOS_KEYCHAIN_SERVICE=deskos-demo`, the claude CLI on PATH, and `pnpm --filter @deskos/daemon start -- --port 47900`. In a terminal it prints `Open: http://127.0.0.1:47900/#token=...`. Run in the background, it prints no token: read it from the keychain (service `deskos-demo`, account `daemon:token`) with `OsKeychain` from `packages/adapters/keychain`, then open the link with `Start-Process`.
-- Restart it after every UI change (`pnpm build` first). Stopping the background task does not kill the node child: find the pid on port 47900 (`Get-NetTCPConnection -LocalPort 47900`) and stop it.
+## UI map (`packages/ui-core/src`)
+- `shell/App.tsx`: state, routing (`View = NavView | "source"`), live updates, palette commands, layout: `div.dk-app` = `Sidebar` + `div.dk-content` (banners, `main.dk-main`, which gets `data-layout="fill"` on Home), then `ChatPanel` and the palette.
+- `shell/sidebar.tsx`: `Sidebar`, `NavView` (`"home" | "jobs" | "approvals" | "audit"`), `Theme`. To add a view: extend `NavView`, add its nav item and "Go to" command in App.tsx, render it in `main`.
+- `shell/ui.tsx`: shared parts: `PageHeader`, `StatusDot`, `JobState`, `EmptyState`, `Spinner`, `Tabs`/`TabPanel` (ids `${id}-tab-${tab}`, panel `${id}-panel`). `shell/icons.tsx`: `Icon` (16 px line icons as inline SVG; add names to `IconName`), `Logo`.
+- `shell/home.tsx` (Home), `shell/chat.tsx` (`useChat`, `ChatThread` with the composer, `ProposalCard`, `ChatPanel`, `NoteSourceView`), `shell/jobs.tsx` (`JobsView`, `JobPage`, status card, tabs, `DiffView`), `shell/job-chat.tsx` (`transcriptItems`, `JobTranscript`, `JobConversation`), `shell/job-state.ts` (state labels, tones, which actions apply), `shell/steps.ts` (tool call to sentence), `shell/markdown.tsx` (safe renderer: React elements only, links not followed), `shell/format.ts` (times, money, counts), `shell/views.tsx` (`NoToken`, `PanelGrid`, `ApprovalsList`, `AuditTable`, `CommandPaletteView`).
+- `styles.css`: tokens first (`--dk-*`, each color written once with `light-dark()`; `color-scheme` follows the OS unless `data-theme` on the root picks light or dark), then one block per component, every class prefixed `dk-`. The CSP forbids inline styles: use classes and data attributes.
+- Tests: SSR with `renderToString` in `shell/*.test.tsx`. Playwright finds things by role and name: regions "Home", "Conversation", "Status", "Tests", "Agent summary", "Event log", "Source", "Jobs" (exact, the list page), "Audit log", "Suggestion: <Kind>: <title>"; complementary "Jobs" (Home's column) and "Ask panel"; navigation "Views" and "Chats"; the job composer field is labeled "Message the agent".
 
 ## M3-T06 Modes UI plan (not started)
-- Backend is done: core `modes/activation.ts`, `modes/capture.ts`, `modes/mode-store.ts` (`.deskos/modes.json`); daemon `desk-modes.ts`, `mode-routes.ts`; client `modes/saveMode/reorderModes/deleteMode/activateMode/captureMode`. DECISIONS.md "Modes (M3-T06)".
-- Write `packages/ui-core/src/shell/modes.tsx`: pure helpers (draft from mode and back, slug for id, `comboFromKey` using `KeyboardEvent.code`, normalized combo compare); `useModes` hook in App (list, editor state, last activation, `mode.activated` from the stream); Modes nav view: list (name, hotkey and its state, source tag, Activate, Edit or Copy for config modes, Delete with confirm), New mode, Save current layout (capture into the editor); editor (name, id, hotkey recorder that stops propagation, groups: monitor, zone, opens by kind); activation report (role status) with per-item "Not supported on this OS"; palette entries `Mode: <name>`. Then SSR tests, e2e with `FakeOsAdapter` in `apps/web/e2e/harness.ts`.
+- Backend is done: core `modes/activation.ts`, `modes/capture.ts`, `modes/mode-store.ts` (`.deskos/modes.json`); daemon `desk-modes.ts`, `mode-routes.ts`; client `modes`, `saveMode(ws, mode, replaces?)`, `reorderModes`, `deleteMode`, `activateMode`, `captureMode`. DECISIONS.md "Modes (M3-T06)".
+- Write `packages/ui-core/src/shell/modes.tsx`: pure helpers (draft from mode and back, slug for id, `comboFromKey` using `KeyboardEvent.code`, normalized combo compare); a `useModes` hook (list, editor state, last activation, `mode.activated` from the stream); a Modes view in the sidebar (`NavView` gets `"modes"`): `PageHeader` with New mode and Save current layout; a list (name, hotkey and its state, source tag, Activate, Edit or Copy for config modes, Delete with inline confirm); the editor (name, id, hotkey recorder that stops propagation, groups: monitor, zone, opens by kind); the activation report (role status) with "Not supported on this OS" per item; palette entries `Mode: <name>`. Then SSR tests and e2e with `FakeOsAdapter` in `apps/web/e2e/harness.ts`.
+
+## Showing the owner the app (demo)
+- Session 7's demo lives in `C:\Users\bosto\AppData\Local\Temp\claude\s\810487211078\scratchpad` (may be cleaned): `deskos-home\config.json` (workspace `demo`, `packs: ["swe"]`, `jobs.test_command: ["npm","test"]`, path `...\scratchpad\demo-project`, a small git project). To recreate anywhere: a folder with `config.json` like that (RUNBOOK "Running the app") and a git project.
+- Run it: `pnpm build`, then start the daemon with `DESKOS_HOME=<that folder>`, `DESKOS_KEYCHAIN_SERVICE=deskos-demo`, the claude CLI folder first on PATH, and `pnpm --filter @deskos/daemon start -- --port 47900`. In a terminal it prints `Open: http://127.0.0.1:47900/#token=...`. Run in the background it prints no token: read it from the keychain (service `deskos-demo`, account `daemon:token`) with `OsKeychain` from `packages/adapters/keychain` (session 7's script: `...\810487211078\scratchpad\token.ts`), then open the link with `Start-Process`.
+- Restart it after every UI change (`pnpm build` first). Stopping the background task does not kill the node child: find the pid on port 47900 (`Get-NetTCPConnection -LocalPort 47900`) and stop it.
+- Screenshots: a throwaway Playwright script (chromium from `@playwright/test`, `page.goto` with the token link, `page.screenshot`) run from `apps/web` works well for checking every view in both themes. Keep it in the scratchpad, never commit it.
 
 ## Where things are
 - `packages/core/src`: `clock.ts`; `storage/` (atomic write, `JsonStore`, `JsonlLog`); `vault/`; `search/`; `entities/` (notes, `Job`, `pending_messages`); `events/bus.ts`; `scheduler/`; `util/` (`KeyedLock`, `canonicalJson`, `resolveCommand`, `runProcess`, `readLines`); `audit/`; `approvals/approval-gate.ts`; `packs/`; `secrets/`; `connectors/`; `os/os-adapter.ts`; `modes/` (mode, layout resolver, activation, capture, store); `jobs/` (`JobManager` with `say`, `job-states.ts`, `test-run.ts`); `agents/agent-runner.ts` (`ClaudeCodeRunner`, `--setting-sources ""`); `sandbox/sandbox.ts`; `chat/` (engine, prompt with `CHAT_JOB_MODE`/`CHAT_TALK_MODE`, proposals, proposal actions with `startJob`, context sources, conversation store); `redact/secrets.ts`; `index.ts` exports.
-- `packages/ui-core/src`: `api/client.ts` (`DaemonClient`), `api/event-stream.ts`, `palette/`, `panels/registry.ts`, `shell/App.tsx` (state, routing, live updates), `shell/home.tsx` (Home), `shell/chat.tsx` (`useChat`, thread, composer, proposal cards, panel, note view), `shell/jobs.tsx` (jobs list, job page, tests, approve, diff), `shell/job-chat.tsx` (transcript), `shell/views.tsx` (panels, approvals, audit, palette), `styles.css` (class names only: CSP forbids inline styles).
+- `packages/ui-core/src`: `api/client.ts` (`DaemonClient`), `api/event-stream.ts`, `palette/`, `panels/registry.ts`, `shell/` (see the UI map), `styles.css`.
 - `apps/daemon/src`: `server.ts`, `security.ts`, `daemon.ts`, `main.ts`, `workspace-runtime.ts` (incl. `startJob` default provider: config `jobs.default_provider`, else pack sandbox when the folder has `.git`, else scratch), routes `job-routes.ts` (incl. `POST jobs/:id/say`), `chat-routes.ts`, `note-routes.ts`, `mode-routes.ts`, `desk-modes.ts`.
-- `apps/web`: Vite entry `src/main.tsx`; e2e in `e2e/` (`harness.ts` runs a real daemon with a fake agent and `FakeChatModel`; specs run in one daemon, alphabetically: `chat`, `home`, `queue`, `shell`. `home` must stay before `queue`).
+- `apps/web`: Vite entry `src/main.tsx`; e2e in `e2e/` (`harness.ts` runs a real daemon with a fake agent and `FakeChatModel`; it spots job mode by `they want this request done by an agent` in the system prompt. Specs run in one daemon, alphabetically: `chat`, `home`, `queue`, `shell`; `home` must stay before `queue`).
 - Packs: `packages/pack-swe` (worktree sandbox, delivery with a per-repository lock), `packages/pack-hello` (test pack). Adapters: `packages/adapters/{keychain,os-contract,os-fake,os-system}`. `packages/testkit`: fake claude, `FakeClock`, `FakeChatModel`, `FakeKeychain`, `FakeConnector`, injection corpus. `packages/evals`: Ask grounding evals. `scripts/`: boundary, em dash, secret scan, env checks.
 
 ## How to verify
@@ -52,18 +50,20 @@ Then: update unit tests and e2e (they use region names, tab clicks), `pnpm check
 
 ## Watching CI (no gh CLI on this machine)
 - Public repo, REST API works unauthenticated (60 req/hr): runs `.../actions/runs?head_sha=<sha>`, jobs `.../actions/runs/<id>/jobs`, failure text `.../check-runs/<job id>/annotations`. Full logs need auth.
-- Pushing while CI runs cancels the running run. Wait for a result before pushing again when you need that result.
+- Pushing while CI runs cancels the running run. Wait for a result before pushing again when you need that result. A cancelled or long-queued macOS job is runner capacity: push the next commit for a fresh run.
 
 ## Gotchas that already bit us
 - Boundary check bans `repo`, `commit`, `merge`, `branch`, `git`, `deploy`, `worktree`, `CI` in `packages/core` and `packages/ui-core`, including tests, comments, and test labels. Use neutral words ("Workbench").
 - No em dashes anywhere. Fake secrets in tests: build from short pieces at runtime (gitleaks flags long random-looking strings, base64 too).
 - `exactOptionalPropertyTypes`: pass optional options with a conditional spread.
-- Python `open(..., 'w')` on Windows writes CRLF: use `newline=''`. Biome needs LF.
-- React SSR splits adjacent text nodes with comment markers: build sentences as one template string.
+- Python `open(..., 'w')` on Windows writes CRLF: use `newline=''`. Biome needs LF. PowerShell 5.1 `Set-Content -Encoding utf8` adds a BOM: edit with Python or the editor tools.
+- React SSR splits adjacent text nodes with comment markers: build sentences as one template string. The markdown renderer merges neighboring text pieces for the same reason.
+- Biome: a `biome-ignore` comment must sit right before the JSX element it covers, not inside its props. `[^]` in a regex fails `noEmptyCharacterClassInRegex`: write `[\s\S]`.
+- Accessible names: Playwright's `getByLabel` also matches a container's `aria-label`, so a form must not share its field's label. A nav button's name must not include its count: the count's screen reader text sits outside the button, linked with `aria-describedby`.
 - Windows: no `.cmd` spawn without a shell (use `resolveCommand`); a folder cannot be renamed while a file in it is open; reads make atomic renames fail, so wait on bus events, never poll job files fast. Give child-process waits about 10 s.
 - macOS: temp dirs under `/private/var` (compare resolved paths); fs.watch drops events right after start.
-- One local `pnpm check` once had a vitest worker die with 0xC0000409 in `chat-safety.test.ts`; rerun was green.
-- Ask system prompt must not contain `" % ! ^ & | < >` (a test checks).
+- Local full runs sometimes kill a vitest worker (0xC0000409) or slow a process test past a short timeout; rerun the file alone before chasing it.
+- Ask system prompt must not contain `" % ! ^ & | < >` (a test checks). Changing it changes the eval prompt version.
 - The palette always lists `Ask: <typed text>` last.
 - `EventStream.subscribe` adds a listener; the client sends the union of topics.
 - Redaction tests assert exact output, not `not.toContain(secret)`.

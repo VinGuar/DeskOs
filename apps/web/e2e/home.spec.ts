@@ -22,13 +22,13 @@ async function jobCount(page: Page): Promise<number> {
   return ((await res.json()) as { jobs: unknown[] }).jobs.length;
 }
 
-test("Home's assistant talks by default, and makes a job only when asked to", async ({ page }) => {
+test("Home's assistant talks by default, and makes a job only with Agent on", async ({ page }) => {
   const violations = await open(page);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   const home = page.getByRole("main").getByRole("region", { name: "Home" });
-  await expect(home.getByRole("complementary", { name: "Your jobs" })).toContainText("None yet.");
+  await expect(home.getByRole("complementary", { name: "Jobs" })).toContainText("None yet.");
 
-  // Unchecked: a plain answer, no job card, no job.
+  // Agent off: a plain answer, no job card, no job.
   const before = await jobCount(page);
   const box = home.getByRole("textbox", { name: "Ask about this workspace" });
   await box.fill("When is the budget due?");
@@ -38,19 +38,21 @@ test("Home's assistant talks by default, and makes a job only when asked to", as
   await expect(home.locator('[data-kind="note"]')).toHaveCount(1);
   await expect(home.locator('[data-kind="job"]')).toHaveCount(0);
 
-  // Checked: one card, filled in, and still nothing runs until Start.
-  await home.getByRole("checkbox", { name: "Make this a job" }).check();
+  // Agent on: one card, filled in, and still nothing runs until Start.
+  await home.getByRole("checkbox", { name: "Agent" }).check();
   await home.getByRole("textbox", { name: "Describe the job" }).fill("Do the beans too.");
   await home.getByRole("button", { name: "Send" }).click();
   const card = home.getByRole("region", { name: "Suggestion: Job: Count the harvest" });
   await expect(card).toContainText("Write the counts to harvest.md. Do the beans too.");
-  await expect(home.getByRole("checkbox", { name: "Make this a job" })).not.toBeChecked();
+  await expect(home.getByRole("checkbox", { name: "Agent" })).not.toBeChecked();
   expect(await jobCount(page)).toBe(before);
 
   await card.getByRole("button", { name: "Start job" }).click();
-  await expect(card.getByTestId("proposal-status")).toContainText(/Queued|Starting|Running/);
+  await expect(card.getByTestId("proposal-status")).toContainText(
+    /Queued|Starting|Running|started/,
+  );
   expect(await jobCount(page)).toBe(before + 1);
-  const side = home.getByRole("complementary", { name: "Your jobs" });
+  const side = home.getByRole("complementary", { name: "Jobs" });
   await expect(side.getByRole("button", { name: "Count the harvest" })).toBeVisible();
 
   // The conversation goes on without touching the job.
@@ -63,20 +65,17 @@ test("Home's assistant talks by default, and makes a job only when asked to", as
   // waits, then the agent continues in the same session.
   await card.getByRole("button", { name: "Open job" }).click();
   await expect(page.getByRole("heading", { name: "Count the harvest" })).toBeVisible();
-  const transcript = page.getByRole("region", { name: "Transcript" });
-  await expect(transcript.locator('[data-role="user"]').first()).toContainText("Do the beans too.");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.locator('[data-role="owner"]').first()).toContainText("Do the beans too.");
   await expect(page.getByTestId("job-state")).toHaveText("Running", { timeout: 15_000 });
-  await transcript.getByLabel(/Message the agent/).fill("Add the squash as well.");
-  await transcript.getByRole("button", { name: "Send" }).click();
-  await expect(transcript.locator('[data-role="user"]').last()).toContainText(
-    "Add the squash as well.",
-  );
-  const mine = transcript.locator('[data-role="user"]').last();
-  await expect(mine).toContainText("the agent reads this when it finishes its current step");
-  const log = page.getByRole("region", { name: "Event log" });
-  await expect(log.locator('[data-kind="started"]')).toHaveCount(2, { timeout: 15_000 });
+  await chat.getByLabel("Message the agent").fill("Add the squash as well.");
+  await chat.getByRole("button", { name: "Send" }).click();
+  const mine = chat.locator('[data-role="owner"]').last();
+  await expect(mine).toContainText("Add the squash as well.");
+  await expect(mine).toContainText("Waiting for the current run to end");
+  await expect(chat.locator('[data-role="run"]')).toHaveCount(2, { timeout: 15_000 });
   await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
   // The message shows as sent once the agent took it.
-  await expect(mine).not.toContainText("the agent reads this");
+  await expect(mine).not.toContainText("Waiting for the current run");
   expect(violations).toEqual([]);
 });

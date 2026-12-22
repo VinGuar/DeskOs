@@ -82,7 +82,7 @@ test("approve and reject from the inbox, and see both in the audit log", async (
   await b.getByRole("button", { name: "Reject" }).click();
   await expect(b).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Audit log" }).click();
+  await page.getByRole("button", { name: "Audit log", exact: true }).click();
   await page.getByLabel("Filter by action").fill("approval.*");
   await expect(page.locator('tr[data-action="approval.approved"]').first()).toBeVisible();
   await expect(page.locator('tr[data-action="approval.rejected"]').first()).toBeVisible();
@@ -120,7 +120,16 @@ test("the command palette navigates and switches theme", async ({ page }) => {
 
 test("the kill switch pauses and resumes automation", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Pause all automation" }).click();
+  // The sidebar holds the views, the chats, and the controls.
+  const views = page.getByRole("navigation", { name: "Views" });
+  // Counts sit beside the names, so match the start.
+  await expect(views.getByRole("button")).toHaveText([
+    /^Home$/,
+    /^Jobs/,
+    /^Approvals/,
+    /^Audit log$/,
+  ]);
+  await page.getByRole("button", { name: "Pause automation" }).click();
   const paused = page.getByRole("status").filter({ hasText: "Automation is paused" });
   await expect(paused).toBeVisible();
   await page.getByRole("button", { name: "Resume automation" }).click();
