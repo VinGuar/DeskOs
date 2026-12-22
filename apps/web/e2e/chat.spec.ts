@@ -156,6 +156,45 @@ test("the palette asks the typed question, Stop ends an answer, and delete remov
   expect(violations).toEqual([]);
 });
 
+test("the panel opens from every view by hotkey and palette, keeps the view, and Escape closes it (AC6)", async ({
+  page,
+}) => {
+  const violations = await open(page);
+  // Each view is a region named after it; it must stay shown under the panel.
+  const views = ["Dashboard", "Queue", "Chat", "Approvals", "Audit log"];
+  for (const name of views) {
+    const underneath = () => page.getByRole("main").getByRole("region", { name, exact: true });
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(underneath()).toBeVisible();
+    // Hotkey.
+    await page.keyboard.press("Control+j");
+    await expect(panel(page), name).toBeVisible();
+    await expect(
+      panel(page).getByRole("textbox", { name: "Ask about this workspace" }),
+    ).toBeFocused();
+    await expect(underneath()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel(page), name).toBeHidden();
+    // Palette.
+    await page.keyboard.press("Control+k");
+    await page.getByRole("textbox", { name: "Search commands" }).fill("Ask");
+    await page
+      .getByRole("list", { name: "Commands" })
+      .getByRole("button", { name: /^Ask\s*Ctrl J$/ })
+      .click();
+    await expect(panel(page), name).toBeVisible();
+    await expect(underneath()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel(page), name).toBeHidden();
+  }
+  // Focus goes back where it was before the panel opened.
+  await page.getByRole("button", { name: "Queue", exact: true }).focus();
+  await page.keyboard.press("Control+j");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Queue", exact: true })).toBeFocused();
+  expect(violations).toEqual([]);
+});
+
 test("with AI off, Ask says why and cannot be used", async ({ page }) => {
   const violations = await open(page, "Day job");
   await page.getByRole("button", { name: "Chat", exact: true }).click();

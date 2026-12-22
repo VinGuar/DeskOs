@@ -142,6 +142,18 @@ importers:
         specifier: workspace:*
         version: link:../testkit
 
+  packages/evals:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../core
+      '@deskos/daemon':
+        specifier: workspace:*
+        version: link:../../apps/daemon
+      '@deskos/testkit':
+        specifier: workspace:*
+        version: link:../testkit
+
   packages/pack-hello:
     dependencies:
       '@deskos/core':

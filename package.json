@@ -16,6 +16,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "pnpm --filter @deskos/web test:e2e",
     "test:mutation": "stryker run",
+    "eval": "node --experimental-strip-types packages/evals/src/cli.ts",
     "build": "pnpm --filter @deskos/web build",
     "check:boundary": "node scripts/boundary.mjs",
     "check:em-dash": "node scripts/no-em-dash.mjs",
