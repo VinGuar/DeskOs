@@ -14,14 +14,17 @@ import {
   type Clock,
   ConnectorHost,
   ConversationStore,
+  chatContextSourcePoint,
   DEFAULT_CHAT_MODEL,
   type EventBus,
   JobManager,
   JobRepository,
+  JobsContextSource,
   type Keychain,
   loadIndex,
   type NoteIndex,
   NoteSchemaRegistry,
+  NotesContextSource,
   type PackCatalog,
   PackHost,
   type PendingAction,
@@ -34,6 +37,7 @@ import {
   sandboxProviderPoint,
   saveIndexSnapshot,
   Vault,
+  WorkItemsContextSource,
 } from "@deskos/core";
 import { z } from "zod";
 
@@ -266,8 +270,18 @@ export class WorkspaceRuntime {
       aiEnabled: () => aiEnabled(config),
       ...withClock,
     });
+    // Core sources first, then any from enabled packs. All read only this workspace.
+    const coreSources = [
+      new NotesContextSource({ vault, index }),
+      new WorkItemsContextSource({ vault, index }),
+      new JobsContextSource({ jobs }),
+    ];
     const chat = new ChatEngine({
       workspaceId,
+      sources: () => [
+        ...coreSources,
+        ...packs.contributions(chatContextSourcePoint).map((c) => c.value),
+      ],
       store: new ConversationStore({ internalDir, workspaceId, ...withClock }),
       model: opts.chatModel ?? new ClaudeCodeChatModel(withClock),
       audit,

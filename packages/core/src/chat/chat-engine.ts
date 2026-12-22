@@ -5,6 +5,18 @@ import { type Clock, systemClock } from "../clock.ts";
 import { defineTopic, type EventBus, type Topic, type WorkspaceBus } from "../events/bus.ts";
 import type { ChatModel, ChatModelEvent, ChatModelMessage } from "./chat-model.ts";
 import {
+  type ChatContextSource,
+  CONTEXT_KIND,
+  type ContextBudget,
+  type ContextItem,
+  type ContextTarget,
+  citedRefs,
+  DEFAULT_CONTEXT_BUDGET,
+  queryTerms,
+  type SelectedContext,
+  selectContext,
+} from "./context.ts";
+import {
   type ChatMessage,
   type ChatMessageInput,
   type Conversation,
@@ -16,6 +28,8 @@ import { CHAT_SYSTEM_PROMPT } from "./prompt.ts";
 
 /** Earlier messages sent with a question, newest first until this many characters. */
 export const DEFAULT_HISTORY_CHARS = 24_000;
+/** A context source that takes longer is skipped for that question. */
+export const DEFAULT_SOURCE_TIMEOUT_MS = 5000;
 const OWNER: AuditActor = Object.freeze({ type: "user", id: "owner" });
 
 export const chatDeltaTopic = defineTopic(
@@ -65,6 +79,10 @@ export interface ChatEngineOptions {
   modelName?: string;
   timeoutMs?: number;
   historyChars?: number;
+  /** Where workspace data comes from, read on every question (packs can come and go). */
+  sources?: () => readonly ChatContextSource[];
+  contextBudget?: ContextBudget;
+  sourceTimeoutMs?: number;
   onError?: (err: unknown) => void;
 }
 
@@ -193,28 +211,6 @@ export class ChatEngine {
       ]);
       const questionMessage = updated.messages.at(-1) as ChatMessage;
       const answerId = this.#o.store.newId();
-      const sent = {
-        to: this.#o.model.label,
-        model: this.#o.modelName ?? "default",
-        history: history.length,
-        sources: [],
-      };
-      // Recorded before anything leaves the machine (SPEC 9.3, 9.8).
-      await this.#o.audit.record({
-        actor: OWNER,
-        action: "chat.sent",
-        outcome: "ok",
-        target: `chat:${conversation.id}`,
-        refs: { inputs: [`chat:${conversation.id}/${userId}`] },
-        data: {
-          answer_id: answerId,
-          to: sent.to,
-          model: sent.model,
-          history: history.length,
-          chars: question.length + history.reduce((n, m) => n + m.content.length, 0),
-          sources: [],
-        },
-      });
       await this.#emit(chatMessageTopic, {
         conversation_id: conversation.id,
         message_id: userId,
@@ -224,13 +220,16 @@ export class ChatEngine {
 
       const id = conversation.id;
       started = true;
-      const done = this.#answer(
-        id,
+      const previous = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
+      const done = this.#answer({
+        conversationId: id,
+        questionId: userId,
         answerId,
-        [...history, { role: "user", content: question }],
-        sent,
-        controller.signal,
-      ).finally(() => {
+        question,
+        previous,
+        messages: [...history, { role: "user", content: question }],
+        signal: controller.signal,
+      }).finally(() => {
         if (this.#active.get(id)?.controller === controller) this.#active.delete(id);
       });
       this.#active.set(id, { controller, done });
@@ -241,6 +240,24 @@ export class ChatEngine {
       }
       throw err;
     }
+  }
+
+  /**
+   * Where a citation leads: the source that owns the kind looks the item up
+   * (F13 AC1). Null when the kind is unknown or the item is gone.
+   */
+  async resolve(kind: string, id: string): Promise<ContextTarget | null> {
+    if (!CONTEXT_KIND.test(kind) || id.length === 0 || id.length > 512) return null;
+    for (const source of this.#o.sources?.() ?? []) {
+      if (!source.kinds.includes(kind)) continue;
+      try {
+        const target = await source.resolve(kind, id);
+        if (target) return target;
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
+    return null;
   }
 
   /** Stops an answer. True if one was running. */
@@ -297,20 +314,77 @@ export class ChatEngine {
     return out;
   }
 
-  async #answer(
-    conversationId: string,
-    answerId: string,
-    messages: ChatModelMessage[],
-    sent: ChatMessageInput["sent"],
-    signal: AbortSignal,
-  ): Promise<ChatMessage> {
+  async #answer(t: {
+    conversationId: string;
+    questionId: string;
+    answerId: string;
+    question: string;
+    /** The owner's previous question, for follow-ups that leave out the subject. */
+    previous: string;
+    messages: ChatModelMessage[];
+    signal: AbortSignal;
+  }): Promise<ChatMessage> {
+    const { conversationId, answerId, messages, signal } = t;
+    let selected: SelectedContext[] = [];
+    let failedSources: string[] = [];
+    let sent: ChatMessageInput["sent"];
+    if (!signal.aborted) {
+      const gathered = await this.#gather(t.question, t.previous, signal);
+      selected = gathered.selected;
+      failedSources = gathered.failed;
+    }
+    if (!signal.aborted) {
+      sent = {
+        to: this.#o.model.label,
+        model: this.#o.modelName ?? "default",
+        history: messages.length - 1,
+        sources: selected.map((s) => ({
+          ref: s.ref,
+          kind: s.kind,
+          id: s.id,
+          title: clip(s.title),
+        })),
+      };
+      // Recorded before anything leaves the machine (SPEC 9.3, 9.8). Content by reference only.
+      await this.#o.audit.record({
+        actor: OWNER,
+        action: "chat.sent",
+        outcome: "ok",
+        target: `chat:${conversationId}`,
+        refs: {
+          inputs: [
+            `chat:${conversationId}/${t.questionId}`,
+            ...selected.map((s) => `${s.kind}:${s.id}`),
+          ],
+        },
+        data: {
+          answer_id: answerId,
+          to: sent.to,
+          model: sent.model,
+          history: sent.history,
+          chars:
+            messages.reduce((n, m) => n + m.content.length, 0) +
+            selected.reduce((n, s) => n + s.text.length + s.title.length, 0),
+          sources: selected.length,
+          ...(failedSources.length > 0 ? { failed_sources: failedSources } : {}),
+        },
+      });
+    }
     let text = "";
     let terminal: Extract<ChatModelEvent, { kind: "done" | "error" }> | null = null;
     try {
+      if (signal.aborted) throw new CancelledBeforeSend();
       const stream = this.#o.model.complete(
         {
           system: CHAT_SYSTEM_PROMPT,
           messages,
+          data: selected.map((s) => ({
+            ref: s.ref,
+            kind: s.kind,
+            title: s.title,
+            relevance: s.relevance,
+            text: s.text,
+          })),
           ...(this.#o.modelName ? { model: this.#o.modelName } : {}),
           ...(this.#o.timeoutMs ? { timeoutMs: this.#o.timeoutMs } : {}),
         },
@@ -331,7 +405,10 @@ export class ChatEngine {
         }
       }
     } catch (err) {
-      terminal = { kind: "error", reason: "crashed", message: messageOf(err) };
+      terminal =
+        err instanceof CancelledBeforeSend
+          ? { kind: "error", reason: "cancelled", message: "cancelled" }
+          : { kind: "error", reason: "crashed", message: messageOf(err) };
     }
     if (!terminal) {
       terminal = signal.aborted
@@ -351,6 +428,10 @@ export class ChatEngine {
             at: this.#now(),
             status: "complete",
             ...(sent ? { sent } : {}),
+            citations: citedRefs(terminal.text, selected).map((ref) => {
+              const s = selected.find((x) => x.ref === ref) as SelectedContext;
+              return { ref, kind: s.kind, id: s.id, title: clip(s.title) };
+            }),
             model: terminal.model,
             cost_usd: terminal.cost_usd,
             tokens: terminal.tokens,
@@ -401,6 +482,58 @@ export class ChatEngine {
     return saved;
   }
 
+  /** Asks every source, each within its time limit; a failing source is skipped and named. */
+  async #gather(
+    question: string,
+    previous: string,
+    signal: AbortSignal,
+  ): Promise<{ selected: SelectedContext[]; failed: string[] }> {
+    const sources = this.#o.sources?.() ?? [];
+    const budget = this.#o.contextBudget ?? DEFAULT_CONTEXT_BUDGET;
+    const query = {
+      text: question,
+      terms: queryTerms(question, previous),
+      limit: Math.min(12, budget.maxItems),
+    };
+    const failed: string[] = [];
+    const results = await Promise.all(
+      sources.map(async (source) => {
+        const controller = new AbortController();
+        const onAbort = () => controller.abort();
+        signal.addEventListener("abort", onAbort, { once: true });
+        const timer = this.#clock.setTimeout(
+          () => controller.abort(),
+          this.#o.sourceTimeoutMs ?? DEFAULT_SOURCE_TIMEOUT_MS,
+        );
+        try {
+          const items = await Promise.race([
+            source.search(query, controller.signal),
+            new Promise<never>((_, reject) =>
+              controller.signal.addEventListener(
+                "abort",
+                () => reject(new Error(`${source.label}: no answer in time`)),
+                { once: true },
+              ),
+            ),
+          ]);
+          return items
+            .filter((item) => validItem(source, item))
+            .map((item) => ({ source: source.label, item }));
+        } catch (err) {
+          if (!signal.aborted) {
+            failed.push(source.label);
+            this.#onError(err);
+          }
+          return [];
+        } finally {
+          timer.cancel();
+          signal.removeEventListener("abort", onAbort);
+        }
+      }),
+    );
+    return { selected: selectContext(results.flat(), budget), failed };
+  }
+
   async #emit<S extends z.ZodType>(topic: Topic<S>, payload: z.input<S>): Promise<void> {
     if (!this.#bus) return;
     try {
@@ -413,6 +546,30 @@ export class ChatEngine {
   #now(): string {
     return new Date(this.#clock.now()).toISOString();
   }
+}
+
+class CancelledBeforeSend extends Error {}
+
+/** A source's item is used only if it has the shape the prompt expects and a kind the source owns. */
+function validItem(source: ChatContextSource, item: ContextItem): boolean {
+  return (
+    typeof item === "object" &&
+    item !== null &&
+    source.kinds.includes(item.kind) &&
+    CONTEXT_KIND.test(item.kind) &&
+    typeof item.id === "string" &&
+    item.id.length > 0 &&
+    item.id.length <= 512 &&
+    typeof item.title === "string" &&
+    typeof item.text === "string" &&
+    (item.relevance === "match" || item.relevance === "recent") &&
+    typeof item.score === "number" &&
+    Number.isFinite(item.score)
+  );
+}
+
+function clip(title: string): string {
+  return title.length <= 200 ? title : `${title.slice(0, 197)}...`;
 }
 
 function messageOf(err: unknown): string {

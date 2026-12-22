@@ -11,6 +11,7 @@ import {
   type ChatEngineOptions,
   InvalidQuestionError,
 } from "./chat-engine.ts";
+import type { ChatContextSource, ContextItem, ContextQuery } from "./context.ts";
 import {
   ConversationStore,
   MAX_QUESTION_CHARS,
@@ -52,7 +53,7 @@ function setup(opts: Partial<ChatEngineOptions> & { ai?: { on: boolean } } = {})
   });
   cleanups.push(() => engine.close());
   const actions = async () => (await audit.read()).entries.map((e) => `${e.action}:${e.outcome}`);
-  return { engine, store, audit, bus, events, model, ai, errors, internalDir, actions };
+  return { engine, store, audit, bus, events, model, ai, errors, internalDir, actions, clock };
 }
 
 describe("ChatEngine: AI switch (F13 AC4)", () => {
@@ -143,7 +144,7 @@ describe("ChatEngine: asking", () => {
       outcome: "ok",
       target: `chat:${h.conversation_id}`,
       refs: { inputs: [`chat:${h.conversation_id}/${h.question.id}`] },
-      data: { answer_id: h.answer_id, history: 0, chars: 1, sources: [] },
+      data: { answer_id: h.answer_id, history: 0, chars: 1, sources: 0 },
     });
     // Content is referenced, never copied into the audit log.
     expect(JSON.stringify(entries)).not.toContain("You asked");
@@ -311,5 +312,192 @@ describe("ChatEngine: delete and close (F13 AC7)", () => {
     const list = await engine.list();
     expect(list.map((c) => c.title).sort()).toEqual(["first", "second"]);
     expect(list.every((c) => c.messages === 2)).toBe(true);
+  });
+});
+
+/** A source that returns fixed items, records queries, and can fail or stall. */
+class StubSource implements ChatContextSource {
+  readonly queries: ContextQuery[] = [];
+  readonly label: string;
+  readonly kinds: readonly string[];
+  readonly items: ContextItem[] | "throw" | "hang";
+  constructor(label: string, kinds: readonly string[], items: ContextItem[] | "throw" | "hang") {
+    this.label = label;
+    this.kinds = kinds;
+    this.items = items;
+  }
+  async search(q: ContextQuery, signal: AbortSignal): Promise<ContextItem[]> {
+    this.queries.push(q);
+    if (this.items === "throw") throw new Error("source broke");
+    if (this.items === "hang") {
+      await new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }));
+      return [];
+    }
+    return this.items;
+  }
+  async resolve(kind: string, id: string) {
+    const found =
+      Array.isArray(this.items) && this.items.find((i) => i.kind === kind && i.id === id);
+    return found ? { kind, id, title: found.title, view: kind } : null;
+  }
+}
+
+const ctx = (id: string, text: string, extra: Partial<ContextItem> = {}): ContextItem => ({
+  kind: "note",
+  id,
+  title: `Title ${id}`,
+  text,
+  relevance: "match",
+  score: 0.9,
+  ...extra,
+});
+
+describe("ChatEngine: context (M2b-T02)", () => {
+  it("sends the chosen data with refs, records it on the answer, and saves citations", async () => {
+    const notes = new StubSource(
+      "Notes",
+      ["note"],
+      [ctx("n1", "Launch is March 3."), ctx("n2", "Soup.", { score: 0.6 })],
+    );
+    const model = new FakeChatModel(() => "The launch is March 3 [S1]. See also [S7].");
+    const { engine, audit } = setup({ model, sources: () => [notes] });
+    const h = await engine.ask({ question: "When is the falcon launch?" });
+    const answer = await h.done;
+    expect(notes.queries[0]).toMatchObject({
+      text: "When is the falcon launch?",
+      terms: ["falcon", "launch"],
+    });
+    expect(model.calls[0]?.data).toEqual([
+      {
+        ref: "S1",
+        kind: "note",
+        title: "Title n1",
+        relevance: "match",
+        text: "Launch is March 3.",
+      },
+      { ref: "S2", kind: "note", title: "Title n2", relevance: "match", text: "Soup." },
+    ]);
+    expect(answer.sent?.sources).toEqual([
+      { ref: "S1", kind: "note", id: "n1", title: "Title n1" },
+      { ref: "S2", kind: "note", id: "n2", title: "Title n2" },
+    ]);
+    // S7 was never sent, so it is not a citation.
+    expect(answer.citations).toEqual([{ ref: "S1", kind: "note", id: "n1", title: "Title n1" }]);
+    const sent = (await audit.read({ action: "chat.sent" })).entries[0];
+    expect(sent?.refs?.inputs).toEqual([
+      `chat:${h.conversation_id}/${h.question.id}`,
+      "note:n1",
+      "note:n2",
+    ]);
+    expect(sent?.data).toMatchObject({ sources: 2 });
+    expect(JSON.stringify(sent)).not.toContain("March 3");
+    // Each citation resolves to the original (AC1).
+    expect(await engine.resolve("note", "n1")).toEqual({
+      kind: "note",
+      id: "n1",
+      title: "Title n1",
+      view: "note",
+    });
+  });
+
+  it("uses the previous question's words for a follow-up", async () => {
+    const notes = new StubSource("Notes", ["note"], []);
+    const { engine } = setup({ sources: () => [notes] });
+    const a = await engine.ask({ question: "Tell me about the falcon launch" });
+    await a.done;
+    await (await engine.ask({ conversationId: a.conversation_id, question: "and the budget?" }))
+      .done;
+    expect(notes.queries[1]?.terms).toEqual(["budget", "falcon", "launch"]);
+  });
+
+  it("skips a failing or slow source, names it in the audit, and still answers", async () => {
+    const good = new StubSource("Good", ["note"], [ctx("n1", "ok")]);
+    const broken = new StubSource("Broken", ["job"], "throw");
+    const slow = new StubSource("Slow", ["work-item"], "hang");
+    const { engine, audit, errors, model, clock } = setup({
+      sources: () => [good, broken, slow],
+      sourceTimeoutMs: 50,
+    });
+    const h = await engine.ask({ question: "anything" });
+    for (let i = 0; i < 200 && slow.queries.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await clock.tick(50);
+    const answer = await h.done;
+    expect(answer.status).toBe("complete");
+    expect(model.calls[0]?.data?.map((d) => d.ref)).toEqual(["S1"]);
+    const sent = (await audit.read({ action: "chat.sent" })).entries[0];
+    const failed = (sent?.data?.failed_sources ?? []) as string[];
+    expect([...failed].sort()).toEqual(["Broken", "Slow"]);
+    expect(errors).toHaveLength(2);
+  });
+
+  it("drops items a source has no right to: other kinds, bad shapes", async () => {
+    const sneaky = new StubSource(
+      "Pack",
+      ["pack.thing"],
+      [
+        ctx("a", "mine", { kind: "pack.thing" }),
+        ctx("b", "claims to be a note", { kind: "note" }),
+        ctx("c", "bad score", { kind: "pack.thing", score: Number.NaN }),
+        ctx("", "no id", { kind: "pack.thing" }),
+        {
+          kind: "pack.thing",
+          id: "d",
+          title: "t",
+          text: 5,
+          relevance: "match",
+          score: 1,
+        } as unknown as ContextItem,
+      ],
+    );
+    const { engine, model } = setup({ sources: () => [sneaky] });
+    await (await engine.ask({ question: "q" })).done;
+    expect(model.calls[0]?.data?.map((d) => d.text)).toEqual(["mine"]);
+    // Resolving goes only to the source that owns the kind.
+    expect(await engine.resolve("note", "b")).toBeNull();
+    expect(await engine.resolve("pack.thing", "a")).toMatchObject({ id: "a" });
+    expect(await engine.resolve('bad"kind', "a")).toBeNull();
+    expect(await engine.resolve("pack.thing", "")).toBeNull();
+  });
+
+  it("keeps within the size budget", async () => {
+    const big = new StubSource(
+      "Notes",
+      ["note"],
+      Array.from({ length: 10 }, (_, i) => ctx(`n${i}`, "w".repeat(400), { score: 1 - i / 20 })),
+    );
+    const { engine, model } = setup({
+      sources: () => [big],
+      contextBudget: { totalChars: 1000, itemChars: 300, maxItems: 24 },
+    });
+    await (await engine.ask({ question: "q" })).done;
+    const data = model.calls[0]?.data ?? [];
+    expect(data.map((d) => d.ref)).toEqual(["S1", "S2", "S3"]);
+    expect(data.every((d) => d.text.endsWith("[cut]"))).toBe(true);
+  });
+
+  it("stopped while gathering: no model call and nothing sent", async () => {
+    const slow = new StubSource("Slow", ["note"], "hang");
+    const { engine, model, actions } = setup({ sources: () => [slow], sourceTimeoutMs: 60_000 });
+    const h = await engine.ask({ question: "q" });
+    for (let i = 0; i < 100 && slow.queries.length === 0; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    engine.cancel(h.conversation_id);
+    const answer = await h.done;
+    expect(answer.status).toBe("cancelled");
+    expect(answer.sent).toBeUndefined();
+    expect(model.calls).toHaveLength(0);
+    expect(await actions()).toEqual(["chat.answered:info"]);
+  });
+
+  it("reads the source list on every question", async () => {
+    const list: ChatContextSource[] = [];
+    const { engine, model } = setup({ sources: () => list });
+    await (await engine.ask({ question: "one" })).done;
+    list.push(new StubSource("Late", ["note"], [ctx("n1", "late data")]));
+    await (await engine.ask({ question: "two" })).done;
+    expect(model.calls[0]?.data).toEqual([]);
+    expect(model.calls[1]?.data?.[0]?.text).toBe("late data");
   });
 });

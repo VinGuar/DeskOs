@@ -94,11 +94,16 @@ async function start(configDir: string, model: FakeChatModel, keychain: FakeKeyc
   return { daemon, call, settled, stop };
 }
 
-async function setup(model = new FakeChatModel()) {
+async function setup(model = new FakeChatModel(), seed: Record<string, string> = {}) {
   const keychain = new FakeKeychain();
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const configDir = writeConfig(t.dir);
+  // Notes written before start: the daemon indexes the vault when it opens a workspace.
+  for (const [rel, text] of Object.entries(seed)) {
+    mkdirSync(path.dirname(path.join(t.dir, rel)), { recursive: true });
+    writeFileSync(path.join(t.dir, rel), text);
+  }
   return { ...(await start(configDir, model, keychain)), model, configDir, root: t.dir, keychain };
 }
 
@@ -304,6 +309,96 @@ describe("Ask API: workspace scope (F13 AC3)", () => {
   });
 });
 
+describe("Ask API: context and citations (F13 AC1, AC3)", () => {
+  /** Cites the first piece of data when there is a match, otherwise says nothing was found. */
+  const grounded = () =>
+    new FakeChatModel((req) =>
+      req.data?.some((d) => d.relevance === "match")
+        ? `From your notes: ${req.data[0]?.text.split("\n").at(-1)} [S1]`
+        : "Nothing relevant was found in this workspace.",
+    );
+
+  it("answers from this workspace's notes with a citation that opens the original", async () => {
+    const model = grounded();
+    const { call, settled } = await setup(model, {
+      "a/Plans/falcon.md": "# Falcon launch\n\nLaunch day is March 3.\n",
+      "a/Garden.md": "# Garden\n\nTomatoes.\n",
+    });
+    const asked = await call("POST", "/workspaces/a/chats", {
+      question: "When is the Falcon launch?",
+    });
+    const c = await settled("a", asked.json.conversation_id);
+    const answer = c.messages[1];
+    expect(answer.content).toBe("From your notes: Launch day is March 3. [S1]");
+    expect(answer.citations).toEqual([
+      { ref: "S1", kind: "note", id: "Plans/falcon.md", title: "Falcon launch" },
+    ]);
+    expect(answer.sent.sources[0]).toMatchObject({
+      ref: "S1",
+      kind: "note",
+      id: "Plans/falcon.md",
+    });
+    const target = await call("GET", "/workspaces/a/chat/source?kind=note&id=Plans%2Ffalcon.md");
+    expect(target).toMatchObject({
+      status: 200,
+      json: { target: { view: "note", title: "Falcon launch" } },
+    });
+    // Another workspace cannot open it, and a bad lookup is refused.
+    expect(
+      (await call("GET", "/workspaces/b/chat/source?kind=note&id=Plans%2Ffalcon.md")).status,
+    ).toBe(404);
+    expect((await call("GET", "/workspaces/a/chat/source?kind=note")).status).toBe(400);
+    expect((await call("GET", "/workspaces/a/chat/source?kind=nope&id=x")).status).toBe(404);
+  });
+
+  it("asking in B about content only in A finds nothing and sends none of A's data (AC3)", async () => {
+    const model = grounded();
+    const { call, settled } = await setup(model, {
+      "a/Plans/falcon.md": "# Falcon launch\n\nLaunch day is March 3.\n",
+      "b/Garden.md": "# Garden\n\nTomatoes.\n",
+    });
+    // A job in A mentioning the same subject.
+    const job = await call("POST", "/workspaces/a/jobs", {
+      title: "Falcon press kit",
+      instructions: "Draft the falcon press kit",
+      provider: "core.scratch",
+    });
+    expect(job.status).toBe(201);
+    const asked = await call("POST", "/workspaces/b/chats", {
+      question: "When is the Falcon launch?",
+    });
+    const c = await settled("b", asked.json.conversation_id);
+    expect(c.messages[1].content).toBe("Nothing relevant was found in this workspace.");
+    expect(c.messages[1].citations).toEqual([]);
+    const sentToModel = JSON.stringify(model.calls.at(-1));
+    // The question itself names Falcon; nothing of A's comes with it.
+    expect(sentToModel).not.toContain("March 3");
+    expect(sentToModel).not.toContain("press kit");
+    expect(sentToModel).not.toContain("Plans/falcon.md");
+    expect(model.calls.at(-1)?.data?.some((d) => d.relevance === "match")).toBe(false);
+  });
+
+  it("gives a planning question the open work items and recent jobs", async () => {
+    const model = grounded();
+    const { call, settled } = await setup(model, {
+      "a/Work/slides.md":
+        "---\nid: wi-1\ntype: work-item\ntitle: Prepare slides\nstatus: open\ndue: 2026-01-02\ncreated_at: 2026-01-01T00:00:00Z\nupdated_at: 2026-01-01T00:00:00Z\n---\nTen slides.\n",
+    });
+    await call("POST", "/workspaces/a/jobs", {
+      title: "Weekly report",
+      instructions: "Write it",
+      provider: "core.scratch",
+    });
+    const asked = await call("POST", "/workspaces/a/chats", { question: "Plan my afternoon" });
+    await settled("a", asked.json.conversation_id);
+    const data = model.calls.at(-1)?.data ?? [];
+    expect(data.map((d) => [d.kind, d.title, d.relevance])).toEqual([
+      ["work-item", "Prepare slides", "recent"],
+      ["job", "Weekly report", "recent"],
+    ]);
+  });
+});
+
 describe("Ask API: delete (F13 AC7)", () => {
   it("removes the file and the conversation never comes back after a restart", async () => {
     const first = await setup();
@@ -341,7 +436,11 @@ describe("Ask API: delete (F13 AC7)", () => {
   it("stopping the daemon stops a running answer and saves it as cancelled", async () => {
     const model = new FakeChatModel().enqueue({ deltas: ["Half"], end: "hang" });
     const first = await setup(model);
+    const events = await subscribe(first.daemon, "a");
     const asked = await first.call("POST", "/workspaces/a/chats", { question: "slow" });
+    for (let i = 0; i < 500 && !events.frames.some((f) => f.event?.topic === "chat.delta"); i++) {
+      await new Promise((res) => setTimeout(res, 10));
+    }
     await first.stop();
     const second = await start(first.configDir, new FakeChatModel(), first.keychain);
     const c = await second.settled("a", asked.json.conversation_id);

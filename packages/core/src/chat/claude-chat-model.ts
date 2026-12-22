@@ -128,7 +128,7 @@ export class ClaudeCodeChatModel implements ChatModel {
   async #execute(req: ChatModelRequest, signal: AbortSignal, run: AnswerStream): Promise<void> {
     try {
       if (signal.aborted) return run.fail("cancelled", "cancelled before start");
-      const prompt = flattenConversation(req.messages);
+      const prompt = flattenConversation(req.messages, undefined, req.data ?? []);
       const dir = await mkdtemp(path.join(this.#scratchRoot, "deskos-chat-"));
       try {
         const systemFile = path.join(dir, SYSTEM_FILE);

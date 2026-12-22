@@ -16,6 +16,7 @@ const CHAT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** A little over the cap so the engine, not zod, says what was wrong after trimming. */
 const askBody = z.object({ question: z.string().max(MAX_QUESTION_CHARS * 2) }).strict();
 const emptyBody = z.object({}).strict();
+const sourceQuery = z.object({ kind: z.string().min(1).max(60), id: z.string().min(1).max(512) });
 
 type ReadBody = <S extends z.ZodType>(
   c: Context,
@@ -38,6 +39,17 @@ export function registerChatRoutes(
   readBody: ReadBody,
 ): void {
   api.get("/workspaces/:ws/chat", (c) => withWorkspace(c, (w) => c.json(w.chat.status())));
+
+  // Where a citation leads (F13 AC1). Ids can be note paths, so they travel in the query.
+  api.get("/workspaces/:ws/chat/source", (c) =>
+    withWorkspace(c, async (w) => {
+      const q = sourceQuery.safeParse(c.req.query());
+      if (!q.success) return c.json({ error: "bad_request", detail: q.error.message }, 400);
+      const target = await w.chat.resolve(q.data.kind, q.data.id);
+      if (!target) return c.json({ error: "unknown_source" }, 404);
+      return c.json({ target });
+    }),
+  );
 
   api.get("/workspaces/:ws/chats", (c) =>
     withWorkspace(c, async (w) => c.json({ conversations: await w.chat.list() })),

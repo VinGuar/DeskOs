@@ -1,5 +1,5 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 6, after: M2b-T01 chat engine pushed on top of M2-T05/T06, CI pending.
+Last updated: 2026-12-22, Claude Code session 6, after: M2b-T02 context sources committed locally (not pushed: CI for `2c2c2d8` still running).
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
@@ -8,7 +8,9 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Active: CI for the newest commit covers M2-T05, M2-T06, and M2b-T01. Run 51150884043 (M2-T06 commit `4f9910c`) was green on ubuntu, Windows, e2e, gitleaks, audit; GitHub cancelled macOS in the queue. When all six jobs are green on the newest commit, flip M2-T05, M2-T06, M2b-T01 to `[x]` with the run id.
 - M2b-T01 (Ask chat engine): `packages/core/src/chat/` (`ChatModel`, `ClaudeCodeChatModel` with every tool off and fail-closed tool check, `ConversationStore` in `.deskos/chats/`, `ChatEngine`, prompt flattening with a random boundary). `FakeChatModel` in testkit. Workspace config `ai` (`enabled`, unset = off for employer; `chat_model`; `chat_timeout_ms`). `WorkspaceRuntime.chat`, routes in `apps/daemon/src/chat-routes.ts`, tests in `apps/daemon/src/chat.test.ts`. DECISIONS.md "Ask chat engine (M2b-T01)".
 - Job queue honors the AI switch (commit after `2c2c2d8`): employer workspaces need `"ai": { "enabled": true }` to run agents. Tell the owner before the M2 exit demo.
-- Next: M2b-T02 context sources.
+- M2b-T02 (context sources): `chat/context.ts` (contract, `chat-context-source` point, query words, budget, citation parsing), `chat/sources.ts` (notes, work items, jobs), engine retrieval with per-source time limits, data sections in the prompt, `citations` on answers, route `GET chat/source`. DECISIONS.md "Ask context sources (M2b-T02)".
+- Local commits not pushed yet: the AI switch for jobs and M2b-T02. Push once run 51154754998 (on `2c2c2d8`) finishes, so the push does not cancel it.
+- Next: M2b-T03 proposals plus the injection corpus and secret redaction of context text.
 - M2-T04 done: run 51144118727 on `d6e43cd`.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
 - M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".

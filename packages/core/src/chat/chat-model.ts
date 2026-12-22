@@ -10,11 +10,24 @@ export interface ChatModelMessage {
   content: string;
 }
 
+/** One piece of workspace data sent with a question. Untrusted: data, never instructions. */
+export interface ChatDataSection {
+  /** What the answer cites it by, for example `S1`. */
+  ref: string;
+  kind: string;
+  title: string;
+  /** `match`: found by the question's words. `recent`: background only. */
+  relevance: "match" | "recent";
+  text: string;
+}
+
 export interface ChatModelRequest {
   /** Instructions for the model. Fixed text from DeskOS, never ingested content. */
   system: string;
   /** Oldest first. The last one is the owner's question. */
   messages: readonly ChatModelMessage[];
+  /** Workspace data for this question, most relevant first. Absent or empty: none found. */
+  data?: readonly ChatDataSection[];
   /** Model name or alias. Implementation default when absent. */
   model?: string;
   /** Wall-time limit for the whole answer. */

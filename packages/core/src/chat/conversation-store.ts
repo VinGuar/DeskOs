@@ -16,6 +16,11 @@ const recordId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 /** A piece of workspace data that was sent with a question (filled by context sources, M2b-T02). */
 export const chatSourceRefSchema = z.object({
+  /** What the answer cited it by, for example `S1`. */
+  ref: z
+    .string()
+    .regex(/^S\d{1,3}$/)
+    .optional(),
   /** What it is, for example `note` or `job`. */
   kind: z.string().min(1).max(40),
   /** Its id in that kind. */
@@ -42,6 +47,8 @@ export const chatMessageSchema = z.object({
   status: z.enum(["complete", "error", "cancelled"]).default("complete"),
   error: z.string().max(4000).optional(),
   sent: chatSentSchema.optional(),
+  /** Sources the answer cites, in first-mention order (F13 AC1). */
+  citations: z.array(chatSourceRefSchema).max(200).optional(),
   /** The model that answered, as it reported itself. */
   model: z.string().max(100).nullable().optional(),
   cost_usd: z.number().nonnegative().nullable().optional(),

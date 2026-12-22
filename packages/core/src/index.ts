@@ -68,9 +68,11 @@ export {
   chatDeltaTopic,
   chatMessageTopic,
   DEFAULT_HISTORY_CHARS,
+  DEFAULT_SOURCE_TIMEOUT_MS,
   InvalidQuestionError,
 } from "./chat/chat-engine.ts";
 export {
+  type ChatDataSection,
   type ChatFailure,
   type ChatModel,
   type ChatModelEvent,
@@ -86,6 +88,22 @@ export {
   DEFAULT_CHAT_MODEL,
   DEFAULT_CHAT_TIMEOUT_MS,
 } from "./chat/claude-chat-model.ts";
+export {
+  type ChatContextSource,
+  CONTEXT_KIND,
+  type ContextBudget,
+  type ContextItem,
+  type ContextQuery,
+  type ContextTarget,
+  chatContextSourcePoint,
+  citedRefs,
+  DEFAULT_CONTEXT_BUDGET,
+  foldWord,
+  queryTerms,
+  type SelectedContext,
+  selectContext,
+  termOverlap,
+} from "./chat/context.ts";
 export {
   type ChatMessage,
   type ChatMessageInput,
@@ -104,6 +122,11 @@ export {
   titleFrom,
 } from "./chat/conversation-store.ts";
 export { CHAT_SYSTEM_PROMPT, flattenConversation, newBoundary } from "./chat/prompt.ts";
+export {
+  JobsContextSource,
+  NotesContextSource,
+  WorkItemsContextSource,
+} from "./chat/sources.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export {
   type ActRequest,

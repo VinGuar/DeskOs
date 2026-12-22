@@ -1,9 +1,9 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 6)
 
 ## Status
-- Current milestone: M2 (code complete, waiting on CI and the owner's exit demo) and M2b. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05, M2-T06, M2b-T01 pushed, CI pending.
+- Current milestone: M2 (code complete, waiting on CI and the owner's exit demo) and M2b. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05, M2-T06, M2b-T01 pushed, CI pending; AI switch for jobs and M2b-T02 committed locally.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 903 passed and 2 opt-in skipped locally on Windows (CI pending); Playwright e2e 11/11. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.5% lines, 87.4% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
+- Test summary: vitest 939 passed and 2 opt-in skipped locally on Windows (CI pending); Playwright e2e 11/11. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.6% lines, 87.3% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -38,6 +38,7 @@
 - Post-run tests (M2-T05): `packages/core/src/jobs/test-run.test.ts`, the "post-run tests" suite in `job-manager.test.ts` (cwd, env allowlist, pass, fail, timeout, cannot start, cancel and kill switch mid-test, owner-only command), `packages/core/src/util/resolve-command.test.ts` (Windows lookup rules on every OS, a real `.cmd` on Windows), daemon routes and config, UI, e2e (default command passes, typed command fails with output).
 - Approve and delivery (M2-T06): `packages/pack-swe/src/delivery.test.ts` (real repos: fast-forward, target moved, conflict, work changed after approval, branch not checked out, owner's uncommitted edits, no hooks, no identity), the "approve and delivery" suite in `job-manager.test.ts` (asks first, binds prepared params, reject, failure, withdraw, kill switch, restart, lookalike request), `apps/daemon/src/jobs.test.ts` (three parallel jobs on one repository approved through the HTTP inbox all land on main: the M2 exit flow), UI and e2e.
 - Ask chat engine (M2b-T01): `packages/core/src/chat/*.test.ts` (CLI flags with every tool off, streaming, fallback without partial messages, fail closed on offered tools, MCP servers, or tool blocks, errors, timeout, abort, size cap, scratch folder removed, env allowlist; conversation files, workspace stamp, delete, caps; engine AI switch with zero model calls, history budget, one answer at a time, cancel, delete mid-answer, audit before send), `apps/daemon/src/chat.test.ts` (employer default off, AI on with its own model, streaming to the asking workspace only, isolation, delete survives restart, shutdown saves a running answer as cancelled).
+- Ask context (M2b-T02): `packages/core/src/chat/context.test.ts` (query words, budget, citation parsing, extension point), `sources.test.ts` (notes, work items with open-work background, jobs, resolve, workspace stamp), engine context suite (refs, citations, follow-up words, failing and slow sources skipped, items of foreign kinds dropped, budget, cancel during retrieval), prompt data sections (breakout attempts, kinds and refs cannot change tags), daemon: citation opens the original, asking B about A's content sends none of it (AC3), planning question gets open work and recent jobs.
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
@@ -71,14 +72,14 @@
 - Delivery pins the work by commit id, but `deliver` merges the target branch in first when it moved, so what lands is the approved work plus the owner's own newer commits: by design, noted in DECISIONS.md.
 - Open PR delivery waits for the GitHub connector (M4-T01, M4-T06): spec deviation logged.
 - Enabling packs from the UI and editing workspaces are not exposed yet: packs come from `config.json`, changes need a daemon restart: low until M7 onboarding.
-- `VaultWatcher` is not started by the daemon yet, so notes edited outside DeskOS show up in search only after a restart: low until capture and recall (M5/M7).
+- `VaultWatcher` is not started by the daemon yet, so notes edited outside DeskOS show up in search and Ask only after a restart: medium now that Ask reads notes. Start it in `WorkspaceRuntime`.
 - No axe accessibility scan in e2e yet (SPEC 10.5 item 9): planned for M7-T04, the accessibility pass.
 - Pack features cannot address a specific connector yet (only kinds); `pack-hello` assumes a connector named `chat`. Revisit with real connectors in M4.
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
 1. Confirm CI green on the latest commit (all six jobs), flip M2-T05, M2-T06, M2b-T01 to `[x]`.
-2. M2b-T02 context sources, then T03 to T06.
+2. Push the local commits (AI switch for jobs, M2b-T02) once the running CI finishes. Then M2b-T03 to T06.
 3. Owner: M2 exit demo and the real-machine checks in TESTING.md (M2 and the new Ask CLI checks).
 
 ## Open questions for the owner
@@ -88,9 +89,9 @@
 
 ## Session log (newest first)
 ### 2026-12-22 session 6
-- Did: M2-T06 run 51150884043 green except macOS (cancelled by GitHub in the queue). Built M2b-T01: chat model contract, Claude CLI chat model with every tool off (flags verified from the docs, fail closed when the CLI offers a tool), conversation store, engine with the AI switch, testkit `FakeChatModel`, workspace `ai` config, runtime wiring, chat routes. Moved the line reader and event queue from the agent runner to `util/`. Then the job queue honors the AI switch (employer workspaces need `ai.enabled` to run agents).
-- Verified by: `pnpm check` (903 tests), `pnpm test:coverage` (floors met), on Windows.
-- Decisions: DECISIONS.md "Ask chat engine (M2b-T01)" and new verified CLI facts. No new dependencies.
+- Did: M2-T06 run 51150884043 green except macOS (cancelled by GitHub in the queue). Built M2b-T01: chat model contract, Claude CLI chat model with every tool off (flags verified from the docs, fail closed when the CLI offers a tool), conversation store, engine with the AI switch, testkit `FakeChatModel`, workspace `ai` config, runtime wiring, chat routes. Moved the line reader and event queue from the agent runner to `util/`. Then the job queue honors the AI switch (employer workspaces need `ai.enabled` to run agents). Then M2b-T02: context sources for notes, work items, jobs; budget; data sections; citations.
+- Verified by: `pnpm check` (939 tests), `pnpm test:coverage` (floors met), on Windows.
+- Decisions: DECISIONS.md "Ask chat engine (M2b-T01)", "Ask context sources (M2b-T02)", and new verified CLI facts. No new dependencies.
 
 ### 2026-12-22 session 5
 - Did: pushed M2-T02. Reviewed the uncommitted M2-T03 work from session 4 and fixed: a lost queue wakeup, a runner or diff error leaving a job stuck in `running`, cancel racing a finishing run, cancel leaving its approval in the inbox, an approval granted during the kill switch leaving the job stuck, a crash between parking and asking, the cost limit applied per run instead of per job, `max_tokens` never enforced, approve after a pre-run limit skipping the run. Wired `JobManager` into `WorkspaceRuntime` (`jobQueue`) and the kill switch. Added `PathGate` after tests showed Windows renames failing for 3 s under polling reads. Bumped vite for a critical advisory that failed CI audit.
