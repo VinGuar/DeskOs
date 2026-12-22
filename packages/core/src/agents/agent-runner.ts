@@ -104,14 +104,35 @@ export function agentEnv(
   base: Readonly<Record<string, string | undefined>>,
   extra: Readonly<Record<string, string>> = {},
 ): Record<string, string> {
+  return { ...pickEnv(base, true), ...extra };
+}
+
+/**
+ * The environment for other programs DeskOS runs in a sandbox (post-run
+ * tests): the same allowlist without the agent's credentials.
+ */
+export function sandboxEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  extra: Readonly<Record<string, string>> = {},
+): Record<string, string> {
+  return { ...pickEnv(base, false), ...extra };
+}
+
+function pickEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  withAgentAuth: boolean,
+): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue;
-    if (ENV_ALLOW.includes(key) || ENV_ALLOW_PREFIXES.some((p) => key.startsWith(p))) {
+    if (
+      ENV_ALLOW.includes(key) ||
+      (withAgentAuth && ENV_ALLOW_PREFIXES.some((p) => key.startsWith(p)))
+    ) {
       env[key] = value;
     }
   }
-  return { ...env, ...extra };
+  return env;
 }
 
 /** Default sandbox rules appended to the system prompt. */

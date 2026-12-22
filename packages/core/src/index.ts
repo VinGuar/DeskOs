@@ -10,6 +10,7 @@ export {
   DEFAULT_DISALLOWED_TOOLS,
   MAX_LINE_BYTES,
   SANDBOX_RULES,
+  sandboxEnv,
 } from "./agents/agent-runner.ts";
 export {
   type ActionSpec,
@@ -154,6 +155,15 @@ export {
   NoSuchJobError,
   raise as raiseJobLimit,
 } from "./jobs/job-manager.ts";
+export {
+  DEFAULT_TEST_TIMEOUT_MS,
+  type RunTestsOptions,
+  runTests,
+  TEST_OUTCOMES,
+  TEST_OUTPUT_BYTES,
+  type TestOutcome,
+  type TestRunResult,
+} from "./jobs/test-run.ts";
 export {
   assertTransition,
   canTransition,
@@ -318,6 +328,12 @@ export { CorruptRecordError, JsonStore } from "./storage/json-store.ts";
 export { JsonlLog, type JsonlLogOptions, type JsonlReadResult } from "./storage/jsonl-log.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
+export {
+  CommandNotFoundError,
+  type ResolvedCommand,
+  resolveCommand,
+  UnsafeCommandError,
+} from "./util/resolve-command.ts";
 export {
   type RunProcessOptions,
   type RunProcessResult,

@@ -12,6 +12,10 @@ export interface RunProcessOptions {
   signal?: AbortSignal;
   /** Per stream. Output beyond it is dropped and `truncated` set. Default 1 MB. */
   maxOutputBytes?: number;
+  /** Which end of an over-long stream to keep. Default `head`. */
+  keep?: "head" | "tail";
+  /** Windows: pass arguments as written, unquoted. Only for the `cmd.exe` route in `resolveCommand`. */
+  windowsVerbatimArguments?: boolean;
   clock?: Clock;
 }
 
@@ -55,6 +59,7 @@ export function runProcess(
         env: opts.env ?? process.env,
         shell: false,
         windowsHide: true,
+        ...(opts.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (err) {
@@ -69,7 +74,9 @@ export function runProcess(
     let timedOut = false;
     let aborted = false;
     let settled = false;
+    const tail = opts.keep === "tail";
     const collect = (chunks: Buffer[], size: number, chunk: Buffer): number => {
+      if (tail) return keepTail(chunks, size + chunk.length, chunk);
       const room = cap - size;
       if (room <= 0) {
         truncated = true;
@@ -82,6 +89,23 @@ export function runProcess(
       }
       chunks.push(chunk);
       return size + chunk.length;
+    };
+    const keepTail = (chunks: Buffer[], total: number, chunk: Buffer): number => {
+      chunks.push(chunk);
+      let size = total;
+      while (size > cap) {
+        truncated = true;
+        const first = chunks[0] as Buffer;
+        const over = size - cap;
+        if (first.length <= over) {
+          chunks.shift();
+          size -= first.length;
+        } else {
+          chunks[0] = first.subarray(over);
+          size -= over;
+        }
+      }
+      return size;
     };
     child.stdout?.on("data", (c: Buffer) => {
       outBytes = collect(out, outBytes, c);

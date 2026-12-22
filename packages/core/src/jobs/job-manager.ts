@@ -1,6 +1,6 @@
 import path from "node:path";
 import { z } from "zod";
-import type { AgentEvent, AgentRunner } from "../agents/agent-runner.ts";
+import { type AgentEvent, type AgentRunner, sandboxEnv } from "../agents/agent-runner.ts";
 import {
   type Approval,
   ApprovalDeniedError,
@@ -23,6 +23,7 @@ import type { Sandbox, SandboxDiff, SandboxProvider } from "../sandbox/sandbox.t
 import { JsonlLog } from "../storage/jsonl-log.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import { assertTransition, canTransition, IllegalTransitionError } from "./job-states.ts";
+import { DEFAULT_TEST_TIMEOUT_MS, runTests, type TestRunResult } from "./test-run.ts";
 
 export const DEFAULT_JOB_CONCURRENCY = 3;
 /** Smallest budget the agent CLI can be given (it takes dollars with two decimals). */
@@ -71,6 +72,15 @@ export interface JobManagerOptions {
   concurrency?: number;
   /** Tool rules every agent run gets, for example from the pack. */
   allowedTools?: readonly string[];
+  /**
+   * Program and arguments run in the sandbox after each successful agent
+   * run (F1 review screen), unless the job names its own. None: no tests.
+   */
+  testCommand?: readonly string[];
+  /** Limit for one test run. Default 10 minutes. */
+  testTimeoutMs?: number;
+  /** Environment the test command's allowlist is taken from. Default: this process's. */
+  testEnv?: Readonly<Record<string, string | undefined>>;
   onError?: (err: unknown) => void;
 }
 
@@ -163,6 +173,10 @@ export class JobManager {
     by: AuditActor = SYSTEM,
   ): Promise<Job> {
     this.#requireOpen();
+    if (input.test_command !== undefined && by.type !== "user") {
+      // A command is code DeskOS runs. Features build jobs from ingested content (SPEC 9.4).
+      throw new Error("only the owner can set a job's test command");
+    }
     const job = await this.#o.jobs.create(input);
     await this.#o.audit.record({
       actor: by,
@@ -489,8 +503,8 @@ export class JobManager {
     }
     switch (finished?.outcome) {
       case "success": {
+        // Changes first: the file limit counts the agent's work, not what tests leave behind.
         const changes = await this.#changes(provider as SandboxProvider, sandbox);
-        const filesChanged: JobPatch = changes ? { changes } : {};
         await this.#o.audit.record({
           actor: SYSTEM,
           action: "sandbox.changes",
@@ -499,10 +513,19 @@ export class JobManager {
           refs: { inputs: [sandbox.path] },
           data: changes ?? { error: "could not read the changes" },
         });
+        const tested = await this.#runTests(id, current, sandbox, active, log);
+        const filesChanged: JobPatch = {
+          ...(changes ? { changes } : {}),
+          ...(tested ? { test_run: tested } : {}),
+        };
+        if (active.stop) {
+          await this.#endStopped(id, active, { ...summary, ...filesChanged }, "stopped while its tests ran");
+          return;
+        }
         const max = current.budget.max_files_changed;
         if (max !== undefined && changes === null) {
           // Cannot prove the file limit held: ask rather than pass it silently.
-          await this.#limitHit(id, summary, {
+          await this.#limitHit(id, { ...summary, ...filesChanged }, {
             limit: "max_files_changed",
             used: null,
             allowed: max,
@@ -549,6 +572,58 @@ export class JobManager {
             `agent ${finished?.outcome ?? "ended without a result"}`,
         });
     }
+  }
+
+  /**
+   * The job's test command, run in its sandbox after a successful agent run.
+   * Null when none is set. Output goes to the job log; the record keeps the summary.
+   */
+  async #runTests(
+    id: string,
+    job: Job,
+    sandbox: Sandbox,
+    active: Active,
+    log: JsonlLog<typeof logEntrySchema>,
+  ): Promise<NonNullable<Job["test_run"]> | null> {
+    const command = job.test_command ?? this.#o.testCommand;
+    if (!command || command.length === 0 || active.stop) return null;
+    await log
+      .append({ kind: "test_started", at: iso(this.#clock.now()), command: [...command] })
+      .catch((err: unknown) => this.#report(err));
+    const result: TestRunResult = await runTests(command, {
+      cwd: sandbox.path,
+      env: sandboxEnv(this.#o.testEnv ?? process.env),
+      timeoutMs: this.#o.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS,
+      signal: active.controller.signal,
+      clock: this.#clock,
+    });
+    const { aborted, stdout, stderr, truncated, ...summary } = result;
+    const record = { ...summary, finished_at: iso(this.#clock.now()) };
+    await log
+      .append({
+        kind: "test_finished",
+        at: record.finished_at,
+        ...summary,
+        aborted,
+        stdout,
+        stderr,
+        truncated,
+      })
+      .catch((err: unknown) => this.#report(err));
+    await this.#o.audit.record({
+      actor: SYSTEM,
+      action: "sandbox.tests",
+      outcome: aborted ? "info" : auditOutcome[result.outcome],
+      target: id,
+      refs: { inputs: [sandbox.path] },
+      data: {
+        command: summary.command,
+        outcome: aborted ? "stopped" : summary.outcome,
+        exit_code: summary.exit_code,
+      },
+    });
+    // Stopped by cancel or the kill switch: not a result, and the job is not going to review.
+    return aborted ? null : record;
   }
 
   async #endStopped(id: string, active: Active, patch: JobPatch, reason: string): Promise<void> {
@@ -817,6 +892,9 @@ export function raise(job: Pick<Job, "budget" | "limit_hit">): Job["budget"] {
   }
   return b;
 }
+
+/** A failing test is information about the work, not a DeskOS error; a test that cannot start is. */
+const auditOutcome = { passed: "ok", failed: "info", timed_out: "info", error: "error" } as const;
 
 function roundCents(n: number): number {
   return Math.round(n * 100) / 100;

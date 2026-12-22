@@ -92,6 +92,23 @@ export const jobSchema = z.looseObject({
   changes: z
     .object({ files: z.number().int(), additions: z.number().int(), deletions: z.number().int() })
     .optional(),
+  /**
+   * Program and arguments to run in the sandbox after each successful agent
+   * run, instead of the workspace default. Empty: run no tests. Only the
+   * owner can set it (JobManager.create).
+   */
+  test_command: z.array(z.string().min(1).max(4096)).max(64).optional(),
+  /** Result of the most recent post-run test command. Its output is in the job log. */
+  test_run: z
+    .object({
+      command: z.array(z.string()),
+      outcome: z.enum(["passed", "failed", "timed_out", "error"]),
+      exit_code: z.number().int().nullable(),
+      duration_ms: z.number().nonnegative(),
+      finished_at: z.iso.datetime({ offset: true }),
+      error: z.string().optional(),
+    })
+    .optional(),
   /** A limit was hit; waiting for the owner to allow more. */
   limit_hit: z
     .object({
@@ -114,6 +131,7 @@ export interface CreateJobInput {
   model?: string;
   budget?: z.input<typeof jobBudgetSchema>;
   provider?: string;
+  test_command?: string[];
 }
 
 /** Fields to change. `undefined` clears an optional field. */

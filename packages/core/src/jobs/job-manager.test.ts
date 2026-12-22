@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   FAKE_CLAUDE_BIN,
@@ -100,6 +100,9 @@ interface SetupOptions {
   startPaused?: boolean;
   /** Called after each audit entry is written. */
   onAudit?: (action: string) => void;
+  testCommand?: string[];
+  testTimeoutMs?: number;
+  testEnv?: Record<string, string | undefined>;
 }
 
 async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
@@ -152,6 +155,9 @@ async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
     bus,
     ...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
     allowedTools: ["Bash(npm test *)"],
+    ...(opts.testCommand ? { testCommand: opts.testCommand } : {}),
+    ...(opts.testTimeoutMs ? { testTimeoutMs: opts.testTimeoutMs } : {}),
+    ...(opts.testEnv ? { testEnv: opts.testEnv } : {}),
     onError: (e) => errors.push(e),
   });
   await manager.start(opts.startPaused ? { paused: true } : {});
@@ -1245,4 +1251,167 @@ describe("JobManager with the real runner and the fake claude binary", () => {
     // Let the orphaned fake agent finish so the temp folder can be removed.
     await new Promise((r) => setTimeout(r, 3500));
   }, 30_000);
+});
+
+describe("JobManager post-run tests (M2-T05)", () => {
+  const node = process.execPath;
+  const script = (code: string) => [node, "-e", code];
+  const kinds = async (s: { manager: JobManager }, id: string) =>
+    (await s.manager.log(id)).map((e) => e.kind);
+  const lastTest = async (s: { manager: JobManager }, id: string) =>
+    (await s.manager.log(id)).filter((e) => e.kind === "test_finished").at(-1);
+  /** Polls the real disk for a file the test program writes once it is running. */
+  const until = async (file: string) => {
+    for (let i = 0; i < 1000; i++) {
+      if (existsSync(file)) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`never appeared: ${file}`);
+  };
+  const hangAfterMarker =
+    "require('fs').writeFileSync('started.txt', '1'); setInterval(() => {}, 1000);";
+
+  it("runs the command in the sandbox after a successful run and keeps the result", async () => {
+    const key = ["sk", "ant", "fake", "only"].join("-");
+    const s = await setup(new ScriptedRunner(ok), {
+      testCommand: script(
+        "console.log(JSON.stringify({ cwd: process.cwd(), auth: process.env.ANTHROPIC_API_KEY ?? null, own: process.env.DESKOS_EXTRA ?? null, path: Boolean(process.env.PATH || process.env.Path) })); console.error('3 passed');",
+      ),
+      testEnv: { ...process.env, ANTHROPIC_API_KEY: key, DESKOS_EXTRA: "x" },
+    });
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    const done = (await s.jobs.get(job.id)) as Job;
+    expect(done.test_run).toMatchObject({ outcome: "passed", exit_code: 0, command: [node, "-e"] .concat([expect.any(String)] as never) });
+    expect(done.test_run?.finished_at).toMatch(/Z$/);
+    expect(await kinds(s, job.id)).toEqual(["started", "text", "finished", "test_started", "test_finished"]);
+    const entry = (await lastTest(s, job.id)) as Record<string, unknown>;
+    expect(entry).toMatchObject({ outcome: "passed", aborted: false, truncated: false });
+    expect(entry.stderr).toMatch(/3 passed/);
+    const seen = JSON.parse(entry.stdout as string) as Record<string, unknown>;
+    // Agent credentials and DeskOS's own variables never reach the test program.
+    expect(seen).toMatchObject({ auth: null, own: null, path: true });
+    expect(realpathSync.native(seen.cwd as string)).toBe(realpathSync.native(done.sandbox?.path as string));
+    const audited = (await s.audit.query({ action: "sandbox.tests" })).map((e) => e.outcome);
+    expect(audited).toEqual(["ok"]);
+  });
+
+  it("a failing command still goes to review, with the exit code and output", async () => {
+    const s = await setup(new ScriptedRunner(ok), {
+      testCommand: script("console.error('1 failed'); process.exit(3);"),
+    });
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    expect((await s.jobs.get(job.id))?.test_run).toMatchObject({ outcome: "failed", exit_code: 3 });
+    expect((await lastTest(s, job.id))?.stderr).toMatch(/1 failed/);
+    expect((await s.audit.query({ action: "sandbox.tests" }))[0]?.outcome).toBe("info");
+  });
+
+  it("a command that cannot start is an error result, not a failed job", async () => {
+    const s = await setup(new ScriptedRunner(ok), { testCommand: ["deskos-no-such-program-0"] });
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    const run = (await s.jobs.get(job.id))?.test_run;
+    expect(run).toMatchObject({ outcome: "error", exit_code: null });
+    expect(run?.error).toMatch(/deskos-no-such-program-0/);
+    expect(s.errors).toEqual([]);
+  });
+
+  it("a command over its time limit is stopped and reported", async () => {
+    const s = await setup(new ScriptedRunner(ok), {
+      testCommand: script("setInterval(() => {}, 1000);"),
+      testTimeoutMs: 300,
+    });
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    expect((await s.jobs.get(job.id))?.test_run).toMatchObject({ outcome: "timed_out" });
+  });
+
+  it("counts the agent's changes before the tests run", async () => {
+    const s = await setup(new ScriptedRunner(ok), {
+      testCommand: script("require('fs').writeFileSync('report.txt', 'from the tests');"),
+    });
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    const done = (await s.jobs.get(job.id)) as Job;
+    expect(done.test_run?.outcome).toBe("passed");
+    expect(done.changes).toEqual({ files: 0, additions: 0, deletions: 0 });
+  });
+
+  it("does not run when the agent run did not succeed, or when no command is set", async () => {
+    const s = await setup(new ScriptedRunner("throw"), { testCommand: script("") });
+    const job = await s.create();
+    await s.waitFor(job.id, "failed");
+    expect(await kinds(s, job.id)).not.toContain("test_started");
+
+    const none = await setup(new ScriptedRunner(ok));
+    const other = await none.create();
+    await none.waitFor(other.id, "review");
+    expect((await none.jobs.get(other.id))?.test_run).toBeUndefined();
+    expect(await kinds(none, other.id)).not.toContain("test_started");
+  });
+
+  it("a job's own command replaces the default; an empty one runs nothing", async () => {
+    const s = await setup(new ScriptedRunner(ok), { testCommand: script("process.exit(1);") });
+    const own = await s.manager.create(
+      { title: "Own", instructions: "x", source: "test", provider: "core.scratch", test_command: script("") },
+      owner,
+    );
+    const empty = await s.manager.create(
+      { title: "Empty", instructions: "x", source: "test", provider: "core.scratch", test_command: [] },
+      owner,
+    );
+    await s.waitFor(own.id, "review");
+    await s.waitFor(empty.id, "review");
+    expect((await s.jobs.get(own.id))?.test_run?.outcome).toBe("passed");
+    expect((await s.jobs.get(empty.id))?.test_run).toBeUndefined();
+  });
+
+  it("only the owner can set a job's test command", async () => {
+    const s = await setup(new ScriptedRunner(ok));
+    const input = {
+      title: "From a feature",
+      instructions: "x",
+      source: "feature",
+      provider: "core.scratch",
+      test_command: script(""),
+    };
+    for (const by of [
+      { type: "feature", id: "meetings" },
+      { type: "agent", id: "a" },
+      { type: "connector", id: "c" },
+      { type: "system", id: "s" },
+    ] as const) {
+      await expect(s.manager.create(input, by)).rejects.toThrow(/only the owner/);
+    }
+    expect(await s.manager.list()).toEqual([]);
+  });
+
+  it("cancel stops a running command and cancels the job", async () => {
+    const s = await setup(new ScriptedRunner(ok), { testCommand: script(hangAfterMarker) });
+    const job = await s.create();
+    await s.waitFor(job.id, "running");
+    const box = (await s.jobs.get(job.id))?.sandbox?.path as string;
+    await until(path.join(box, "started.txt"));
+    await s.manager.cancel(job.id, owner);
+    expect((await s.jobs.get(job.id))?.state).toBe("cancelled");
+    expect((await s.jobs.get(job.id))?.test_run).toBeUndefined();
+    expect(await lastTest(s, job.id)).toMatchObject({ aborted: true });
+  });
+
+  it("the kill switch stops a running command; the job is interrupted, not reviewed", async () => {
+    const s = await setup(new ScriptedRunner(ok), { testCommand: script(hangAfterMarker) });
+    const job = await s.create();
+    await s.waitFor(job.id, "running");
+    const box = (await s.jobs.get(job.id))?.sandbox?.path as string;
+    await until(path.join(box, "started.txt"));
+    await s.manager.pause();
+    const after = (await s.jobs.get(job.id)) as Job;
+    expect(after.state).toBe("interrupted");
+    expect(after.error).toMatch(/tests/);
+    expect(after.test_run).toBeUndefined();
+    expect((await s.audit.query({ action: "sandbox.tests" }))[0]?.data).toMatchObject({
+      outcome: "stopped",
+    });
+  });
 });
