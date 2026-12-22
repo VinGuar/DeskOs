@@ -1,11 +1,11 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 5, after: M2-T04 pushed, CI pending.
+Last updated: 2026-12-22, Claude Code session 5, after: M2-T04 CI flake fixed and pushed, SPEC F13 (Ask chat) added, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
-- Active task: M2-T04 queue UI and review screen, all code pushed (commit after `319a3ab`, see `git log`). Green locally: `pnpm check` (777 tests), coverage floors, e2e 9/9 three times, audit. Next step: check the CI run for the latest commit; when all six jobs are green, flip M2-T04 to `[x]` with the run id. If a job fails, read annotations (see "Watching CI").
+- Active task: M2-T04 queue UI and review screen, all code pushed (commit after `319a3ab`, see `git log`). Green locally: `pnpm check` (777 tests), coverage floors, e2e 9/9 three times, audit. Next step: check the CI run for the latest commit; when all six jobs are green, flip M2-T04 to `[x]` with the run id. If a job fails, read annotations (see "Watching CI"). Run 51142375007 (on `5052a7f`) failed on ubuntu only: test "cancelling a job that finished just before the abort" raced (the fast runner went running to review between 10 ms polls). Fixed in the test with a held runner that ignores the abort; no product change.
 - What M2-T04 added: daemon routes `apps/daemon/src/job-routes.ts` plus `/vocabulary` in `server.ts`; ui-core client methods in `api/client.ts`; `shell/jobs.tsx` (QueueView, JobReview, DiffView, helpers); App wiring (Queue tab, live `job.*`, palette "New job"); CSS; e2e `apps/web/e2e/queue.spec.ts`, harness runs fake claude. Design: DECISIONS.md "Queue and review API (M2-T04)".
 - Then: M2-T05 post-run test command in the sandbox (results shown on the review screen), M2-T06 approve path (merge or PR) behind the gate, then M2 exit demo.
 - After M2: new milestone M2b, Ask chat basics (SPEC F13, added 2026-12-22 at the owner's request; DECISIONS.md "Ask chat added to the spec (F13)"). Chat view plus a panel over any view, read and draft only, plus a job chat transcript.

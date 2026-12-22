@@ -39,7 +39,7 @@ afterEach(async () => {
 const owner = { type: "user", id: "owner" } as const;
 const at = "2026-01-01T00:00:00.000Z";
 
-type Plan = AgentEvent[] | "hang" | "throw";
+type Plan = AgentEvent[] | AsyncIterable<AgentEvent> | "hang" | "throw";
 type Script = Plan | ((req: AgentRunRequest) => Plan);
 
 /** Plays back events per call; "hang" waits for the abort signal. Records every request. */
@@ -922,11 +922,23 @@ describe("JobManager", () => {
   });
 
   it("cancelling a job that finished just before the abort still cancels it", async () => {
-    const runner = new ScriptedRunner(ok);
+    // Holds in running until released, then ignores the abort and succeeds.
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const runner = new ScriptedRunner(() =>
+      (async function* () {
+        await gate;
+        yield* ok;
+      })(),
+    );
     const s = await setup(runner);
     const job = await s.create();
     await s.waitFor(job.id, "running");
-    await s.manager.cancel(job.id, owner);
+    const cancelled = s.manager.cancel(job.id, owner);
+    release();
+    await cancelled;
     await s.manager.idle();
     expect((await s.jobs.get(job.id))?.state).toBe("cancelled");
     expect((await s.jobs.get(job.id))?.sandbox).toBeUndefined();
