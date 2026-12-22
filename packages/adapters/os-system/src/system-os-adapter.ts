@@ -10,6 +10,7 @@ import type {
   PlacementReport,
   Platform,
   ResolvedMode,
+  WindowInfo,
   WindowRef,
 } from "@deskos/core";
 import { unsupported } from "@deskos/core";
@@ -46,6 +47,7 @@ const NONE: OsCapabilities = {
   monitors: false,
   notifications: false,
   focusWindow: false,
+  windowList: false,
 };
 
 /**
@@ -94,6 +96,10 @@ export class SystemOsAdapter implements OsAdapter {
 
   async listMonitors(): Promise<OsResult<Monitor[]>> {
     return unsupported("listing monitors", this.platform);
+  }
+
+  async listWindows(): Promise<OsResult<WindowInfo[]>> {
+    return unsupported("listing windows", this.platform);
   }
 
   onMonitorsChanged(_callback: (monitors: Monitor[]) => void): Disposable {

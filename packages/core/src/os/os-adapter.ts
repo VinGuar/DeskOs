@@ -16,6 +16,8 @@ export interface OsCapabilities {
   monitors: boolean;
   notifications: boolean;
   focusWindow: boolean;
+  /** Reading open windows and where they sit, for "save current layout". */
+  windowList: boolean;
 }
 
 export type OsResult<T = void> =
@@ -102,6 +104,22 @@ export const notificationSchema = z.object({
 });
 export type OsNotification = z.output<typeof notificationSchema>;
 
+/**
+ * An open window, as far as the adapter can tell. `open` says how to bring
+ * it back (a folder, a page, an app with a file) when the adapter knows;
+ * otherwise only the app is reopened.
+ */
+export const windowInfoSchema = z.object({
+  id: z.string().min(1),
+  app: z.string().min(1).max(200),
+  title: z.string().max(500).optional(),
+  monitorId: z.string().min(1),
+  desktop: z.number().int().nonnegative().optional(),
+  rect: rectSchema,
+  open: openTargetSchema.optional(),
+});
+export type WindowInfo = z.output<typeof windowInfoSchema>;
+
 export interface OsAdapter {
   readonly platform: Platform;
   capabilities(): OsCapabilities;
@@ -113,6 +131,8 @@ export interface OsAdapter {
   openMode(mode: ResolvedMode): Promise<OsResult<PlacementReport[]>>;
   focusWindow(ref: WindowRef): Promise<OsResult>;
   listMonitors(): Promise<OsResult<Monitor[]>>;
+  /** Open, visible windows, front to back. Best effort. */
+  listWindows(): Promise<OsResult<WindowInfo[]>>;
   /** Monitors added, removed, or rearranged. */
   onMonitorsChanged(callback: (monitors: Monitor[]) => void): Disposable;
   notify(notification: OsNotification): Promise<OsResult>;

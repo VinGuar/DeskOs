@@ -54,6 +54,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@deskos/os-fake':
+        specifier: workspace:*
+        version: link:../../packages/adapters/os-fake
       '@deskos/pack-hello':
         specifier: workspace:^
         version: link:../../packages/pack-hello

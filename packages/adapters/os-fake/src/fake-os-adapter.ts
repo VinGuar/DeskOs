@@ -14,7 +14,9 @@ import {
   type ResolvedMode,
   resolvedModeSchema,
   unsupported,
+  type WindowInfo,
   type WindowRef,
+  windowInfoSchema,
 } from "@deskos/core";
 
 export type FakeOsCall =
@@ -24,12 +26,15 @@ export type FakeOsCall =
   | { op: "open"; index: number; monitorId: string; desktop?: number; target: string }
   | { op: "focusWindow"; id: string }
   | { op: "listMonitors" }
+  | { op: "listWindows" }
   | { op: "notify"; title: string };
 
 export interface FakeOsAdapterOptions {
   configDir?: string;
   monitors?: Monitor[];
   capabilities?: Partial<OsCapabilities>;
+  /** Open windows, front to back, for "save current layout". Default none. */
+  windows?: WindowInfo[];
 }
 
 const ALL: OsCapabilities = {
@@ -39,6 +44,7 @@ const ALL: OsCapabilities = {
   monitors: true,
   notifications: true,
   focusWindow: true,
+  windowList: true,
 };
 
 /** One 1920x1080 primary monitor. */
@@ -62,6 +68,7 @@ export class FakeOsAdapter implements OsAdapter {
   caps: OsCapabilities;
   #configDir: string;
   #monitors: Monitor[];
+  #windows: WindowInfo[];
   readonly #hotkeys = new Map<string, () => void>();
   readonly #monitorListeners = new Set<(m: Monitor[]) => void>();
   readonly #failNext = new Set<FakeOsCall["op"]>();
@@ -69,6 +76,7 @@ export class FakeOsAdapter implements OsAdapter {
   constructor(opts: FakeOsAdapterOptions = {}) {
     this.#configDir = opts.configDir ?? "fake-config";
     this.#monitors = (opts.monitors ?? [DEFAULT_MONITOR]).map((m) => monitorSchema.parse(m));
+    this.#windows = (opts.windows ?? []).map((w) => windowInfoSchema.parse(w));
     this.caps = { ...ALL, ...opts.capabilities };
   }
 
@@ -158,6 +166,18 @@ export class FakeOsAdapter implements OsAdapter {
     this.calls.push({ op: "listMonitors" });
     if (this.#take("listMonitors")) return failed("could not read the display layout");
     return ok(this.#monitors.map((m) => ({ ...m })));
+  }
+
+  async listWindows(): Promise<OsResult<WindowInfo[]>> {
+    if (!this.caps.windowList) return unsupported("listing windows", this.platform);
+    this.calls.push({ op: "listWindows" });
+    if (this.#take("listWindows")) return failed("could not read the open windows");
+    return ok(this.#windows.map((w) => structuredClone(w)));
+  }
+
+  /** Simulates the owner arranging windows. */
+  setWindows(windows: WindowInfo[]): void {
+    this.#windows = windows.map((w) => windowInfoSchema.parse(w));
   }
 
   onMonitorsChanged(callback: (monitors: Monitor[]) => void): Disposable {

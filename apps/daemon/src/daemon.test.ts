@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import http from "node:http";
 import path from "node:path";
 import { definePack, EventBus, PackCatalog, panelPoint } from "@deskos/core";
+import { FakeOsAdapter } from "@deskos/os-fake";
 import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { Daemon, readDaemonConfig, TOKEN_ACCOUNT } from "./daemon.ts";
+import { DeskModes } from "./desk-modes.ts";
 import { WS_PROTOCOL, WS_TOKEN_PREFIX } from "./security.ts";
 import { DaemonServer } from "./server.ts";
 
@@ -211,6 +213,11 @@ describe("DaemonServer lifecycle", () => {
       bus: new EventBus(),
       workspaces: () => new Map(),
       automation: { pause: async () => {}, resume: async () => {}, isPaused: () => false },
+      modes: new DeskModes({
+        os: new FakeOsAdapter(),
+        bus: new EventBus(),
+        workspaces: () => new Map(),
+      }),
       version: "x",
     });
     expect(server.address).toBeNull();

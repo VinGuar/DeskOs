@@ -277,6 +277,22 @@ export {
   type TestRunResult,
 } from "./jobs/test-run.ts";
 export {
+  type ActivationItem,
+  type ActivationItemStatus,
+  type ActivationResult,
+  type ActivationStatus,
+  activateMode,
+  describeOpen,
+  zoneLabel,
+} from "./modes/activation.ts";
+export {
+  type CaptureOptions,
+  type CaptureResult,
+  captureLayout,
+  toOpenEntry,
+  zoneOf,
+} from "./modes/capture.ts";
+export {
   mapMonitor,
   NoMonitorsError,
   orderMonitors,
@@ -301,6 +317,14 @@ export {
   type ZoneName,
   zoneSchema,
 } from "./modes/mode.ts";
+export {
+  MAX_MODES,
+  ModeConflictError,
+  ModeStore,
+  type ModeStoreOptions,
+  type SaveModeOptions,
+  UnknownModeError,
+} from "./modes/mode-store.ts";
 export {
   type Disposable,
   failed,
@@ -327,7 +351,9 @@ export {
   rectSchema,
   resolvedModeSchema,
   unsupported,
+  type WindowInfo,
   type WindowRef,
+  windowInfoSchema,
 } from "./os/os-adapter.ts";
 export {
   type Contribution,

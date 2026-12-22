@@ -9,6 +9,15 @@ export {
   readDaemonConfig,
   TOKEN_ACCOUNT,
 } from "./daemon.ts";
+export {
+  type CaptureView,
+  ConfigModeError,
+  DeskModes,
+  type HotkeyState,
+  type ModeSource,
+  type ModeView,
+  modeActivatedTopic,
+} from "./desk-modes.ts";
 export { type Automation, DaemonServer, type DaemonServerOptions } from "./server.ts";
 export {
   OWNER,

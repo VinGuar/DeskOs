@@ -5,6 +5,7 @@ import {
   type OsResult,
   type PlacementReport,
   type ResolvedMode,
+  windowInfoSchema,
 } from "@deskos/core";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -33,6 +34,7 @@ const CAPABILITIES = [
   "monitors",
   "notifications",
   "focusWindow",
+  "windowList",
 ] as const;
 
 /** A function that must answer, never throw, even for input it rejects. */
@@ -114,6 +116,7 @@ export function osAdapterContract(
       if (!caps.focusWindow) expectUnsupported(await answers(() => os.focusWindow({ id: "x" })));
       if (!caps.monitors) expectUnsupported(await answers(() => os.listMonitors()));
       if (!caps.notifications) expectUnsupported(await answers(() => os.notify({ title: "x" })));
+      if (!caps.windowList) expectUnsupported(await answers(() => os.listWindows()));
     });
 
     it("rejects bad input with a result, never an exception", async () => {
@@ -148,6 +151,23 @@ export function osAdapterContract(
       }
       expect(monitors.filter((m) => m.primary).length).toBeLessThanOrEqual(1);
       expect(new Set(monitors.map((m) => m.id)).size).toBe(monitors.length);
+    });
+
+    it("lists valid windows, each on a listed monitor", async () => {
+      const os = await adapter();
+      const caps = os.capabilities();
+      if (!caps.windowList) return;
+      const r = await answers(() => os.listWindows());
+      expectResult(r);
+      if (!r.ok) return;
+      for (const w of r.value) {
+        expect(windowInfoSchema.safeParse(w).success, JSON.stringify(w)).toBe(true);
+      }
+      if (!caps.monitors || r.value.length === 0) return;
+      const monitors = await os.listMonitors();
+      if (!monitors.ok) return;
+      const ids = new Set(monitors.value.map((m) => m.id));
+      for (const w of r.value) expect(ids.has(w.monitorId), w.monitorId).toBe(true);
     });
 
     it("opens nothing for an empty mode, and reports each placement in order", async () => {

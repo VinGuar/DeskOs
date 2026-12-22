@@ -22,6 +22,9 @@ import {
   JobsContextSource,
   type Keychain,
   loadIndex,
+  MAX_MODES,
+  ModeStore,
+  modeSchema,
   type NoteIndex,
   NoteSchemaRegistry,
   NotesContextSource,
@@ -96,6 +99,17 @@ export const workspaceConfigSchema = z.object({
     })
     .strict()
     .default({}),
+  /**
+   * Modes from config (SPEC 4.7). Read-only in the UI; modes made there are
+   * saved in `.deskos/modes.json`.
+   */
+  modes: z
+    .array(modeSchema)
+    .max(MAX_MODES)
+    .default([])
+    .refine((ms) => new Set(ms.map((m) => m.id)).size === ms.length, {
+      message: "mode ids must be unique",
+    }),
 });
 export type WorkspaceConfig = z.output<typeof workspaceConfigSchema>;
 export type WorkspaceConfigInput = z.input<typeof workspaceConfigSchema>;
@@ -143,6 +157,8 @@ export class WorkspaceRuntime {
   readonly jobQueue: JobManager;
   /** Ask (F13): this workspace's conversations, read and draft only. */
   readonly chat: ChatEngine;
+  /** Modes saved from the UI. Config modes are in `config.modes`. */
+  readonly modes: ModeStore;
   readonly #inbox: ApprovalInbox;
   readonly #proposals: WorkspaceProposalActions;
   readonly #scratch: ScratchSandboxProvider;
@@ -162,6 +178,7 @@ export class WorkspaceRuntime {
     vault: Vault;
     index: NoteIndex;
     jobs: JobRepository;
+    modes: ModeStore;
     jobQueue: JobManager;
     chat: ChatEngine;
     proposals: WorkspaceProposalActions;
@@ -180,6 +197,7 @@ export class WorkspaceRuntime {
     this.vault = parts.vault;
     this.index = parts.index;
     this.jobs = parts.jobs;
+    this.modes = parts.modes;
     this.jobQueue = parts.jobQueue;
     this.chat = parts.chat;
     this.#proposals = parts.proposals;
@@ -320,6 +338,7 @@ export class WorkspaceRuntime {
       vault,
       index,
       jobs,
+      modes: new ModeStore({ file: path.join(internalDir, "modes.json") }),
       jobQueue,
       chat,
       proposals,

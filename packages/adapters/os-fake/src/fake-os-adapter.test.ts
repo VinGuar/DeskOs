@@ -88,14 +88,36 @@ describe("FakeOsAdapter", () => {
         monitors: false,
         notifications: false,
         focusWindow: false,
+        windowList: false,
       },
     });
     expect(os.registerHotkey("Ctrl+1", () => {})).toMatchObject({ reason: "unsupported" });
     expect(await os.listMonitors()).toMatchObject({ reason: "unsupported" });
     expect(await os.notify({ title: "Hi" })).toMatchObject({ reason: "unsupported" });
     expect(await os.focusWindow({ id: "w1" })).toMatchObject({ reason: "unsupported" });
+    expect(await os.listWindows()).toMatchObject({ reason: "unsupported" });
     expect(os.capabilities()).toMatchObject({ hotkeys: false, windowLayout: true });
     expect(os.calls).toEqual([]);
+  });
+
+  it("lists the windows it was given, as copies, and injects failures", async () => {
+    const editor = {
+      id: "w1",
+      app: "editor",
+      monitorId: "m1",
+      rect: { x: 0, y: 0, width: 960, height: 1040 },
+      open: { kind: "folder" as const, path: "/home/me/code" },
+    };
+    const os = new FakeOsAdapter({ windows: [editor] });
+    const first = await os.listWindows();
+    expect(first).toEqual({ ok: true, value: [editor] });
+    if (first.ok) (first.value[0] as { app: string }).app = "changed";
+    expect(await os.listWindows()).toEqual({ ok: true, value: [editor] });
+    os.setWindows([]);
+    expect(await os.listWindows()).toEqual({ ok: true, value: [] });
+    os.failNext("listWindows");
+    expect(await os.listWindows()).toMatchObject({ ok: false, reason: "failed" });
+    expect(() => os.setWindows([{ ...editor, rect: { ...editor.rect, width: 0 } }])).toThrow();
   });
 
   it("lists monitors, reports changes, and injects failures", async () => {

@@ -7,10 +7,13 @@ import {
   EventBus,
   errorCode,
   type Keychain,
+  type OsAdapter,
   type PackCatalog,
   writeFileAtomic,
 } from "@deskos/core";
+import { createSystemOsAdapter } from "@deskos/os-system";
 import { z } from "zod";
+import { DeskModes } from "./desk-modes.ts";
 import { isWellFormedToken, newToken } from "./security.ts";
 import { DaemonServer } from "./server.ts";
 import { OWNER, WorkspaceRuntime, workspaceConfigSchema } from "./workspace-runtime.ts";
@@ -38,6 +41,8 @@ export interface DaemonOptions {
   agentRunner?: AgentRunner;
   /** Answers Ask questions in every workspace. Default: the Claude Code CLI on PATH, no tools. */
   chatModel?: ChatModel;
+  /** The desk: monitors, windows, hotkeys. Default: the adapter for this OS. */
+  os?: OsAdapter;
   onError?: (err: unknown) => void;
 }
 
@@ -74,6 +79,8 @@ export async function readDaemonConfig(configDir: string): Promise<DaemonConfig>
 export class Daemon {
   readonly bus: EventBus;
   readonly token: string;
+  /** Modes and their hotkeys, across workspaces (F2). */
+  readonly modes: DeskModes;
   readonly #configDir: string;
   readonly #server: DaemonServer;
   readonly #runtimes: Map<string, WorkspaceRuntime>;
@@ -86,12 +93,19 @@ export class Daemon {
     runtimes: Map<string, WorkspaceRuntime>;
     port: number;
     staticDir: string | undefined;
+    os: OsAdapter;
     onError: (err: unknown) => void;
   }) {
     this.#configDir = parts.configDir;
     this.bus = parts.bus;
     this.token = parts.token;
     this.#runtimes = parts.runtimes;
+    this.modes = new DeskModes({
+      os: parts.os,
+      bus: parts.bus,
+      workspaces: () => this.#runtimes,
+      onError: parts.onError,
+    });
     this.#server = new DaemonServer({
       token: parts.token,
       port: parts.port,
@@ -102,6 +116,7 @@ export class Daemon {
         resume: () => this.resume(),
         isPaused: () => this.#paused,
       },
+      modes: this.modes,
       version: DAEMON_VERSION,
       ...(parts.staticDir === undefined ? {} : { staticDir: parts.staticDir }),
       onError: parts.onError,
@@ -144,6 +159,7 @@ export class Daemon {
       runtimes,
       port: opts.port ?? DEFAULT_PORT,
       staticDir: opts.staticDir,
+      os: opts.os ?? createSystemOsAdapter(),
       onError,
     });
     try {
@@ -152,6 +168,8 @@ export class Daemon {
       for (const r of runtimes.values()) await r.close(0).catch(onError);
       throw err;
     }
+    // Hotkeys that cannot be bound are reported per mode, never fatal.
+    await daemon.modes.sync().catch(onError);
     await writeFileAtomic(
       path.join(opts.configDir, "daemon.json"),
       `${JSON.stringify({ pid: process.pid, port: daemon.port, version: DAEMON_VERSION }, null, 2)}\n`,
@@ -198,6 +216,7 @@ export class Daemon {
   }
 
   async stop(graceMs = 5000): Promise<void> {
+    await this.modes.close();
     await this.#server.stop();
     for (const r of this.#runtimes.values()) await r.close(graceMs);
     await rm(path.join(this.#configDir, "daemon.json"), { force: true });
