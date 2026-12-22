@@ -32,6 +32,8 @@ export interface ProposalActions {
     title: string;
     target: { kind: string; id: string };
   }): Promise<ProposalResult>;
+  /** Queues the job at once (the owner clicked Start). It runs in a sandbox; nothing lands without approval. */
+  startJob?(input: { title: string; instructions: string }): Promise<ProposalResult>;
 }
 
 /** The proposal cannot be carried out here, for a reason the owner can read. */
@@ -56,6 +58,8 @@ export interface WorkspaceProposalActionsOptions {
   sources: () => readonly ChatContextSource[];
   connectors?: ConnectorHost;
   approvals?: ApprovalGate;
+  /** Creates and queues a job in this workspace; returns its id. Absent: jobs only open the form. */
+  startJob?: (input: { title: string; instructions: string }) => Promise<{ id: string }>;
   onError?: (err: unknown) => void;
 }
 
@@ -87,6 +91,12 @@ export class WorkspaceProposalActions implements ProposalActions {
 
   close(): void {
     this.#closed = true;
+  }
+
+  async startJob(input: { title: string; instructions: string }): Promise<ProposalResult> {
+    if (!this.#o.startJob) throw new ProposalNotPossibleError("jobs cannot be started here");
+    const { id } = await this.#o.startJob(input);
+    return { ref: id, view: "job" };
   }
 
   async saveNote(input: { title: string; body: string }): Promise<ProposalResult> {

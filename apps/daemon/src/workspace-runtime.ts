@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
   type AgentRunner,
+  AiDisabledError,
   type Approval,
   ApprovalGate,
   type ApprovalInbox,
@@ -31,6 +33,7 @@ import {
   type PackCatalog,
   PackHost,
   type PendingAction,
+  ProposalNotPossibleError,
   type Rejection,
   registerCoreNoteTypes,
   type SandboxProvider,
@@ -78,6 +81,12 @@ export const workspaceConfigSchema = z.object({
         .positive()
         .max(24 * 60 * 60 * 1000)
         .optional(),
+      /**
+       * Where jobs started from the assistant run. Unset: a pack's sandbox on
+       * the workspace folder when it is a repository, else a scratch folder.
+       */
+      default_provider: z.string().min(1).max(100).optional(),
+      default_target: z.string().min(1).max(1000).optional(),
     })
     .strict()
     .default({}),
@@ -303,12 +312,44 @@ export class WorkspaceRuntime {
       ...packs.contributions(chatContextSourcePoint).map((c) => c.value),
     ];
     // What accepted Ask proposals may do: vault drafts, and reply drafts into the inbox.
+    // Jobs started from the assistant (Start on a job card): queued like any
+    // other, sandboxed, and delivered only after approval.
+    const startJob = async (input: { title: string; instructions: string }) => {
+      const packProviders = packs.contributions(sandboxProviderPoint).map((c) => c.id);
+      let provider = config.jobs.default_provider;
+      let target = config.jobs.default_target;
+      if (provider === undefined) {
+        const first = packProviders[0];
+        const isRepository = existsSync(path.join(config.path, ".git"));
+        provider = first !== undefined && isRepository ? first : SCRATCH_PROVIDER_ID;
+        if (provider !== SCRATCH_PROVIDER_ID && target === undefined) target = config.path;
+      }
+      if (provider !== SCRATCH_PROVIDER_ID && !packProviders.includes(provider)) {
+        throw new ProposalNotPossibleError(`the default sandbox ${provider} is not available`);
+      }
+      try {
+        return await jobQueue.create(
+          {
+            title: input.title.slice(0, 200),
+            instructions: input.instructions,
+            provider,
+            source: "chat",
+            ...(target === undefined ? {} : { target }),
+          },
+          OWNER,
+        );
+      } catch (err) {
+        if (err instanceof AiDisabledError) throw new ProposalNotPossibleError(err.message);
+        throw err;
+      }
+    };
     const proposals = new WorkspaceProposalActions({
       vault,
       index,
       sources,
       connectors,
       approvals,
+      startJob,
       onError,
     });
     const chat = new ChatEngine({

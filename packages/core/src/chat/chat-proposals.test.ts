@@ -127,7 +127,8 @@ async function setup(opts: { reply?: boolean; actTypes?: string[] } = {}) {
   });
   cleanups.push(() => engine.close());
   const ask = async () => {
-    const h = await engine.ask({ question: "Plan my afternoon around the budget" });
+    // Job mode, so the job proposal stays (talk mode drops it, tested below).
+    const h = await engine.ask({ question: "Plan my afternoon around the budget", asJob: true });
     const answer = await h.done;
     return { id: h.conversation_id, mid: answer.id, answer };
   };
@@ -352,7 +353,7 @@ describe("Ask proposals: the owner's accept", () => {
       aiEnabled: () => true,
     });
     cleanups.push(() => engine.close());
-    const h = await engine.ask({ question: "plan" });
+    const h = await engine.ask({ question: "plan", asJob: true });
     const answer = await h.done;
     // No sources: the reply names S1, which was never sent, so it stays text.
     expect(answer.proposals?.map((p) => p.kind)).toEqual(["note", "work-item", "job"]);
@@ -360,6 +361,90 @@ describe("Ask proposals: the owner's accept", () => {
       ProposalNotPossibleError,
     );
     expect((await engine.acceptProposal(h.conversation_id, answer.id, "P3")).prefill).toBeTruthy();
+  });
+});
+
+describe("Make this a job", () => {
+  async function engineWith(
+    startJob?: (i: {
+      title: string;
+      instructions: string;
+    }) => Promise<{ ref: string; view: string }>,
+  ) {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const internalDir = path.join(t.dir, ".deskos");
+    const audit = new AuditLog({ internalDir, workspaceId: "w" });
+    const twoJobs = `${ALL_FOUR}\n::: proposal job\ntitle: Second job\n---\nDo more.\n:::`;
+    const model = new FakeChatModel(() => twoJobs);
+    const engine = new ChatEngine({
+      workspaceId: "w",
+      store: new ConversationStore({ internalDir, workspaceId: "w" }),
+      model,
+      audit,
+      aiEnabled: () => true,
+      proposals: {
+        saveNote: async () => ({ ref: "n", view: "note" }),
+        createWorkItem: async () => ({ ref: "w", view: "work-item" }),
+        draftReply: async () => ({ ref: "r", view: "approvals" }),
+        ...(startJob ? { startJob } : {}),
+      },
+    });
+    cleanups.push(() => engine.close());
+    return { engine, model, audit };
+  }
+
+  it("plain conversation drops job proposals; a job request keeps exactly one", async () => {
+    const { engine, model } = await engineWith();
+    const talk = await (await engine.ask({ question: "plan" })).done;
+    expect(talk.proposals?.map((p) => p.kind)).toEqual(["note", "work-item"]);
+    const h = await engine.ask({ question: "plan", asJob: true });
+    const job = await h.done;
+    expect(job.proposals?.filter((p) => p.kind === "job")).toHaveLength(1);
+    const c = await engine.get(h.conversation_id);
+    expect(c?.messages[0]).toMatchObject({ role: "user", as_job: true });
+    expect(model.calls[0]?.system).toContain("write no job proposal");
+    expect(model.calls[1]?.system).toContain("Make this a job: they want this request done");
+  });
+
+  it("Start queues the job through the workspace and links the card to it", async () => {
+    const started: { title: string; instructions: string }[] = [];
+    const { engine, audit } = await engineWith(async (i) => {
+      started.push(i);
+      return { ref: "job-42", view: "job" };
+    });
+    const h = await engine.ask({ question: "plan", asJob: true });
+    const answer = await h.done;
+    const job = answer.proposals?.find((p) => p.kind === "job");
+    const out = await engine.acceptProposal(
+      h.conversation_id,
+      answer.id,
+      job?.id ?? "",
+      {},
+      { start: true },
+    );
+    expect(started).toEqual([{ title: job?.title, instructions: job?.body }]);
+    expect(out.proposal).toMatchObject({
+      status: "accepted",
+      result: { ref: "job-42", view: "job" },
+    });
+    expect(out.prefill).toBeUndefined();
+    // Used once.
+    await expect(
+      engine.acceptProposal(h.conversation_id, answer.id, job?.id ?? "", {}, { start: true }),
+    ).rejects.toThrow();
+    const actions = (await audit.read({ action: "chat.proposal_accepted" })).entries;
+    expect(actions[0]?.refs?.outputs).toEqual(["job:job-42"]);
+  });
+
+  it("Start without a way to start jobs says so", async () => {
+    const { engine } = await engineWith();
+    const h = await engine.ask({ question: "plan", asJob: true });
+    const answer = await h.done;
+    const job = answer.proposals?.find((p) => p.kind === "job");
+    await expect(
+      engine.acceptProposal(h.conversation_id, answer.id, job?.id ?? "", {}, { start: true }),
+    ).rejects.toThrow(ProposalNotPossibleError);
   });
 });
 

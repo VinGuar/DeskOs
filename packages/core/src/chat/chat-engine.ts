@@ -27,7 +27,7 @@ import {
   type ConversationSummary,
   MAX_QUESTION_CHARS,
 } from "./conversation-store.ts";
-import { CHAT_SYSTEM_PROMPT } from "./prompt.ts";
+import { CHAT_JOB_MODE, CHAT_SYSTEM_PROMPT, CHAT_TALK_MODE } from "./prompt.ts";
 import { type ProposalActions, ProposalNotPossibleError } from "./proposal-actions.ts";
 import { applyProposalEdits, extractProposals, type ProposalEdits } from "./proposals.ts";
 
@@ -129,6 +129,8 @@ export interface AskInput {
   /** Continue this conversation. Absent: start a new one. */
   conversationId?: string;
   question: string;
+  /** The owner checked "Make this a job": the answer is one job proposal to start. */
+  asJob?: boolean;
 }
 
 export interface AskHandle {
@@ -240,7 +242,13 @@ export class ChatEngine {
       const history = this.#history(conversation.messages);
       const userId = this.#o.store.newId();
       const updated = await this.#o.store.append(conversation.id, [
-        { id: userId, role: "user", content: question, at: this.#now() },
+        {
+          id: userId,
+          role: "user",
+          content: question,
+          at: this.#now(),
+          ...(input.asJob === true ? { as_job: true } : {}),
+        },
       ]);
       const questionMessage = updated.messages.at(-1) as ChatMessage;
       const answerId = this.#o.store.newId();
@@ -260,6 +268,7 @@ export class ChatEngine {
         answerId,
         question,
         previous,
+        asJob: input.asJob === true,
         messages: [...history, { role: "user", content: question }],
         signal: controller.signal,
       }).finally(() => {
@@ -296,22 +305,23 @@ export class ChatEngine {
   /**
    * The owner accepts a proposal (F13 AC2): the only way one runs. Notes and
    * work items are written to the vault, a reply is drafted into the
-   * Approvals inbox, a job proposal returns the job form filled in (and stays
-   * open: nothing exists until the owner submits the form). Each proposal is
-   * used at most once.
+   * Approvals inbox. A job proposal with `start` queues the job at once (it
+   * runs in a sandbox and lands only after approval); without it, it returns
+   * the job form filled in and stays open. Each proposal is used at most once.
    */
   async acceptProposal(
     conversationId: string,
     messageId: string,
     proposalId: string,
     edits: ProposalEdits = {},
+    opts: { start?: boolean } = {},
   ): Promise<ProposalOutcome> {
     return this.#deciding.run(`${conversationId}/${messageId}/${proposalId}`, async () => {
       const current = await this.#proposal(conversationId, messageId, proposalId);
       const p = applyProposalEdits(current, edits);
       const target = `chat:${conversationId}/${messageId}/${proposalId}`;
       const edited = Object.keys(edits).length > 0;
-      if (p.kind === "job") {
+      if (p.kind === "job" && opts.start !== true) {
         await this.#o.audit.record({
           actor: OWNER,
           action: "chat.proposal_opened",
@@ -325,7 +335,10 @@ export class ChatEngine {
       let result: { ref: string; view: string };
       try {
         if (!actions) throw new ProposalNotPossibleError("proposals are not available here");
-        if (p.kind === "note") {
+        if (p.kind === "job") {
+          if (!actions.startJob) throw new ProposalNotPossibleError("jobs cannot be started here");
+          result = await actions.startJob({ title: p.title, instructions: p.body });
+        } else if (p.kind === "note") {
           result = await actions.saveNote({ title: p.title, body: p.body });
         } else if (p.kind === "work-item") {
           result = await actions.createWorkItem({
@@ -471,6 +484,7 @@ export class ChatEngine {
     question: string;
     /** The owner's previous question, for follow-ups that leave out the subject. */
     previous: string;
+    asJob: boolean;
     messages: ChatModelMessage[];
     signal: AbortSignal;
   }): Promise<ChatMessage> {
@@ -540,7 +554,7 @@ export class ChatEngine {
       if (signal.aborted) throw new CancelledBeforeSend();
       const stream = this.#o.model.complete(
         {
-          system: CHAT_SYSTEM_PROMPT,
+          system: `${CHAT_SYSTEM_PROMPT}\n${t.asJob ? CHAT_JOB_MODE : CHAT_TALK_MODE}`,
           messages: outgoing,
           data: selected.map((s) => ({
             ref: s.ref,
@@ -584,7 +598,16 @@ export class ChatEngine {
     }
 
     // Suggested actions become inert proposals; nothing here runs them (F13 AC2).
-    const extracted = terminal.kind === "done" ? extractProposals(terminal.text, selected) : null;
+    const found = terminal.kind === "done" ? extractProposals(terminal.text, selected) : null;
+    // Jobs only when the owner asked for one; at most one then.
+    const extracted = found && {
+      ...found,
+      proposals: t.asJob
+        ? found.proposals.filter(
+            (p, i, all) => p.kind !== "job" || all.findIndex((q) => q.kind === "job") === i,
+          )
+        : found.proposals.filter((p) => p.kind !== "job"),
+    };
     const answer: ChatMessageInput =
       terminal.kind === "done"
         ? {

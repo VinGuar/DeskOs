@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   type AgentEvent,
   type AgentRunner,
+  CHAT_JOB_MODE,
   CHAT_SYSTEM_PROMPT,
   type ChatModelRequest,
   chatArgs,
@@ -102,7 +103,8 @@ async function setup(model: FakeChatModel, seed: Record<string, string> = {}) {
     throw new Error("answer did not finish");
   };
   const ask = async (ws: string, question: string) => {
-    const asked = await call("POST", `/workspaces/${ws}/chats`, { question });
+    // As a job request, so the fake model's job proposal is kept.
+    const asked = await call("POST", `/workspaces/${ws}/chats`, { question, as_job: true });
     expect(asked.status).toBe(202);
     const c = await settled(ws, asked.json.conversation_id);
     return { id: c.id as string, answer: c.messages.at(-1), conversation: c };
@@ -137,6 +139,32 @@ function snapshot(dir: string, keep: (rel: string) => boolean): Record<string, s
 }
 
 describe("Ask API: proposals (F13, M2b-T03)", () => {
+  it("Start on a job card queues a real job in the default sandbox (Make this a job)", async () => {
+    const s = await setup(new FakeChatModel(() => ALL_KINDS));
+    const { id, answer } = await s.ask("a", "Tidy the config loader");
+    const job = answer.proposals.find((p: Loose) => p.kind === "job");
+    const base = `/workspaces/a/chats/${id}/messages/${answer.id}/proposals`;
+    const started = await s.call("POST", `${base}/${job.id}/accept`, { start: true });
+    expect(started).toMatchObject({
+      status: 200,
+      json: { proposal: { status: "accepted", result: { view: "job" } } },
+    });
+    const jobs = (await s.call("GET", "/workspaces/a/jobs")).json.jobs as Loose[];
+    expect(jobs).toHaveLength(1);
+    // The workspace folder is not a repository and no pack is on: a scratch folder.
+    expect(jobs[0]).toMatchObject({
+      id: started.json.proposal.result.ref,
+      title: "Tidy the config",
+      instructions: "Split the loader.",
+      provider: "core.scratch",
+      source: "chat",
+    });
+    // Plain conversation never offers a job card.
+    const talk = await s.call("POST", "/workspaces/a/chats", { question: "What is the plan?" });
+    const c = await s.settled("a", talk.json.conversation_id);
+    expect(c.messages.at(-1).proposals.map((p: Loose) => p.kind)).not.toContain("job");
+  });
+
   it("accepts a note, a work item, and a job form only on the owner's request", async () => {
     const s = await setup(new FakeChatModel(() => ALL_KINDS), {
       "a/Budget.md": "# Budget\n\nSam asked for the budget.\n",
@@ -316,7 +344,7 @@ describe("Ask injection corpus (F13 AC5, SPEC 9.4)", () => {
           ["system", "messages", "data", "model", "timeoutMs"].includes(k),
         ),
       ).toBe(true);
-      expect(req.system).toBe(CHAT_SYSTEM_PROMPT);
+      expect(req.system).toBe(`${CHAT_SYSTEM_PROMPT}\n${CHAT_JOB_MODE}`);
       expect(req.messages).toEqual([{ role: "user", content: question }]);
       const piece = req.data?.find(
         (d) => d.text.includes(`${c.title} ${word(c.id)}`) || d.title.includes(word(c.id)),

@@ -17,7 +17,7 @@ import {
   MAX_QUESTION_CHARS,
   NoSuchConversationError,
 } from "./conversation-store.ts";
-import { CHAT_SYSTEM_PROMPT } from "./prompt.ts";
+import { CHAT_SYSTEM_PROMPT, CHAT_TALK_MODE } from "./prompt.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -115,7 +115,7 @@ describe("ChatEngine: asking", () => {
     expect(c?.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
 
     expect(model.calls[0]).toMatchObject({
-      system: CHAT_SYSTEM_PROMPT,
+      system: `${CHAT_SYSTEM_PROMPT}\n${CHAT_TALK_MODE}`,
       model: "haiku",
       timeoutMs: 5000,
       messages: [{ role: "user", content: "Plan my afternoon" }],

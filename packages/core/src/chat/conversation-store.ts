@@ -78,6 +78,8 @@ export const chatMessageSchema = z.object({
   /** Assistant messages only: how the answer ended. */
   status: z.enum(["complete", "error", "cancelled"]).default("complete"),
   error: z.string().max(4000).optional(),
+  /** User messages only: the owner checked "Make this a job". */
+  as_job: z.boolean().optional(),
   sent: chatSentSchema.optional(),
   /** Sources the answer cites, in first-mention order (F13 AC1). */
   citations: z.array(chatSourceRefSchema).max(200).optional(),

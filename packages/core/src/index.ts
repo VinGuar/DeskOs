@@ -134,7 +134,13 @@ export {
   type ProposalKind,
   titleFrom,
 } from "./chat/conversation-store.ts";
-export { CHAT_SYSTEM_PROMPT, flattenConversation, newBoundary } from "./chat/prompt.ts";
+export {
+  CHAT_JOB_MODE,
+  CHAT_SYSTEM_PROMPT,
+  CHAT_TALK_MODE,
+  flattenConversation,
+  newBoundary,
+} from "./chat/prompt.ts";
 export {
   CHAT_APPROVAL_SOURCE,
   CHAT_NOTES_FOLDER,

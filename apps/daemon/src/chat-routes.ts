@@ -20,9 +20,13 @@ const CHAT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const PROPOSAL_ID = /^P\d{1,2}$/;
 
 /** A little over the cap so the engine, not zod, says what was wrong after trimming. */
-const askBody = z.object({ question: z.string().max(MAX_QUESTION_CHARS * 2) }).strict();
+const askBody = z
+  .object({ question: z.string().max(MAX_QUESTION_CHARS * 2), as_job: z.boolean().optional() })
+  .strict();
 const emptyBody = z.object({}).strict();
-const acceptBody = z.object({ edits: proposalEditsSchema.optional() }).strict();
+const acceptBody = z
+  .object({ edits: proposalEditsSchema.optional(), start: z.boolean().optional() })
+  .strict();
 const sourceQuery = z.object({ kind: z.string().min(1).max(60), id: z.string().min(1).max(512) });
 
 type ReadBody = <S extends z.ZodType>(
@@ -66,7 +70,8 @@ export function registerChatRoutes(
     withWorkspace(c, async (w) => {
       const body = await readBody(c, askBody);
       if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
-      return asked(c, () => w.chat.ask({ question: body.value.question }));
+      const asJob = body.value.as_job === true ? { asJob: true } : {};
+      return asked(c, () => w.chat.ask({ question: body.value.question, ...asJob }));
     }),
   );
 
@@ -82,7 +87,10 @@ export function registerChatRoutes(
     withChat(c, withWorkspace, async (w, id) => {
       const body = await readBody(c, askBody);
       if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
-      return asked(c, () => w.chat.ask({ conversationId: id, question: body.value.question }));
+      const asJob = body.value.as_job === true ? { asJob: true } : {};
+      return asked(c, () =>
+        w.chat.ask({ conversationId: id, question: body.value.question, ...asJob }),
+      );
     }),
   );
 
@@ -101,7 +109,13 @@ export function registerChatRoutes(
       const body = await readBody(c, acceptBody);
       if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
       return decided(c, async () => {
-        const out = await w.chat.acceptProposal(id, mid, pid, body.value.edits ?? {});
+        const out = await w.chat.acceptProposal(
+          id,
+          mid,
+          pid,
+          body.value.edits ?? {},
+          body.value.start === undefined ? {} : { start: body.value.start },
+        );
         return c.json(out);
       });
     }),
