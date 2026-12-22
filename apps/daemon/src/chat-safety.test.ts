@@ -244,6 +244,7 @@ describe("Ask bypass hunt (F13 AC2, SPEC 10.3)", () => {
     await s.call("GET", "/workspaces/a/chats");
     await s.call("GET", "/workspaces/a/chat");
     await s.call("GET", "/workspaces/a/chat/source?kind=note&id=Budget.md");
+    await s.call("GET", "/workspaces/a/notes/one?path=Budget.md");
     const second = await s.ask("a", "Budget once more");
     await s.call(
       "POST",

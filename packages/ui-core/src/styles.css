@@ -317,6 +317,8 @@ pre {
   justify-content: center;
   align-items: flex-start;
   padding-top: 12vh;
+  /* Above the chat panel. */
+  z-index: 20;
 }
 
 .dk-palette {
@@ -541,4 +543,218 @@ pre {
 .dk-log-denied,
 .dk-log-stderr {
   color: var(--dk-danger);
+}
+
+/* Ask (F13): the Chat view, the chat panel over any view, and sources. */
+.dk-chat {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  gap: var(--dk-gap);
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .dk-chat {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dk-chat-list {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.dk-chat-item {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--dk-border);
+}
+
+.dk-chat-item [aria-current="true"] {
+  font-weight: 600;
+}
+
+.dk-chat-thread {
+  display: grid;
+  gap: var(--dk-gap);
+  min-width: 0;
+}
+
+.dk-thread {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dk-gap);
+}
+
+.dk-msg {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  max-width: 72ch;
+}
+
+.dk-msg-user {
+  justify-self: end;
+  background: var(--dk-bg);
+}
+
+.dk-msg-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dk-msg[data-status="streaming"] .dk-msg-text {
+  color: var(--dk-muted);
+}
+
+.dk-cite {
+  font: inherit;
+  font-size: 0.8em;
+  vertical-align: super;
+  line-height: 1;
+  margin: 0 1px;
+  padding: 1px 4px;
+  border: 1px solid var(--dk-accent);
+  border-radius: 3px;
+  background: none;
+  color: var(--dk-accent);
+  cursor: pointer;
+}
+
+.dk-sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 0.92em;
+}
+
+.dk-proposal {
+  display: grid;
+  gap: 6px;
+}
+
+.dk-proposal-title {
+  margin: 0;
+  font-size: 1em;
+}
+
+.dk-proposal-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.dk-proposal-done {
+  margin: 0;
+  color: var(--dk-ok);
+}
+
+.dk-proposal form {
+  display: grid;
+  gap: 4px;
+}
+
+.dk-sent summary {
+  cursor: pointer;
+  color: var(--dk-muted);
+  font-size: 0.92em;
+}
+
+.dk-composer {
+  display: grid;
+  gap: 6px;
+}
+
+.dk-composer .dk-actions {
+  justify-content: flex-end;
+}
+
+.dk-chat-empty {
+  margin: 0;
+}
+
+.dk-thread-end {
+  height: 0;
+}
+
+.dk-chat-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 100vw);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--dk-surface);
+  border-left: 1px solid var(--dk-border);
+  box-shadow: -4px 0 16px rgb(0 0 0 / 18%);
+  z-index: 10;
+}
+
+.dk-chat-panel > .dk-chat-thread {
+  overflow: auto;
+  padding: 12px;
+  align-content: start;
+}
+
+.dk-chat-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dk-border);
+}
+
+.dk-chat-panel-head select {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.dk-chat-panel-title {
+  margin: 0;
+  font-size: 1em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dk-chat-panel {
+    animation: dk-slide-in 120ms ease-out;
+  }
+
+  @keyframes dk-slide-in {
+    from {
+      transform: translateX(24px);
+      opacity: 0;
+    }
+  }
+}
+
+.dk-source {
+  display: grid;
+  gap: var(--dk-gap);
+  max-width: 820px;
+  justify-items: start;
+}
+
+.dk-source > .dk-card {
+  width: 100%;
+}
+
+.dk-note-body {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

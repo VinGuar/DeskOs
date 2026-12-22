@@ -43,6 +43,18 @@ export interface EventStreamOptions {
 }
 
 const OPEN = 1;
+
+interface Listener {
+  topics: string[];
+  listener: (e: StreamEvent) => void;
+}
+
+/** The daemon bus's pattern rule: `*`, `prefix.*`, or an exact topic. */
+export function topicMatches(pattern: string, topic: string): boolean {
+  if (pattern === "*") return true;
+  if (pattern.endsWith(".*")) return topic.startsWith(pattern.slice(0, -1));
+  return pattern === topic;
+}
 const BACKOFF_MS = [500, 1000, 2000, 5000, 10_000, 30_000];
 
 /**
@@ -53,7 +65,8 @@ export class EventStream {
   readonly #opts: EventStreamOptions;
   readonly #setTimeout: (cb: () => void, ms: number) => unknown;
   readonly #clearTimeout: (handle: unknown) => void;
-  readonly #subs = new Map<string, { topics: string[]; listener: (e: StreamEvent) => void }>();
+  /** Listeners per workspace. The daemon gets the union of their topics. */
+  readonly #subs = new Map<string, Set<Listener>>();
   #socket: SocketLike | null = null;
   #retry: unknown = null;
   #attempt = 0;
@@ -92,7 +105,7 @@ export class EventStream {
     socket.onopen = () => {
       this.#attempt = 0;
       this.#setStatus("open");
-      for (const [id, sub] of this.#subs) this.#sendSubscribe(id, sub.topics);
+      for (const id of this.#subs.keys()) this.#sendSubscribe(id);
     };
     socket.onmessage = (ev) => this.#receive(ev.data);
     socket.onclose = () => {
@@ -105,13 +118,27 @@ export class EventStream {
     };
   }
 
-  /** Replaces any earlier subscription for this workspace. Returns an unsubscribe function. */
+  /**
+   * Adds a listener for these topic patterns in one workspace. Several
+   * listeners can watch one workspace; each gets only the events its own
+   * patterns match. Returns a function that removes it.
+   */
   subscribe(workspaceId: string, topics: string[], listener: (e: StreamEvent) => void): () => void {
-    const entry = { topics, listener };
-    this.#subs.set(workspaceId, entry);
-    this.#sendSubscribe(workspaceId, topics);
+    const entry: Listener = { topics: [...topics], listener };
+    let set = this.#subs.get(workspaceId);
+    if (!set) {
+      set = new Set();
+      this.#subs.set(workspaceId, set);
+    }
+    set.add(entry);
+    this.#sendSubscribe(workspaceId);
     return () => {
-      if (this.#subs.get(workspaceId) !== entry) return;
+      const current = this.#subs.get(workspaceId);
+      if (!current?.delete(entry)) return;
+      if (current.size > 0) {
+        this.#sendSubscribe(workspaceId);
+        return;
+      }
       this.#subs.delete(workspaceId);
       this.#send({ type: "unsubscribe", workspace_id: workspaceId });
     };
@@ -135,11 +162,17 @@ export class EventStream {
     }
     if (frame.type !== "event" || !("event" in frame)) return;
     const event = frame.event as StreamEvent;
-    this.#subs.get(event.workspace_id)?.listener(event);
+    for (const entry of [...(this.#subs.get(event.workspace_id) ?? [])]) {
+      if (entry.topics.some((p) => topicMatches(p, event.topic))) entry.listener(event);
+    }
   }
 
-  #sendSubscribe(workspaceId: string, topics: string[]): void {
-    this.#send({ type: "subscribe", workspace_id: workspaceId, topics });
+  /** Each subscribe replaces the workspace's subscription on the daemon, so send them all. */
+  #sendSubscribe(workspaceId: string): void {
+    const topics = new Set<string>();
+    for (const entry of this.#subs.get(workspaceId) ?? [])
+      for (const t of entry.topics) topics.add(t);
+    this.#send({ type: "subscribe", workspace_id: workspaceId, topics: [...topics] });
   }
 
   #send(frame: unknown): void {

@@ -111,7 +111,10 @@ test("the command palette navigates and switches theme", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.keyboard.press("Control+k");
   await search.fill("zzzz");
-  await expect(page.getByText("No matching commands.")).toBeVisible();
+  // Nothing matches, so the only choice is to ask it (SPEC 6).
+  await expect(page.getByRole("list", { name: "Commands" }).getByRole("button")).toHaveText([
+    "Ask: zzzz",
+  ]);
   await page.keyboard.press("Escape");
   await expect(search).toHaveCount(0);
 });

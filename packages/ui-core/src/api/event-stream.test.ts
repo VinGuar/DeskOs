@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { EventStream, type SocketLike, type StreamStatus, WS_PROTOCOL } from "./event-stream.ts";
+import {
+  EventStream,
+  type SocketLike,
+  type StreamStatus,
+  topicMatches,
+  WS_PROTOCOL,
+} from "./event-stream.ts";
 
 class FakeSocket implements SocketLike {
   readyState = 0;
@@ -107,6 +113,52 @@ describe("EventStream", () => {
     expect(timers.at(-1)?.ms).toBe(500);
   });
 
+  it("lets several listeners watch one workspace, each with its own topics", () => {
+    const { stream, sockets } = setup();
+    const got: string[] = [];
+    stream.connect();
+    const s = sockets[0] as FakeSocket;
+    s.open();
+    const stopShell = stream.subscribe("a", ["job.*", "approval.*"], (e) =>
+      got.push(`shell:${e.topic}`),
+    );
+    stream.subscribe("a", ["chat.*", "job.*"], (e) => got.push(`chat:${e.topic}`));
+    stream.subscribe("b", ["*"], (e) => got.push(`b:${e.topic}`));
+    // The daemon keeps one subscription per workspace: it gets the union.
+    expect(s.sent).toEqual([
+      { type: "subscribe", workspace_id: "a", topics: ["job.*", "approval.*"] },
+      { type: "subscribe", workspace_id: "a", topics: ["job.*", "approval.*", "chat.*"] },
+      { type: "subscribe", workspace_id: "b", topics: ["*"] },
+    ]);
+    s.deliver(event("a", "chat.delta"));
+    s.deliver(event("a", "job.state"));
+    s.deliver(event("a", "approval.requested"));
+    s.deliver(event("a", "pack.enabled"));
+    s.deliver(event("b", "chat.delta"));
+    expect(got).toEqual([
+      "chat:chat.delta",
+      "shell:job.state",
+      "chat:job.state",
+      "shell:approval.requested",
+      "b:chat.delta",
+    ]);
+    // Removing one listener narrows the daemon's subscription to what is left.
+    stopShell();
+    expect(s.sent.at(-1)).toEqual({
+      type: "subscribe",
+      workspace_id: "a",
+      topics: ["chat.*", "job.*"],
+    });
+  });
+
+  it("matches topics the way the daemon bus does", () => {
+    expect(topicMatches("*", "chat.delta")).toBe(true);
+    expect(topicMatches("chat.*", "chat.delta")).toBe(true);
+    expect(topicMatches("chat.*", "chatter.x")).toBe(false);
+    expect(topicMatches("chat.delta", "chat.delta")).toBe(true);
+    expect(topicMatches("chat.delta", "chat.message")).toBe(false);
+  });
+
   it("unsubscribe stops delivery and tells the daemon; close stops reconnecting", () => {
     const { stream, sockets, timers } = setup();
     const got: string[] = [];
@@ -114,12 +166,16 @@ describe("EventStream", () => {
     const s = sockets[0] as FakeSocket;
     s.open();
     const stop = stream.subscribe("a", ["approval.*"], (e) => got.push(e.topic));
-    // A newer subscription for the same workspace replaces the old one.
-    const stale = stop;
-    stream.subscribe("a", ["pack.*"], (e) => got.push(`new:${e.topic}`));
-    stale();
+    const stopPack = stream.subscribe("a", ["pack.*"], (e) => got.push(`new:${e.topic}`));
+    stop();
+    stop();
+    s.deliver(event("a", "pack.enabled"));
+    s.deliver(event("a", "approval.requested"));
+    expect(got).toEqual(["new:pack.enabled"]);
+    stopPack();
     s.deliver(event("a", "pack.enabled"));
     expect(got).toEqual(["new:pack.enabled"]);
+    expect(s.sent.at(-1)).toEqual({ type: "unsubscribe", workspace_id: "a" });
     const watched: StreamStatus[] = [];
     const unwatch = stream.watchStatus((st) => watched.push(st));
     stream.close();

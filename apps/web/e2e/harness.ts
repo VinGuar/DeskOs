@@ -3,7 +3,8 @@
  * workspaces, a throwaway pack with panels, the real agent runner on the
  * fake claude binary (it writes one file and succeeds), and the built UI. Also starts a
  * tiny control server so tests can create approval requests while the page
- * is open. Test-only; never shipped.
+ * is open. Ask (F13) answers come from a scripted fake chat model. Test-only;
+ * never shipped.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -11,7 +12,12 @@ import os from "node:os";
 import path from "node:path";
 import { ClaudeCodeRunner, definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { Daemon, TOKEN_ACCOUNT } from "@deskos/daemon";
-import { FakeKeychain, fakeClaudeScenarios, prepareFakeClaude } from "@deskos/testkit";
+import {
+  FakeChatModel,
+  FakeKeychain,
+  fakeClaudeScenarios,
+  prepareFakeClaude,
+} from "@deskos/testkit";
 
 const port = Number(process.env.DESKOS_E2E_PORT);
 const token = process.env.DESKOS_E2E_TOKEN;
@@ -48,6 +54,33 @@ writeFileSync(
     ],
   }),
 );
+
+// A note for Ask to find and cite. Written before start: the daemon indexes it on open.
+mkdirSync(path.join(root, "home"), { recursive: true });
+writeFileSync(
+  path.join(root, "home", "Budget.md"),
+  "# Budget plan\n\nThe budget is due Friday. Sam has the numbers.\n",
+);
+
+/** Ask's model: cites what it was sent, suggests things, or stalls when asked to. */
+const chatModel = new FakeChatModel((req) => {
+  const question = req.messages.at(-1)?.content ?? "";
+  const ref = req.data?.find((d) => d.relevance === "match")?.ref;
+  if (/take your time/i.test(question)) {
+    return { deltas: ["Thinking ", "it over"], end: "hang" };
+  }
+  if (ref && /budget/i.test(question)) {
+    return {
+      deltas: [
+        `The budget is due Friday [${ref}].\n`,
+        "::: proposal work-item\ntitle: Send the budget\ndue: 2026-12-23\n---\nFinish the numbers first.\n:::\n",
+        "::: proposal note\ntitle: Budget summary\n---\nDue Friday.\n:::\n",
+        "::: proposal job\ntitle: Count the harvest\n---\nWrite the counts to harvest.md\n:::\n",
+      ],
+    };
+  }
+  return `You asked: ${question}`;
+});
 
 const garden = definePack({
   manifest: { id: "garden", version: "1.0.0", name: "Garden" },
@@ -92,6 +125,7 @@ const daemon = await Daemon.start({
     prefixArgs: fakeAgent.args,
     env: fakeAgent.env,
   }),
+  chatModel,
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });

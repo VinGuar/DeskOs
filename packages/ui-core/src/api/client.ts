@@ -153,6 +153,111 @@ export const deliveryModeSchema = z.looseObject({ id: z.string(), label: z.strin
 export type DeliveryModeView = z.output<typeof deliveryModeSchema>;
 export type SandboxProviderView = z.output<typeof providerSchema>;
 
+export const chatStatusSchema = z.looseObject({
+  enabled: z.boolean(),
+  reason: z.string().nullable(),
+  to: z.string(),
+  model: z.string().nullable(),
+});
+export type ChatStatusView = z.output<typeof chatStatusSchema>;
+
+export const chatSourceRefSchema = z.looseObject({
+  ref: z.string().optional(),
+  kind: z.string(),
+  id: z.string(),
+  title: z.string().optional(),
+});
+export type ChatSourceRefView = z.output<typeof chatSourceRefSchema>;
+
+export const chatProposalSchema = z.looseObject({
+  id: z.string(),
+  kind: z.string(),
+  title: z.string(),
+  body: z.string(),
+  due: z.string().optional(),
+  priority: z.string().optional(),
+  target: chatSourceRefSchema.optional(),
+  status: z.string(),
+  decided_at: z.string().optional(),
+  result: z.looseObject({ ref: z.string(), view: z.string() }).optional(),
+});
+export type ChatProposalView = z.output<typeof chatProposalSchema>;
+
+export const chatMessageSchema = z.looseObject({
+  id: z.string(),
+  role: z.enum(["user", "assistant"]),
+  content: z.string(),
+  at: z.string(),
+  status: z.string().default("complete"),
+  error: z.string().optional(),
+  sent: z
+    .looseObject({
+      to: z.string(),
+      model: z.string(),
+      history: z.number(),
+      sources: z.array(chatSourceRefSchema).default([]),
+      redacted: z.number().optional(),
+    })
+    .optional(),
+  citations: z.array(chatSourceRefSchema).optional(),
+  model: z.string().nullable().optional(),
+  cost_usd: z.number().nullable().optional(),
+  proposals: z.array(chatProposalSchema).optional(),
+});
+export type ChatMessageView = z.output<typeof chatMessageSchema>;
+
+export const conversationSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  messages: z.array(chatMessageSchema),
+});
+export type ConversationView = z.output<typeof conversationSchema>;
+
+export const conversationSummarySchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  messages: z.number(),
+});
+export type ConversationSummaryView = z.output<typeof conversationSummarySchema>;
+
+/** Where a citation or an accepted proposal leads: a UI view and what to open there. */
+export const sourceTargetSchema = z.looseObject({
+  kind: z.string(),
+  id: z.string(),
+  title: z.string(),
+  view: z.string(),
+});
+export type SourceTargetView = z.output<typeof sourceTargetSchema>;
+
+export const noteViewSchema = z.looseObject({
+  path: z.string(),
+  id: z.string().optional(),
+  type: z.string().optional(),
+  title: z.string(),
+  fields: z.record(z.string(), z.unknown()),
+  body: z.string(),
+  truncated: z.boolean(),
+});
+export type NoteView = z.output<typeof noteViewSchema>;
+
+/** The owner's changes to a proposal before accepting it. `null` clears a field. */
+export interface ProposalEditsInput {
+  title?: string;
+  body?: string;
+  due?: string | null;
+  priority?: string | null;
+}
+
+export interface ProposalOutcomeView {
+  proposal: ChatProposalView;
+  /** Job proposals: the new job form, filled in. */
+  prefill?: { title: string; instructions: string } | undefined;
+}
+
 const labelSchema = z.object({ singular: z.string(), plural: z.string() });
 export type Vocabulary = Record<string, { singular: string; plural: string }>;
 
@@ -400,6 +505,119 @@ export class DaemonClient {
     return r.job;
   }
 
+  async chatStatus(workspaceId: string): Promise<ChatStatusView> {
+    return this.#call("GET", `${ws(workspaceId)}/chat`, chatStatusSchema);
+  }
+
+  /** Newest first. */
+  async chats(workspaceId: string): Promise<ConversationSummaryView[]> {
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/chats`,
+      z.object({ conversations: z.array(conversationSummarySchema) }),
+    );
+    return r.conversations;
+  }
+
+  async chat(
+    workspaceId: string,
+    id: string,
+  ): Promise<{ conversation: ConversationView; answering: boolean }> {
+    return this.#call(
+      "GET",
+      chat(workspaceId, id),
+      z.object({ conversation: conversationSchema, answering: z.boolean() }),
+    );
+  }
+
+  /** Starts an answer. It streams as `chat.delta` events and ends with `chat.message`. */
+  async ask(
+    workspaceId: string,
+    question: string,
+    conversationId?: string,
+  ): Promise<{ conversation_id: string; question: ChatMessageView; answer_id: string }> {
+    const path =
+      conversationId === undefined
+        ? `${ws(workspaceId)}/chats`
+        : `${chat(workspaceId, conversationId)}/messages`;
+    return this.#call(
+      "POST",
+      path,
+      z.object({ conversation_id: z.string(), question: chatMessageSchema, answer_id: z.string() }),
+      { question },
+    );
+  }
+
+  async cancelChat(workspaceId: string, id: string): Promise<boolean> {
+    const r = await this.#call(
+      "POST",
+      `${chat(workspaceId, id)}/cancel`,
+      z.object({ cancelled: z.boolean() }),
+      {},
+    );
+    return r.cancelled;
+  }
+
+  async deleteChat(workspaceId: string, id: string): Promise<void> {
+    await this.#call("DELETE", chat(workspaceId, id), z.object({ deleted: z.literal(true) }));
+  }
+
+  /** The owner's click on a proposal. Job proposals only return the filled-in form. */
+  async acceptProposal(
+    workspaceId: string,
+    id: string,
+    messageId: string,
+    proposalId: string,
+    edits?: ProposalEditsInput,
+  ): Promise<ProposalOutcomeView> {
+    return this.#call(
+      "POST",
+      `${proposal(workspaceId, id, messageId, proposalId)}/accept`,
+      z.object({
+        proposal: chatProposalSchema,
+        prefill: z.object({ title: z.string(), instructions: z.string() }).optional(),
+      }),
+      edits === undefined || Object.keys(edits).length === 0 ? {} : { edits },
+    );
+  }
+
+  async dismissProposal(
+    workspaceId: string,
+    id: string,
+    messageId: string,
+    proposalId: string,
+  ): Promise<ChatProposalView> {
+    const r = await this.#call(
+      "POST",
+      `${proposal(workspaceId, id, messageId, proposalId)}/dismiss`,
+      z.object({ proposal: chatProposalSchema }),
+      {},
+    );
+    return r.proposal;
+  }
+
+  /** Where a cited source opens. Fails with `unknown_source` once it is gone. */
+  async chatSource(workspaceId: string, kind: string, id: string): Promise<SourceTargetView> {
+    const query = new URLSearchParams({ kind, id });
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/chat/source?${query.toString()}`,
+      z.object({ target: sourceTargetSchema }),
+    );
+    return r.target;
+  }
+
+  /** One vault note, read only, by its path or its entity id. */
+  async note(workspaceId: string, by: { path: string } | { id: string }): Promise<NoteView> {
+    const query = new URLSearchParams("path" in by ? { path: by.path } : { id: by.id });
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/notes/one?${query.toString()}`,
+      z.object({ note: noteViewSchema }),
+    );
+    return r.note;
+  }
+
   async automation(): Promise<boolean> {
     return (await this.#call("GET", "/api/automation", z.object({ paused: z.boolean() }))).paused;
   }
@@ -410,7 +628,7 @@ export class DaemonClient {
   }
 
   async #call<S extends z.ZodType>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     path: string,
     schema: S,
     body?: unknown,
@@ -449,4 +667,12 @@ function ws(id: string): string {
 
 function job(workspaceId: string, jobId: string): string {
   return `${ws(workspaceId)}/jobs/${encodeURIComponent(jobId)}`;
+}
+
+function chat(workspaceId: string, id: string): string {
+  return `${ws(workspaceId)}/chats/${encodeURIComponent(id)}`;
+}
+
+function proposal(workspaceId: string, id: string, messageId: string, proposalId: string): string {
+  return `${chat(workspaceId, id)}/messages/${encodeURIComponent(messageId)}/proposals/${encodeURIComponent(proposalId)}`;
 }

@@ -200,4 +200,80 @@ describe("DaemonClient", () => {
       code: "job_running",
     });
   });
+
+  it("asks, continues, cancels, and deletes conversations on the right paths", async () => {
+    const at = "2026-01-01T00:00:00Z";
+    const question = { id: "m1", role: "user", content: "hi", at };
+    const { fetchImpl, seen } = fakeFetch((url, init) => {
+      if (init.method === "DELETE") return { status: 200, body: { deleted: true } };
+      if (url.endsWith("/cancel")) return { status: 200, body: { cancelled: true } };
+      return { status: 202, body: { conversation_id: "c/1", question, answer_id: "m2" } };
+    });
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    const started = await client.ask("w", "hi");
+    expect(started.question.status).toBe("complete");
+    await client.ask("w", "more", "c/1");
+    expect(await client.cancelChat("w", "c/1")).toBe(true);
+    await client.deleteChat("w", "c/1");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST /api/workspaces/w/chats",
+      "POST /api/workspaces/w/chats/c%2F1/messages",
+      "POST /api/workspaces/w/chats/c%2F1/cancel",
+      "DELETE /api/workspaces/w/chats/c%2F1",
+    ]);
+    expect(seen[1]?.init.body).toBe(JSON.stringify({ question: "more" }));
+    expect(seen[3]?.init.body).toBeUndefined();
+  });
+
+  it("sends proposal edits only when there are some, and reads a job prefill", async () => {
+    const proposal = { id: "P1", kind: "job", title: "T", body: "B", status: "open" };
+    const { fetchImpl, seen } = fakeFetch((url) =>
+      url.endsWith("/dismiss")
+        ? { status: 200, body: { proposal: { ...proposal, status: "dismissed" } } }
+        : { status: 200, body: { proposal, prefill: { title: "T", instructions: "B" } } },
+    );
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    const out = await client.acceptProposal("w", "c", "m", "P1");
+    expect(out.prefill).toEqual({ title: "T", instructions: "B" });
+    await client.acceptProposal("w", "c", "m", "P1", {});
+    await client.acceptProposal("w", "c", "m", "P1", { title: "New", due: null });
+    expect((await client.dismissProposal("w", "c", "m", "P1")).status).toBe("dismissed");
+    expect(seen.map((s) => s.url)).toEqual([
+      "/api/workspaces/w/chats/c/messages/m/proposals/P1/accept",
+      "/api/workspaces/w/chats/c/messages/m/proposals/P1/accept",
+      "/api/workspaces/w/chats/c/messages/m/proposals/P1/accept",
+      "/api/workspaces/w/chats/c/messages/m/proposals/P1/dismiss",
+    ]);
+    expect(seen.map((s) => s.init.body)).toEqual([
+      "{}",
+      "{}",
+      JSON.stringify({ edits: { title: "New", due: null } }),
+      "{}",
+    ]);
+  });
+
+  it("puts source and note ids in the query, where paths are safe", async () => {
+    const { fetchImpl, seen } = fakeFetch((url) =>
+      url.includes("/chat/source")
+        ? {
+            status: 200,
+            body: { target: { kind: "note", id: "a b.md", title: "A", view: "note" } },
+          }
+        : {
+            status: 200,
+            body: {
+              note: { path: "a b.md", title: "A", fields: {}, body: "x", truncated: false },
+            },
+          },
+    );
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    expect((await client.chatSource("w", "note", "dir/a b.md")).view).toBe("note");
+    expect((await client.note("w", { path: "dir/a b.md" })).body).toBe("x");
+    await client.note("w", { id: "wi_1" });
+    expect(seen.map((s) => s.url)).toEqual([
+      "/api/workspaces/w/chat/source?kind=note&id=dir%2Fa+b.md",
+      "/api/workspaces/w/notes/one?path=dir%2Fa+b.md",
+      "/api/workspaces/w/notes/one?id=wi_1",
+    ]);
+  });
 });

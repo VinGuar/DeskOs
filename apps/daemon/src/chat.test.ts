@@ -452,3 +452,64 @@ describe("Ask API: delete (F13 AC7)", () => {
     expect(c.messages[1]).toMatchObject({ status: "cancelled", content: "Half" });
   });
 });
+
+describe("Note view for citations (M2b-T04)", () => {
+  const workItem =
+    "---\nid: wi-1\ntype: work-item\ntitle: Prepare slides\nstatus: open\ncreated_at: 2026-01-01T00:00:00Z\nupdated_at: 2026-01-01T00:00:00Z\n---\nTen slides.\n";
+
+  it("reads an indexed note by path and a work item by id, in its own workspace only", async () => {
+    const { call } = await setup(new FakeChatModel(), {
+      "a/Plans/falcon.md": "# Falcon launch\n\nLaunch day is March 3.\n",
+      "a/Work/slides.md": workItem,
+    });
+    const byPath = await call("GET", "/workspaces/a/notes/one?path=Plans%2Ffalcon.md");
+    expect(byPath.status).toBe(200);
+    expect(byPath.json.note).toMatchObject({
+      path: "Plans/falcon.md",
+      title: "Falcon launch",
+      body: expect.stringContaining("Launch day is March 3."),
+      truncated: false,
+    });
+    const byId = await call("GET", "/workspaces/a/notes/one?id=wi-1");
+    expect(byId.json.note).toMatchObject({
+      path: "Work/slides.md",
+      id: "wi-1",
+      type: "work-item",
+      title: "Prepare slides",
+      fields: { status: "open" },
+    });
+    expect(byId.json.note.body.trim()).toBe("Ten slides.");
+    // Another workspace cannot read it.
+    expect((await call("GET", "/workspaces/b/notes/one?path=Plans%2Ffalcon.md")).status).toBe(404);
+    expect((await call("GET", "/workspaces/b/notes/one?id=wi-1")).status).toBe(404);
+  });
+
+  it("reads only notes in the index, never other files under the folder", async () => {
+    const { call, root } = await setup(new FakeChatModel(), {
+      "a/Plans/falcon.md": "# Falcon launch\n",
+      "a/notes.txt": "not a note",
+    });
+    // Conversations live under .deskos; they are not notes.
+    const asked = await call("POST", "/workspaces/a/chats", { question: "hello" });
+    const id = asked.json.conversation_id as string;
+    expect(existsSync(path.join(root, "a", ".deskos", "chats", `${id}.json`))).toBe(true);
+    for (const p of [
+      `.deskos/chats/${id}.json`,
+      "notes.txt",
+      "../b/anything.md",
+      "Plans/missing.md",
+      "/etc/passwd",
+    ]) {
+      const r = await call("GET", `/workspaces/a/notes/one?path=${encodeURIComponent(p)}`);
+      expect(r.status, p).toBe(404);
+      expect(r.json).toEqual({ error: "unknown_note" });
+    }
+  });
+
+  it("refuses a lookup with neither or both keys", async () => {
+    const { call } = await setup();
+    expect((await call("GET", "/workspaces/a/notes/one")).status).toBe(400);
+    expect((await call("GET", "/workspaces/a/notes/one?path=a.md&id=x")).status).toBe(400);
+    expect((await call("GET", "/workspaces/nope/notes/one?id=x")).status).toBe(404);
+  });
+});

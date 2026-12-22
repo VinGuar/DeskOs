@@ -40,7 +40,7 @@ Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and 
 - [x] M2b-T01 (CI run 51162811523) Chat engine in core: conversation store, `ChatModel` interface, fake chat model, Claude Code CLI print mode with every tool disabled (verify flags), streaming, AI-off check, workspace scope.
 - [x] M2b-T02 (CI run 51162811523) Context sources: `chat-context-source` extension point, core sources (notes, work items, jobs), retrieval, size budget, delimited untrusted data, citations.
 - [~] M2b-T03 Proposals (note, work item, prefilled job, reply draft into Approvals), all needing a click; bypass hunt and injection corpus.
-- [ ] M2b-T04 UI: Chat view, chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming, citations, conversation list and delete.
+- [~] M2b-T04 UI: Chat view, chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming, citations, conversation list and delete.
 - [ ] M2b-T05 Job chat: live transcript of a job's events with reply (request changes) and stop (cancel).
 - [ ] M2b-T06 Tests and e2e for F13 AC; eval fixtures for grounding.
 Exit: F13 AC met for notes, work items, and jobs.

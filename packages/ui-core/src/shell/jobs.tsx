@@ -277,11 +277,15 @@ export function QueueView(props: {
   onNewJobToggle: (open: boolean) => void;
   onCreate: (input: NewJobInput) => void;
   onOpen: (id: string) => void;
+  /** Fills the new job form, for example from an Ask proposal. A new `seq` refills it. */
+  prefill?: JobPrefill | null;
 }): ReactNode {
   const { labels } = props;
   return (
     <section aria-label="Queue" className="dk-queue">
       <NewJobForm
+        key={props.prefill?.seq ?? 0}
+        prefill={props.prefill ?? null}
         providers={props.providers}
         defaultTestCommand={props.defaultTestCommand ?? null}
         labels={labels}
@@ -328,7 +332,15 @@ export function QueueView(props: {
   );
 }
 
+/** A filled-in new job form. Nothing is created until the owner submits it. */
+export interface JobPrefill {
+  title: string;
+  instructions: string;
+  seq: number;
+}
+
 function NewJobForm(props: {
+  prefill: JobPrefill | null;
   providers: readonly SandboxProviderView[];
   defaultTestCommand: readonly string[] | null;
   labels: JobLabels;
@@ -338,8 +350,8 @@ function NewJobForm(props: {
   onCreate: (input: NewJobInput) => void;
 }): ReactNode {
   const [form, setForm] = useState({
-    title: "",
-    instructions: "",
+    title: props.prefill?.title.slice(0, 200) ?? "",
+    instructions: props.prefill?.instructions.slice(0, 20_000) ?? "",
     provider: "",
     target: "",
     cost: "",

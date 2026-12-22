@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AuditEntryView,
+  type ChatSourceRefView,
   type DaemonClient,
   DaemonError,
   type DeliveryModeView,
@@ -8,6 +9,7 @@ import {
   type JobLogEntryView,
   type JobView,
   type NewJobInput,
+  type NoteView,
   type PanelView,
   type PendingActionView,
   type SandboxProviderView,
@@ -17,10 +19,29 @@ import {
 import type { EventStream, StreamStatus } from "../api/event-stream.ts";
 import { filterCommands, type PaletteCommand } from "../palette/palette.ts";
 import type { PanelRegistry } from "../panels/registry.ts";
-import { type DiffState, isActive, JobReview, jobLabels, QueueView } from "./jobs.tsx";
+import {
+  ChatPanel,
+  type ChatState,
+  ChatView,
+  chatErrorText,
+  chatLabels,
+  NoteSourceView,
+  useChat,
+} from "./chat.tsx";
+import {
+  type DiffState,
+  isActive,
+  type JobPrefill,
+  JobReview,
+  jobLabels,
+  QueueView,
+} from "./jobs.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView, PanelGrid } from "./views.tsx";
 
-export type View = "dashboard" | "queue" | "approvals" | "audit";
+/** Views in the header. */
+export type NavView = "dashboard" | "queue" | "chat" | "approvals" | "audit";
+/** `source`: a note or work item opened from Ask. */
+export type View = NavView | "source";
 export type Theme = "system" | "light" | "dark";
 
 export const WORKSPACE_STORAGE_KEY = "deskos.workspace";
@@ -61,12 +82,16 @@ export interface AppProps {
     vocabulary: Vocabulary;
     review: ReviewState;
     newJobOpen: boolean;
+    chat: Partial<ChatState>;
+    chatPanelOpen: boolean;
+    jobPrefill: JobPrefill;
   }>;
 }
 
-const VIEW_LABELS: Record<View, string> = {
+const VIEW_LABELS: Record<NavView, string> = {
   dashboard: "Dashboard",
   queue: "Queue",
+  chat: "Chat",
   approvals: "Approvals",
   audit: "Audit log",
 };
@@ -99,6 +124,16 @@ export function App(props: AppProps): ReactNode {
   const [newJobOpen, setNewJobOpen] = useState(init.newJobOpen ?? false);
   // The open job, read by the live-update handler without resubscribing.
   const openJob = useRef<string | null>(init.review?.job.id ?? null);
+  const [chatPanelOpen, setChatPanelOpen] = useState(init.chatPanelOpen ?? false);
+  const [jobPrefill, setJobPrefill] = useState<JobPrefill | null>(init.jobPrefill ?? null);
+  const [source, setSource] = useState<{ note: NoteView | null; error: string | null }>({
+    note: null,
+    error: null,
+  });
+  const sourceBack = useRef<View>("dashboard");
+  const composer = useRef<HTMLTextAreaElement | null>(null);
+  const focusBeforePanel = useRef<HTMLElement | null>(null);
+  const panelOpenRef = useRef(chatPanelOpen);
 
   const fail = useCallback(
     (err: unknown) => {
@@ -111,6 +146,14 @@ export function App(props: AppProps): ReactNode {
     },
     [props.onUnauthorized],
   );
+
+  const chat = useChat({
+    client,
+    stream,
+    workspaceId: current,
+    onUnauthorized: fail,
+    ...(init.chat ? { initial: init.chat } : {}),
+  });
 
   const loadPending = useCallback(
     (ws: string) => client.approvals(ws).then(setPending, fail),
@@ -173,6 +216,93 @@ export function App(props: AppProps): ReactNode {
     [current, loadReview],
   );
 
+  const toggleChatPanel = useCallback((open?: boolean) => {
+    const was = panelOpenRef.current;
+    const next = open ?? !was;
+    if (next === was) return;
+    if (next) {
+      focusBeforePanel.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    } else {
+      // Focus goes back where it was before the panel opened.
+      const back = focusBeforePanel.current;
+      queueMicrotask(() => {
+        if (back?.isConnected) back.focus();
+      });
+    }
+    panelOpenRef.current = next;
+    setChatPanelOpen(next);
+  }, []);
+
+  // Where an Ask citation or an accepted proposal leads (F13 AC1).
+  const openTarget = useCallback(
+    async (target: { view: string; id: string }) => {
+      if (current === null) return;
+      if (target.view === "job") {
+        openReview(target.id);
+        setView("queue");
+        return;
+      }
+      if (target.view === "approvals") {
+        setView("approvals");
+        return;
+      }
+      if (target.view !== "note" && target.view !== "work-item") {
+        setError("That source cannot be opened here.");
+        return;
+      }
+      setView((v) => {
+        if (v !== "source") sourceBack.current = v;
+        return "source";
+      });
+      setSource({ note: null, error: null });
+      try {
+        const note = await client.note(
+          current,
+          target.view === "note" ? { path: target.id } : { id: target.id },
+        );
+        setSource({ note, error: null });
+      } catch (err) {
+        setSource({ note: null, error: chatErrorText(err) });
+      }
+    },
+    [client, current, openReview],
+  );
+
+  const openSource = useCallback(
+    async (src: ChatSourceRefView) => {
+      if (current === null) return;
+      try {
+        const target = await client.chatSource(current, src.kind, src.id);
+        await openTarget({ view: target.view, id: target.id });
+      } catch (err) {
+        setView((v) => {
+          if (v !== "source") sourceBack.current = v;
+          return "source";
+        });
+        setSource({ note: null, error: chatErrorText(err) });
+      }
+    },
+    [client, current, openTarget],
+  );
+
+  const prefillJob = useCallback(
+    (p: { title: string; instructions: string }) => {
+      setJobPrefill((old) => ({ ...p, seq: (old?.seq ?? 0) + 1 }));
+      openReview(null);
+      setNewJobOpen(true);
+      setView("queue");
+      // Through the toggle, so focus and the open flag stay in step.
+      toggleChatPanel(false);
+    },
+    [openReview, toggleChatPanel],
+  );
+
+  // The panel's question box takes focus when it opens.
+  useEffect(() => {
+    if (chatPanelOpen) composer.current?.focus();
+  }, [chatPanelOpen]);
+
   // Workspaces and kill switch state on start.
   useEffect(() => {
     client.workspaces().then((list) => {
@@ -215,6 +345,8 @@ export function App(props: AppProps): ReactNode {
     shownWorkspace.current = current;
     openJob.current = null;
     setReview(null);
+    setJobPrefill(null);
+    setView((v) => (v === "source" ? "dashboard" : v));
   }, [current]);
 
   useEffect(() => {
@@ -304,7 +436,7 @@ export function App(props: AppProps): ReactNode {
   );
 
   const commands = useMemo<PaletteCommand[]>(() => {
-    const list: PaletteCommand[] = (Object.keys(VIEW_LABELS) as View[]).map((v) => ({
+    const list: PaletteCommand[] = (Object.keys(VIEW_LABELS) as NavView[]).map((v) => ({
       id: `view.${v}`,
       title: `Go to ${VIEW_LABELS[v]}`,
       run: () => setView(v),
@@ -318,6 +450,13 @@ export function App(props: AppProps): ReactNode {
         setNewJobOpen(true);
         setView("queue");
       },
+    });
+    list.push({
+      id: "chat.panel",
+      title: "Ask",
+      hint: "Ctrl J",
+      keywords: ["chat", "question", "panel"],
+      run: () => toggleChatPanel(true),
     });
     for (const w of workspaces ?? []) {
       list.push({
@@ -337,21 +476,44 @@ export function App(props: AppProps): ReactNode {
       list.push({ id: `theme.${t}`, title: `Theme: ${t}`, run: () => chooseTheme(t) });
     }
     return list;
-  }, [workspaces, paused, togglePause, chooseTheme, vocabulary, openReview]);
+  }, [workspaces, paused, togglePause, chooseTheme, vocabulary, openReview, toggleChatPanel]);
 
-  const shown = useMemo(() => filterCommands(commands, palette.query), [commands, palette.query]);
+  const shown = useMemo(() => {
+    const found = filterCommands(commands, palette.query);
+    const question = palette.query.trim();
+    if (question.length === 0) return found;
+    // Ask with what was typed (SPEC 6): a new conversation in the panel.
+    found.push({
+      id: "chat.ask",
+      title: `Ask: ${question.length > 60 ? `${question.slice(0, 57)}...` : question}`,
+      run: () => {
+        toggleChatPanel(true);
+        chat.select(null);
+        void chat.ask(question);
+      },
+    });
+    return found;
+  }, [commands, palette.query, toggleChatPanel, chat.select, chat.ask]);
 
-  // Ctrl+K or Cmd+K opens and closes the palette.
+  // Ctrl+K or Cmd+K opens and closes the palette. Ctrl+J or Cmd+J the chat panel.
+  // Escape closes the panel when the palette is not open (F13 AC6).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "k") {
         e.preventDefault();
         setPalette((p) => ({ open: !p.open, query: "", selected: 0 }));
+      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "j") {
+        e.preventDefault();
+        if (!palette.open) toggleChatPanel();
+      } else if (e.key === "Escape" && chatPanelOpen && !palette.open && !e.defaultPrevented) {
+        e.preventDefault();
+        toggleChatPanel(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [chatPanelOpen, palette.open, toggleChatPanel]);
 
   const runCommand = (command: PaletteCommand) => {
     setPalette({ open: false, query: "", selected: 0 });
@@ -380,7 +542,7 @@ export function App(props: AppProps): ReactNode {
           </select>
         </label>
         <nav aria-label="Views" className="dk-nav">
-          {(Object.keys(VIEW_LABELS) as View[]).map((v) => (
+          {(Object.keys(VIEW_LABELS) as NavView[]).map((v) => (
             <button
               key={v}
               type="button"
@@ -411,6 +573,14 @@ export function App(props: AppProps): ReactNode {
           onClick={() => void togglePause()}
         >
           {paused ? "Resume automation" : "Pause all automation"}
+        </button>
+        <button
+          type="button"
+          className="dk-button"
+          aria-pressed={chatPanelOpen}
+          onClick={() => toggleChatPanel()}
+        >
+          Ask <kbd>Ctrl J</kbd>
         </button>
         <button
           type="button"
@@ -473,6 +643,21 @@ export function App(props: AppProps): ReactNode {
             onNewJobToggle={setNewJobOpen}
             onCreate={(input) => void createJob(input)}
             onOpen={openReview}
+            prefill={jobPrefill}
+          />
+        ) : view === "chat" ? (
+          <ChatView
+            chat={chat}
+            labels={chatLabels(vocabulary)}
+            onOpenSource={(src) => void openSource(src)}
+            onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
+            onPrefillJob={prefillJob}
+          />
+        ) : view === "source" ? (
+          <NoteSourceView
+            note={source.note}
+            error={source.error}
+            onBack={() => setView(sourceBack.current)}
           />
         ) : view === "approvals" ? (
           <ApprovalsList
@@ -490,6 +675,21 @@ export function App(props: AppProps): ReactNode {
           />
         )}
       </main>
+      {chatPanelOpen && currentWorkspace !== null ? (
+        <ChatPanel
+          chat={chat}
+          labels={chatLabels(vocabulary)}
+          composerRef={composer}
+          onOpenSource={(src) => void openSource(src)}
+          onOpenResult={(r) => void openTarget({ view: r.view, id: r.ref })}
+          onPrefillJob={prefillJob}
+          onClose={() => toggleChatPanel(false)}
+          onOpenView={() => {
+            toggleChatPanel(false);
+            setView("chat");
+          }}
+        />
+      ) : null}
       {palette.open ? (
         <CommandPaletteView
           query={palette.query}

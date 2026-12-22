@@ -196,6 +196,27 @@ describe("queue and review rendering", () => {
     expect(empty).toContain("New agent run");
   });
 
+  it("fills the new job form from a prefill, which creates nothing by itself", () => {
+    const html = renderToString(
+      <QueueView
+        jobs={[]}
+        providers={[{ id: "core.scratch", label: "Scratch folder" }]}
+        labels={labels}
+        creating={false}
+        newJobOpen={true}
+        onNewJobToggle={noop}
+        onCreate={() => {
+          throw new Error("must not create");
+        }}
+        onOpen={noop}
+        prefill={{ title: "Sort the <notes>", instructions: "Group them by month.", seq: 1 }}
+      />,
+    );
+    expect(html).toMatch(/id="job-title"[^>]*value="Sort the &lt;notes&gt;"/);
+    expect(html).toContain(">Group them by month.</textarea>");
+    expect(html).toContain('dk-new-job" open=""');
+  });
+
   it("shows a review with summary, changes, log, and the review actions", () => {
     const html = renderToString(
       <JobReview
