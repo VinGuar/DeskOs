@@ -1,0 +1,78 @@
+import { expect, type Page, test } from "@playwright/test";
+
+const token = process.env.DESKOS_E2E_TOKEN as string;
+
+/** Opens the shell with the token link and fails the test on any CSP violation. */
+async function open(page: Page): Promise<string[]> {
+  const violations: string[] = [];
+  page.on("console", (msg) => {
+    if (/Content Security Policy|Refused to/i.test(msg.text())) violations.push(msg.text());
+  });
+  await page.goto(`/#token=${token}`);
+  await expect(page.getByRole("combobox", { name: "Workspace" })).toBeVisible();
+  return violations;
+}
+
+test("create a job, review its changes and log, request changes, then reject it", async ({
+  page,
+}) => {
+  const violations = await open(page);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
+  await page.getByRole("button", { name: "Queue" }).click();
+  await expect(page.getByText("No jobs yet.")).toBeVisible();
+
+  await page.getByText("New job").click();
+  await page.getByLabel("Title").fill("Count the harvest");
+  await page.getByLabel("Instructions for the agent").fill("Write the counts to harvest.md");
+  await expect(page.getByLabel(/Where it works/)).toHaveValue("core.scratch");
+  await page.getByLabel("Cost, USD").fill("abc");
+  await page.getByRole("button", { name: "Start job" }).click();
+  await expect(page.getByRole("alert")).toContainText("positive numbers");
+  await page.getByLabel("Cost, USD").fill("2");
+  await page.getByRole("button", { name: "Start job" }).click();
+
+  // The review opens and follows the job live to review.
+  await expect(page.getByRole("heading", { name: "Count the harvest" })).toBeVisible();
+  await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
+  await expect(page.getByRole("region", { name: "Agent summary" })).toContainText(
+    "Counted the harvest.",
+  );
+  const files = page.getByRole("list", { name: "Files changed" });
+  await expect(files).toContainText("harvest.md");
+  await expect(files).toContainText("+2");
+  await expect(page.getByRole("figure", { name: "Patch" })).toContainText("+Tomatoes: 12");
+  const log = page.getByRole("region", { name: "Event log" });
+  await expect(log).toContainText("Agent started");
+  await expect(log).toContainText("Agent stopped: success, $0.12");
+  await expect(page.getByText("$0.12 of $2.00")).toBeVisible();
+
+  // Request changes: the same session runs again and comes back to review.
+  await page.getByLabel(/Request changes/).fill("Add the squash too.");
+  await page.getByRole("button", { name: "Send changes" }).click();
+  await expect(log.locator('[data-kind="started"]')).toHaveCount(2, { timeout: 15_000 });
+  await expect(page.getByTestId("job-state")).toHaveText("Ready for review");
+  await expect(page.getByText("$0.24 of $2.00")).toBeVisible();
+
+  await page.getByRole("button", { name: "Reject and delete the work" }).click();
+  await expect(page.getByTestId("job-state")).toHaveText("Rejected");
+  await expect(page.getByText("There is no sandbox to show.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send changes" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Back to queue" }).click();
+  const row = page.locator("tr", { hasText: "Count the harvest" });
+  await expect(row).toContainText("Rejected");
+  await expect(row).toContainText("$0.24");
+
+  // The other workspace never sees it.
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Day job" });
+  await expect(page.getByText("No jobs yet.")).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("the command palette opens the new job form", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("textbox", { name: "Search commands" }).fill("new job");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Instructions for the agent")).toBeVisible();
+});

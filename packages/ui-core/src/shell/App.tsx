@@ -1,23 +1,38 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AuditEntryView,
   type DaemonClient,
   DaemonError,
+  type JobAction,
+  type JobLogEntryView,
+  type JobView,
+  type NewJobInput,
   type PanelView,
   type PendingActionView,
+  type SandboxProviderView,
+  type Vocabulary,
   type WorkspaceSummary,
 } from "../api/client.ts";
 import type { EventStream, StreamStatus } from "../api/event-stream.ts";
 import { filterCommands, type PaletteCommand } from "../palette/palette.ts";
 import type { PanelRegistry } from "../panels/registry.ts";
+import { type DiffState, isActive, JobReview, jobLabels, QueueView } from "./jobs.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView, PanelGrid } from "./views.tsx";
 
-export type View = "dashboard" | "approvals" | "audit";
+export type View = "dashboard" | "queue" | "approvals" | "audit";
 export type Theme = "system" | "light" | "dark";
 
 export const WORKSPACE_STORAGE_KEY = "deskos.workspace";
 export const THEME_STORAGE_KEY = "deskos.theme";
-const LIVE_TOPICS = ["approval.*", "pack.*", "automation.*"];
+const LIVE_TOPICS = ["approval.*", "pack.*", "automation.*", "job.*"];
+const LOG_LIMIT = 500;
+
+interface ReviewState {
+  job: JobView;
+  log: JobLogEntryView[];
+  logTotal: number;
+  diff: DiffState;
+}
 
 export interface AppProps {
   client: DaemonClient;
@@ -39,11 +54,17 @@ export interface AppProps {
     audit: { entries: AuditEntryView[]; total: number };
     paused: boolean;
     paletteOpen: boolean;
+    jobs: JobView[];
+    providers: SandboxProviderView[];
+    vocabulary: Vocabulary;
+    review: ReviewState;
+    newJobOpen: boolean;
   }>;
 }
 
 const VIEW_LABELS: Record<View, string> = {
   dashboard: "Dashboard",
+  queue: "Queue",
   approvals: "Approvals",
   audit: "Audit log",
 };
@@ -68,6 +89,13 @@ export function App(props: AppProps): ReactNode {
   });
   const [theme, setTheme] = useState<Theme>(() => readTheme(storage));
   const [streamStatus, setStreamStatus] = useState<StreamStatus>(stream?.status ?? "closed");
+  const [jobs, setJobs] = useState<JobView[]>(init.jobs ?? []);
+  const [providers, setProviders] = useState<SandboxProviderView[]>(init.providers ?? []);
+  const [vocabulary, setVocabulary] = useState<Vocabulary | null>(init.vocabulary ?? null);
+  const [review, setReview] = useState<ReviewState | null>(init.review ?? null);
+  const [newJobOpen, setNewJobOpen] = useState(init.newJobOpen ?? false);
+  // The open job, read by the live-update handler without resubscribing.
+  const openJob = useRef<string | null>(init.review?.job.id ?? null);
 
   const fail = useCallback(
     (err: unknown) => {
@@ -97,6 +125,47 @@ export function App(props: AppProps): ReactNode {
     [client, fail],
   );
 
+  const loadJobs = useCallback((ws: string) => client.jobs(ws).then(setJobs, fail), [client, fail]);
+
+  const loadReview = useCallback(
+    async (ws: string, id: string) => {
+      try {
+        const [job, log] = await Promise.all([
+          client.job(ws, id),
+          client.jobLog(ws, id, LOG_LIMIT),
+        ]);
+        if (openJob.current !== id) return;
+        let diff: DiffState = { status: "none" };
+        if (isActive(job.state)) diff = { status: "running" };
+        else if (job.sandbox) {
+          try {
+            const d = await client.jobDiff(ws, id);
+            diff = d ? { status: "ready", diff: d } : { status: "none" };
+          } catch (err) {
+            diff =
+              err instanceof DaemonError && err.code === "job_running"
+                ? { status: "running" }
+                : { status: "error" };
+          }
+        }
+        if (openJob.current !== id) return;
+        setReview({ job, log: log.entries, logTotal: log.total, diff });
+      } catch (err) {
+        fail(err);
+      }
+    },
+    [client, fail],
+  );
+
+  const openReview = useCallback(
+    (id: string | null) => {
+      openJob.current = id;
+      setReview(null);
+      if (id !== null && current !== null) void loadReview(current, id);
+    },
+    [current, loadReview],
+  );
+
   // Workspaces and kill switch state on start.
   useEffect(() => {
     client.workspaces().then((list) => {
@@ -115,13 +184,30 @@ export function App(props: AppProps): ReactNode {
     setError(null);
     void loadPanels(current);
     void loadPending(current);
+    void loadJobs(current);
+    void client.sandboxProviders(current).then(setProviders, fail);
+    void client.vocabulary(current).then(setVocabulary, fail);
     if (!stream) return;
     return stream.subscribe(current, LIVE_TOPICS, (event) => {
       if (event.topic.startsWith("approval.")) void loadPending(current);
       if (event.topic.startsWith("pack.")) void loadPanels(current);
       if (event.topic.startsWith("automation.")) void client.automation().then(setPaused, fail);
+      if (event.topic.startsWith("job.")) {
+        void loadJobs(current);
+        const id = (event.payload as { job_id?: unknown } | undefined)?.job_id;
+        if (openJob.current !== null && id === openJob.current) void loadReview(current, id);
+      }
     });
-  }, [current, stream, storage, client, fail, loadPanels, loadPending]);
+  }, [current, stream, storage, client, fail, loadPanels, loadPending, loadJobs, loadReview]);
+
+  // A review belongs to one workspace; switching closes it.
+  const shownWorkspace = useRef(current);
+  useEffect(() => {
+    if (shownWorkspace.current === current) return;
+    shownWorkspace.current = current;
+    openJob.current = null;
+    setReview(null);
+  }, [current]);
 
   useEffect(() => {
     if (current !== null && view === "audit") void loadAudit(current, auditFilter);
@@ -158,6 +244,41 @@ export function App(props: AppProps): ReactNode {
     [client, current, fail, loadPending],
   );
 
+  const createJob = useCallback(
+    async (input: NewJobInput) => {
+      if (current === null) return;
+      setBusy("new-job");
+      try {
+        const job = await client.createJob(current, input);
+        setNewJobOpen(false);
+        await loadJobs(current);
+        openReview(job.id);
+      } catch (err) {
+        fail(err);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [client, current, fail, loadJobs, openReview],
+  );
+
+  const actOnJob = useCallback(
+    async (id: string, run: (ws: string) => Promise<unknown>) => {
+      if (current === null) return;
+      setBusy(id);
+      try {
+        await run(current);
+      } catch (err) {
+        fail(err);
+      } finally {
+        setBusy(null);
+        await loadJobs(current);
+        if (openJob.current === id) await loadReview(current, id);
+      }
+    },
+    [current, fail, loadJobs, loadReview],
+  );
+
   const togglePause = useCallback(async () => {
     try {
       setPaused(await client.setPaused(!paused));
@@ -180,6 +301,16 @@ export function App(props: AppProps): ReactNode {
       title: `Go to ${VIEW_LABELS[v]}`,
       run: () => setView(v),
     }));
+    list.push({
+      id: "job.new",
+      title: `New ${jobLabels(vocabulary).job.singular.toLowerCase()}`,
+      keywords: ["job", "agent", "queue"],
+      run: () => {
+        openReview(null);
+        setNewJobOpen(true);
+        setView("queue");
+      },
+    });
     for (const w of workspaces ?? []) {
       list.push({
         id: `workspace.${w.id}`,
@@ -198,7 +329,7 @@ export function App(props: AppProps): ReactNode {
       list.push({ id: `theme.${t}`, title: `Theme: ${t}`, run: () => chooseTheme(t) });
     }
     return list;
-  }, [workspaces, paused, togglePause, chooseTheme]);
+  }, [workspaces, paused, togglePause, chooseTheme, vocabulary, openReview]);
 
   const shown = useMemo(() => filterCommands(commands, palette.query), [commands, palette.query]);
 
@@ -247,7 +378,10 @@ export function App(props: AppProps): ReactNode {
               type="button"
               className="dk-tab"
               aria-pressed={view === v}
-              onClick={() => setView(v)}
+              onClick={() => {
+                if (v === "queue") openReview(null);
+                setView(v);
+              }}
             >
               {VIEW_LABELS[v]}
               {v === "approvals" && pending.length > 0 ? (
@@ -297,6 +431,36 @@ export function App(props: AppProps): ReactNode {
           <p className="dk-muted">Loading…</p>
         ) : view === "dashboard" ? (
           <PanelGrid panels={panels} workspaceId={currentWorkspace.id} registry={registry} />
+        ) : view === "queue" && review !== null ? (
+          <JobReview
+            job={review.job}
+            log={review.log}
+            logTotal={review.logTotal}
+            diff={review.diff}
+            labels={jobLabels(vocabulary)}
+            busy={busy === review.job.id}
+            onBack={() => openReview(null)}
+            onAction={(action: JobAction) =>
+              void actOnJob(review.job.id, (ws) => client.jobAction(ws, review.job.id, action))
+            }
+            onRequestChanges={(feedback) =>
+              void actOnJob(review.job.id, (ws) =>
+                client.requestChanges(ws, review.job.id, feedback),
+              )
+            }
+            onOpenApprovals={() => setView("approvals")}
+          />
+        ) : view === "queue" ? (
+          <QueueView
+            jobs={jobs}
+            providers={providers}
+            labels={jobLabels(vocabulary)}
+            creating={busy === "new-job"}
+            newJobOpen={newJobOpen}
+            onNewJobToggle={setNewJobOpen}
+            onCreate={(input) => void createJob(input)}
+            onOpen={openReview}
+          />
         ) : view === "approvals" ? (
           <ApprovalsList
             pending={pending}

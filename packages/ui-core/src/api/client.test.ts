@@ -116,4 +116,70 @@ describe("DaemonClient", () => {
     expect(await client.packs("w")).toEqual([]);
     expect((await client.panels("w"))[0]?.value.size).toBe("medium");
   });
+
+  it("covers the queue and review routes", async () => {
+    const jobRecord = {
+      id: "j/1",
+      title: "T",
+      instructions: "I",
+      state: "review",
+      source: "user",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    const { fetchImpl, seen } = fakeFetch((url, init) => {
+      if (url.endsWith("/vocabulary"))
+        return { status: 200, body: { vocabulary: { job: { singular: "Run", plural: "Runs" } } } };
+      if (url.endsWith("/sandbox-providers"))
+        return { status: 200, body: { providers: [{ id: "core.scratch", label: "Scratch" }] } };
+      if (url.endsWith("/jobs") && init.method === "GET")
+        return { status: 200, body: { jobs: [jobRecord] } };
+      if (url.includes("/log"))
+        return { status: 200, body: { entries: [{ kind: "text", at: "x" }], total: 1 } };
+      if (url.endsWith("/diff")) return { status: 200, body: { diff: null } };
+      return { status: 200, body: { job: jobRecord } };
+    });
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    expect((await client.vocabulary("w")).job?.singular).toBe("Run");
+    expect(await client.sandboxProviders("w")).toEqual([{ id: "core.scratch", label: "Scratch" }]);
+    const [listed] = await client.jobs("w");
+    expect(listed).toMatchObject({ budget: {}, cost_total_usd: 0, tokens_total: 0 });
+    await client.job("w", "j/1");
+    await client.createJob("w", { title: "T", instructions: "I", provider: "core.scratch" });
+    expect((await client.jobLog("w", "j/1", 50)).total).toBe(1);
+    expect(await client.jobDiff("w", "j/1")).toBeNull();
+    await client.jobAction("w", "j/1", "reject");
+    await client.requestChanges("w", "j/1", "More");
+    expect(seen.map((x) => `${x.init.method} ${x.url}`)).toEqual([
+      "GET /api/workspaces/w/vocabulary",
+      "GET /api/workspaces/w/sandbox-providers",
+      "GET /api/workspaces/w/jobs",
+      "GET /api/workspaces/w/jobs/j%2F1",
+      "POST /api/workspaces/w/jobs",
+      "GET /api/workspaces/w/jobs/j%2F1/log?limit=50",
+      "GET /api/workspaces/w/jobs/j%2F1/diff",
+      "POST /api/workspaces/w/jobs/j%2F1/reject",
+      "POST /api/workspaces/w/jobs/j%2F1/request-changes",
+    ]);
+    expect(seen[4]?.init.body).toBe(
+      JSON.stringify({ title: "T", instructions: "I", provider: "core.scratch" }),
+    );
+    expect(seen[7]?.init.body).toBe("{}");
+    expect(seen[8]?.init.body).toBe(JSON.stringify({ feedback: "More" }));
+  });
+
+  it("refuses a job record that does not match the expected shape", async () => {
+    const { fetchImpl } = fakeFetch(() => ({ status: 200, body: { job: { id: 1 } } }));
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    await expect(client.job("w", "j")).rejects.toMatchObject({ code: "malformed" });
+  });
+
+  it("reports a running job's diff refusal by its code", async () => {
+    const { fetchImpl } = fakeFetch(() => ({ status: 409, body: { error: "job_running" } }));
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    await expect(client.jobDiff("w", "j")).rejects.toMatchObject({
+      status: 409,
+      code: "job_running",
+    });
+  });
 });

@@ -127,6 +127,16 @@ describe("job routes", () => {
     expect((await s.call("GET", "/workspaces/zzz/sandbox-providers")).status).toBe(404);
   });
 
+  it("give each workspace its pack's words", async () => {
+    const s = await setup();
+    const a = (await s.call("GET", "/workspaces/a/vocabulary")).json.vocabulary;
+    expect(a.job).toEqual({ singular: "Agent run", plural: "Agent runs" });
+    expect(a.sandbox).toEqual({ singular: "Worktree", plural: "Worktrees" });
+    const b = (await s.call("GET", "/workspaces/b/vocabulary")).json.vocabulary;
+    expect(b.job).toEqual({ singular: "Job", plural: "Jobs" });
+    expect(Object.keys(b)).toHaveLength(9);
+  });
+
   it("create a job, run it to review, and show its log and diff", async () => {
     const s = await setup();
     const created = await s.create({ budget: { max_cost_usd: 2 } });

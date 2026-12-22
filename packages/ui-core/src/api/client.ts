@@ -62,6 +62,97 @@ export const panelSchema = z.looseObject({
 });
 export type PanelView = z.output<typeof panelSchema>;
 
+const nullableNumber = z.number().nullable();
+
+export const jobViewSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  instructions: z.string(),
+  state: z.string(),
+  source: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  provider: z.string().optional(),
+  target: z.string().optional(),
+  model: z.string().optional(),
+  budget: z
+    .looseObject({
+      max_wall_ms: z.number().optional(),
+      max_cost_usd: z.number().optional(),
+      max_tokens: z.number().optional(),
+      max_files_changed: z.number().optional(),
+    })
+    .default({}),
+  sandbox: z
+    .looseObject({
+      provider: z.string(),
+      path: z.string(),
+      created_at: z.string(),
+      meta: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
+  error: z.string().optional(),
+  last_run: z
+    .looseObject({
+      outcome: z.string(),
+      finished_at: z.string(),
+      cost_usd: nullableNumber,
+      turns: nullableNumber,
+      result: z.string().nullable(),
+      errors: z.array(z.string()),
+    })
+    .optional(),
+  cost_total_usd: z.number().default(0),
+  tokens_total: z.number().default(0),
+  changes: z
+    .looseObject({ files: z.number(), additions: z.number(), deletions: z.number() })
+    .optional(),
+  limit_hit: z
+    .looseObject({ limit: z.string(), used: nullableNumber, allowed: nullableNumber })
+    .optional(),
+  pending_approval: z.string().optional(),
+});
+export type JobView = z.output<typeof jobViewSchema>;
+
+export const jobLogEntrySchema = z.looseObject({ kind: z.string(), at: z.string() });
+export type JobLogEntryView = z.output<typeof jobLogEntrySchema>;
+
+export const changedFileSchema = z.looseObject({
+  path: z.string(),
+  status: z.string(),
+  from: z.string().optional(),
+  additions: nullableNumber,
+  deletions: nullableNumber,
+});
+export const sandboxDiffSchema = z.looseObject({
+  files: z.array(changedFileSchema),
+  patch: z.string(),
+  truncated: z.boolean(),
+});
+export type SandboxDiffView = z.output<typeof sandboxDiffSchema>;
+
+export const providerSchema = z.looseObject({ id: z.string(), label: z.string() });
+export type SandboxProviderView = z.output<typeof providerSchema>;
+
+const labelSchema = z.object({ singular: z.string(), plural: z.string() });
+export type Vocabulary = Record<string, { singular: string; plural: string }>;
+
+export interface NewJobInput {
+  title: string;
+  instructions: string;
+  provider: string;
+  target?: string;
+  model?: string;
+  budget?: {
+    max_wall_ms?: number;
+    max_cost_usd?: number;
+    max_tokens?: number;
+    max_files_changed?: number;
+  };
+}
+
+export type JobAction = "cancel" | "resume" | "discard" | "reject";
+
 /** A daemon call failed. `code` is the daemon's error code, or `network` / `malformed`. */
 export class DaemonError extends Error {
   readonly status: number;
@@ -170,6 +261,91 @@ export class DaemonClient {
     return r.panels;
   }
 
+  async vocabulary(workspaceId: string): Promise<Vocabulary> {
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/vocabulary`,
+      z.object({ vocabulary: z.record(z.string(), labelSchema) }),
+    );
+    return r.vocabulary;
+  }
+
+  async sandboxProviders(workspaceId: string): Promise<SandboxProviderView[]> {
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/sandbox-providers`,
+      z.object({ providers: z.array(providerSchema) }),
+    );
+    return r.providers;
+  }
+
+  /** Newest first. */
+  async jobs(workspaceId: string): Promise<JobView[]> {
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/jobs`,
+      z.object({ jobs: z.array(jobViewSchema) }),
+    );
+    return r.jobs;
+  }
+
+  async job(workspaceId: string, jobId: string): Promise<JobView> {
+    const r = await this.#call("GET", job(workspaceId, jobId), z.object({ job: jobViewSchema }));
+    return r.job;
+  }
+
+  async createJob(workspaceId: string, input: NewJobInput): Promise<JobView> {
+    const r = await this.#call(
+      "POST",
+      `${ws(workspaceId)}/jobs`,
+      z.object({ job: jobViewSchema }),
+      input,
+    );
+    return r.job;
+  }
+
+  async jobLog(
+    workspaceId: string,
+    jobId: string,
+    limit = 1000,
+  ): Promise<{ entries: JobLogEntryView[]; total: number }> {
+    return this.#call(
+      "GET",
+      `${job(workspaceId, jobId)}/log?limit=${limit}`,
+      z.object({ entries: z.array(jobLogEntrySchema), total: z.number() }),
+    );
+  }
+
+  /** Null when the job has no sandbox. Fails with `job_running` while its agent runs. */
+  async jobDiff(workspaceId: string, jobId: string): Promise<SandboxDiffView | null> {
+    const r = await this.#call(
+      "GET",
+      `${job(workspaceId, jobId)}/diff`,
+      z.object({ diff: sandboxDiffSchema.nullable() }),
+    );
+    return r.diff;
+  }
+
+  async jobAction(workspaceId: string, jobId: string, action: JobAction): Promise<JobView> {
+    const r = await this.#call(
+      "POST",
+      `${job(workspaceId, jobId)}/${action}`,
+      z.object({ job: jobViewSchema }),
+      {},
+    );
+    return r.job;
+  }
+
+  async requestChanges(workspaceId: string, jobId: string, feedback: string): Promise<JobView> {
+    const r = await this.#call(
+      "POST",
+      `${job(workspaceId, jobId)}/request-changes`,
+      z.object({ job: jobViewSchema }),
+      { feedback },
+    );
+    return r.job;
+  }
+
   async automation(): Promise<boolean> {
     return (await this.#call("GET", "/api/automation", z.object({ paused: z.boolean() }))).paused;
   }
@@ -215,4 +391,8 @@ export class DaemonClient {
 
 function ws(id: string): string {
   return `/api/workspaces/${encodeURIComponent(id)}`;
+}
+
+function job(workspaceId: string, jobId: string): string {
+  return `${ws(workspaceId)}/jobs/${encodeURIComponent(jobId)}`;
 }

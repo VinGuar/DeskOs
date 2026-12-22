@@ -2,7 +2,13 @@ import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { type EventBus, NotPendingError, panelPoint, type Subscription } from "@deskos/core";
+import {
+  type EventBus,
+  NotPendingError,
+  panelPoint,
+  type Subscription,
+  VOCABULARY_KEYS,
+} from "@deskos/core";
 import { getRequestListener } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -264,6 +270,18 @@ export class DaemonServer {
     );
     api.get("/workspaces/:ws/panels", (c) =>
       this.#withWorkspace(c, (w) => c.json({ panels: w.packs.contributions(panelPoint) })),
+    );
+    api.get("/workspaces/:ws/vocabulary", (c) =>
+      this.#withWorkspace(c, (w) =>
+        c.json({
+          vocabulary: Object.fromEntries(
+            VOCABULARY_KEYS.map((k) => [
+              k,
+              { singular: w.packs.label(k), plural: w.packs.label(k, { plural: true }) },
+            ]),
+          ),
+        }),
+      ),
     );
     registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));

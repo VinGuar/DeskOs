@@ -359,3 +359,152 @@ pre {
   background: var(--dk-bg);
   outline: 1px solid var(--dk-border);
 }
+
+/* Queue and review (F1). */
+.dk-queue,
+.dk-review {
+  display: grid;
+  gap: var(--dk-gap);
+}
+
+.dk-review > .dk-button {
+  justify-self: start;
+}
+
+.dk-new-job form {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dk-new-job summary,
+.dk-review summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.dk-textarea {
+  font-family: var(--dk-font);
+  resize: vertical;
+}
+
+.dk-limits {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  padding: 8px;
+}
+
+.dk-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--dk-accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dk-state {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--dk-border);
+  border-radius: 999px;
+  font-size: 0.9em;
+}
+
+.dk-state-review,
+.dk-state-approved {
+  border-color: var(--dk-ok);
+  color: var(--dk-ok);
+}
+
+.dk-state-needs_input,
+.dk-state-interrupted {
+  background: var(--dk-warn-bg);
+}
+
+.dk-state-failed,
+.dk-state-rejected {
+  border-color: var(--dk-danger);
+  color: var(--dk-danger);
+}
+
+.dk-summary {
+  white-space: pre-wrap;
+}
+
+.dk-files {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.dk-files abbr {
+  display: inline-block;
+  width: 1.5em;
+  font-family: var(--dk-mono);
+  text-decoration: none;
+}
+
+.dk-file-added {
+  color: var(--dk-ok);
+}
+
+.dk-file-deleted {
+  color: var(--dk-danger);
+}
+
+.dk-figure {
+  margin: 0;
+}
+
+.dk-diff {
+  max-height: 480px;
+}
+
+.dk-diff-line {
+  display: block;
+  white-space: pre;
+}
+
+.dk-diff-add {
+  color: var(--dk-ok);
+}
+
+.dk-diff-del {
+  color: var(--dk-danger);
+}
+
+.dk-diff-hunk,
+.dk-diff-note {
+  color: var(--dk-muted);
+}
+
+.dk-diff-file {
+  font-weight: 600;
+}
+
+.dk-log {
+  margin: 0;
+  padding-left: 1.5em;
+  font-family: var(--dk-mono);
+  font-size: 0.92em;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.dk-log time {
+  color: var(--dk-muted);
+}
+
+.dk-log-malformed,
+.dk-log-runner_error,
+.dk-log-denied,
+.dk-log-stderr {
+  color: var(--dk-danger);
+}

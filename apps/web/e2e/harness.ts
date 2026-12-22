@@ -1,6 +1,7 @@
 /**
  * Starts a real daemon for the Playwright suite: fake keychain, two seeded
- * workspaces, a throwaway pack with panels, and the built UI. Also starts a
+ * workspaces, a throwaway pack with panels, the real agent runner on the
+ * fake claude binary (it writes one file and succeeds), and the built UI. Also starts a
  * tiny control server so tests can create approval requests while the page
  * is open. Test-only; never shipped.
  */
@@ -8,9 +9,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { definePack, PackCatalog, panelPoint } from "@deskos/core";
+import { ClaudeCodeRunner, definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { Daemon, TOKEN_ACCOUNT } from "@deskos/daemon";
-import { FakeKeychain } from "@deskos/testkit";
+import { FakeKeychain, fakeClaudeScenarios, prepareFakeClaude } from "@deskos/testkit";
 
 const port = Number(process.env.DESKOS_E2E_PORT);
 const token = process.env.DESKOS_E2E_TOKEN;
@@ -52,6 +53,19 @@ const garden = definePack({
   ],
 });
 
+const done = fakeClaudeScenarios.success({ text: "Counted the harvest.", costUsd: 0.12 });
+const fakeAgent = prepareFakeClaude(
+  {
+    steps: [
+      ...done.steps.slice(0, 1),
+      { writeFile: { path: "harvest.md", content: "Tomatoes: 12\nBeans: 30\n" } },
+      ...done.steps.slice(1),
+    ],
+  },
+  root,
+  "agent",
+);
+
 const keychain = new FakeKeychain();
 keychain.poke(TOKEN_ACCOUNT, token);
 
@@ -60,6 +74,11 @@ const daemon = await Daemon.start({
   keychain,
   catalog: new PackCatalog([garden]),
   port,
+  agentRunner: new ClaudeCodeRunner({
+    command: fakeAgent.command,
+    prefixArgs: fakeAgent.args,
+    env: fakeAgent.env,
+  }),
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });

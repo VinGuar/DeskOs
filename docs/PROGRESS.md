@@ -1,7 +1,7 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 5)
 
 ## Status
-- Current milestone: M2. M1 complete (CI run 46742527891). M2-T01 to M2-T03 pushed, waiting on a full green CI run (macOS was cancelled by GitHub on the last two runs). Next: M2-T04.
+- Current milestone: M2. M2-T01 to M2-T03 done (CI run 51139642322). M2-T04 pushed, CI pending. Next: M2-T05.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 625 passed and 2 opt-in skipped on all three OSes; Playwright e2e 7/7 on ubuntu CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
@@ -34,10 +34,11 @@
 - Web UI shell (workspace switcher, dashboard panels, approvals inbox, audit log, command palette, theme, kill switch, live updates): `packages/ui-core/src/**/*.test.ts(x)` and Playwright `apps/web/e2e/shell.spec.ts`.
 - `OsAdapter`, `parseHotkey`, `FakeOsAdapter`, `SystemOsAdapter` (config dir per OS): `packages/core/src/os/`, `packages/adapters/os-*`.
 - Job queue (F1): state table, limits parking jobs with an approval request, restart recovery including a real killed process, kill switch, three real worktrees through the daemon: `packages/core/src/jobs/job-manager.test.ts`, `apps/daemon/src/jobs.test.ts`. Reads no longer make atomic writes fail on Windows: `packages/core/src/storage/atomic.test.ts`.
+- Queue and review UI (M2-T04): `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, Playwright `apps/web/e2e/queue.spec.ts`.
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- CI for `5818ba1` (M2-T01 to T03). See `docs/HANDOFF.md`.
+- M2-T04: CI for the latest commit. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -50,6 +51,7 @@
 - Fake claude event shapes were verified against the CLI docs in M2-T02, not against a real run yet: medium until the owner runs the real-CLI checks in TESTING.md.
 - Orphaned agents: when the daemon is killed, its agent process keeps running until it next writes to its closed stdout or finishes; on resume a second agent could briefly share the sandbox. Not killed by stored pid (pid reuse). Medium. Fix idea: a lock file in the sandbox the agent holds, or a process group / job object per agent (adapter code).
 - Approval held across the kill switch lives in memory only; a restart while paused drops it and the job goes to review: low.
+- Local Node 24 on Windows: a vitest worker running `apps/daemon/src/daemon.test.ts` exited with 0xC0000409 twice under full parallel load (about 2 of 15 full runs, never alone, never on CI Node 22, no assertion text). Low; watch. If it shows on CI, try `pool: "threads"` or isolate that file.
 - File-change limit is checked only after a run (worktree diff stages the index): low.
 - CI actions (`actions/checkout@v4`, `setup-node@v4`, `pnpm/action-setup@v4`, `gitleaks-action@v2`) target Node 20 and GitHub warns they are being forced onto Node 24: low. Bump to current majors when convenient. `ubuntu-latest` moves to Ubuntu 26 from 2026-10-19.
 - DeskOS rewrites of hand-edited notes drop YAML comments and convert CRLF to LF: low. Fix later with the `yaml` Document API if users complain.
@@ -67,9 +69,9 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green on `5818ba1` (all six jobs), flip M2-T01 to T03 to `[x]`.
-2. M2-T04 queue UI and review screen.
-3. M2-T05 post-run test command, M2-T06 approve path.
+1. Confirm CI green on the M2-T04 commit (all six jobs), flip M2-T04 to `[x]`.
+2. M2-T05 post-run test command.
+3. M2-T06 approve path behind the gate, then the M2 exit demo.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -80,7 +82,8 @@
 ### 2026-12-22 session 5
 - Did: pushed M2-T02. Reviewed the uncommitted M2-T03 work from session 4 and fixed: a lost queue wakeup, a runner or diff error leaving a job stuck in `running`, cancel racing a finishing run, cancel leaving its approval in the inbox, an approval granted during the kill switch leaving the job stuck, a crash between parking and asking, the cost limit applied per run instead of per job, `max_tokens` never enforced, approve after a pre-run limit skipping the run. Wired `JobManager` into `WorkspaceRuntime` (`jobQueue`) and the kill switch. Added `PathGate` after tests showed Windows renames failing for 3 s under polling reads. Bumped vite for a critical advisory that failed CI audit.
 - Verified by: `pnpm check` (751 tests), `pnpm test:coverage` (floors met; job manager 92% statements, 87% branches), `pnpm test:e2e` 7/7, `pnpm audit --audit-level high`, job suites run 10 times without a flake, the PathGate stress test failing without the gate on Windows. CI run 51132820746 on `e2f0408`: ubuntu, Windows, e2e, gitleaks green, macOS cancelled, audit failed (fixed).
-- Left off at: CI pending on `5818ba1`.
+- Then: CI run 51139642322 green on `319a3ab` (M2-T01 to T03 done; a Windows-only race in the deferred approval path was found by CI and fixed with a deterministic test). Built M2-T04: job API, vocabulary route, ui-core client, queue and review views, e2e. Fixed the scratch provider counting a trailing line break as a line.
+- Left off at: M2-T04 pushed, CI pending.
 - Decisions: DECISIONS.md "Job state machine, limits, and recovery (M2-T03)" rewritten. No new external dependencies; `@deskos/pack-swe` added as a daemon dev dependency; vite 8.3.3 to 8.4.5.
 
 ### 2026-12-01 session 4 (continued)

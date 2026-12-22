@@ -1,13 +1,13 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 5, after: M2-T03 race fix and M2-T04 API pushed, CI pending.
+Last updated: 2026-12-22, Claude Code session 5, after: M2-T04 pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0 and M1 complete (run 46742527891). SPEC 10.2 coverage floors and mutation testing (`8fab176`).
-- M2-T01 (`3c0d09f`), M2-T02 (`e2f0408`), M2-T03 (`5818ba1`, race fix in `319a3ab`) pushed, all `[~] local` in TASKS.md. Run 51138028746 on `5818ba1`: ubuntu, audit, gitleaks green; Windows failed on a real race (approval denied as the kill switch lifted), fixed in `319a3ab` with a deterministic test. Watch the run on `319a3ab`: when ubuntu, macOS, Windows, e2e, gitleaks, audit are all green, flip M2-T01 to T03 to `[x]` with the run id.
-- Active task: M2-T04 queue UI and review screen. Done and pushed in `319a3ab`: daemon API (`apps/daemon/src/job-routes.ts`, tests in `job-routes.test.ts`), `JobManager.diff`. Design: DECISIONS.md "Queue and review API (M2-T04)". Remaining: ui-core client methods and schemas, Queue view (list, new job form), Review view (facts, agent summary, diff with file list, event log, actions by state), live updates on `job.*`, palette commands, e2e in `apps/web/e2e` with the harness running fake claude.
-- Then: M2-T05 post-run test command, M2-T06 approve path behind the gate.
+- Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
+- Active task: M2-T04 queue UI and review screen, all code pushed (commit after `319a3ab`, see `git log`). Green locally: `pnpm check` (777 tests), coverage floors, e2e 9/9 three times, audit. Next step: check the CI run for the latest commit; when all six jobs are green, flip M2-T04 to `[x]` with the run id. If a job fails, read annotations (see "Watching CI").
+- What M2-T04 added: daemon routes `apps/daemon/src/job-routes.ts` plus `/vocabulary` in `server.ts`; ui-core client methods in `api/client.ts`; `shell/jobs.tsx` (QueueView, JobReview, DiffView, helpers); App wiring (Queue tab, live `job.*`, palette "New job"); CSS; e2e `apps/web/e2e/queue.spec.ts`, harness runs fake claude. Design: DECISIONS.md "Queue and review API (M2-T04)".
+- Then: M2-T05 post-run test command in the sandbox (results shown on the review screen), M2-T06 approve path (merge or PR) behind the gate, then M2 exit demo.
 - Owner must run the three real-CLI checks in TESTING.md before M2 exit.
 - macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
@@ -36,6 +36,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
 - `packages/core/src/os/os-adapter.ts`: `OsAdapter`, `OsResult` (never throw for unsupported), `ResolvedMode`, `parseHotkey`. `packages/adapters/os-fake`: `FakeOsAdapter` (ordered call log, capability switches, `press`, `setMonitors`, `failNext`). `packages/adapters/os-system`: `SystemOsAdapter` (config dir per OS; desktop actions unsupported until M3).
 - `packages/pack-hello`: throwaway test pack (vocabulary, panel, commands, note type, scheduled task, connector-gated approval act).
+- `packages/ui-core/src/shell/jobs.tsx`: queue and review views. `apps/daemon/src/job-routes.ts`: job API.
 - `packages/core/src/jobs/`: `JobManager` (queue, limits, approvals to continue, restart recovery, kill switch), `job-states.ts` (transition table), `crash-child.fixture.ts` (child process for the kill test). `packages/core/src/agents/agent-runner.ts`: `ClaudeCodeRunner`.
 - `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
@@ -78,6 +79,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 
 - Python `open(..., 'w')` on Windows writes CRLF. Use `newline=''` or run `pnpm format` after; lint fails on CRLF.
 - Do not poll job records from tests at high rate without the guarded read path: on Windows an open reader makes the atomic rename fail. Wait on `job.state` bus events.
+- ui-core tests count as `packages/ui-core` for the boundary check: no domain words even in test labels (use neutral words like "Workbench").
 - Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4).
 
 ## Open questions for the owner
