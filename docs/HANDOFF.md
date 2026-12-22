@@ -1,14 +1,16 @@
 # Handoff
-Last updated: 2026-12-01, Claude Code session 4, after: M2-T02 committed locally.
+Last updated: 2026-12-22, Claude Code session 5, after: M2-T03 pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0 and M1 complete (run 46742527891). SPEC 10.2 coverage floors and mutation testing pushed as `8fab176`; CI was pending at the time of writing.
-- Active task: M2-T01 `pack-swe` skeleton. Committed locally after `8fab176`, green locally (674 tests): core `sandbox/` (SandboxProvider, `sandbox-provider` point, ScratchSandboxProvider, isInsideRoots), core `util/run-process.ts`, `packages/pack-swe` (WorktreeSandboxProvider, vocabulary). Push once `8fab176`'s run is done, then watch the new run (git tests on all three OSes are the risk: macOS `/private/var` paths and Unicode normalization).
-- M2-T02 AgentRunner committed locally after M2-T01, green locally (691 tests): `packages/core/src/agents/agent-runner.ts` (`ClaudeCodeRunner`, `claudeArgs`, `agentEnv`), fake claude presets updated to the verified shapes. CLI facts verified from docs and logged in DECISIONS.md. Owner must run the three real-CLI checks in TESTING.md before M2 exit.
-- Next: M2-T03 job state machine, budgets and limits (pause and approval on overrun, F1 AC3), orphan detection and resume (AC2), job event log as JSONL per job.
-- macOS runners on GitHub were capacity-limited on 2026-12-01: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
+- Done so far: M0 and M1 complete (run 46742527891). SPEC 10.2 coverage floors and mutation testing (`8fab176`).
+- M2-T01 (`3c0d09f`), M2-T02 (`e2f0408`), M2-T03 (`5818ba1`) pushed, all `[~] local` in TASKS.md. Run 51132820746 on `e2f0408`: ubuntu, Windows, e2e, gitleaks green; macOS cancelled by GitHub; audit failed on a new critical vite advisory, fixed in `d607a31` (vite 8.4.5). Watch the run on `5818ba1`: when ubuntu, macOS, Windows, e2e, gitleaks, audit are all green, flip M2-T01 to T03 to `[x]` with the run id.
+- M2-T03 summary: `packages/core/src/jobs/` (`JobManager`, `job-states.ts`), `WorkspaceRuntime.jobQueue`, kill switch stops agents, `PathGate` in `storage/atomic.ts`. Design: DECISIONS.md "Job state machine, limits, and recovery (M2-T03)". Green locally: `pnpm check` (751 tests), coverage floors, e2e 7/7, audit.
+- Risks for the new CI run: the real kill test spawns Node with `--experimental-strip-types` (CI Node 22 must be >= 22.6; setup-node `22` is the latest 22.x), and macOS `/private/var` paths in the daemon worktree test.
+- Next: M2-T04 queue UI and review screen (daemon routes over `jobQueue`: list, get, log, diff, cancel, resume, discard, request changes, reject; ui-core views; e2e). Approve (merge or PR) is M2-T06, behind the gate.
+- Owner must run the three real-CLI checks in TESTING.md before M2 exit.
+- macOS runners on GitHub are often capacity-limited: a cancelled macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
@@ -35,6 +37,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `apps/web`: Vite entry (`src/main.tsx`), `e2e/harness.ts` (real daemon, fake keychain, control server on port+1 for seeding), `e2e/shell.spec.ts`.
 - `packages/core/src/os/os-adapter.ts`: `OsAdapter`, `OsResult` (never throw for unsupported), `ResolvedMode`, `parseHotkey`. `packages/adapters/os-fake`: `FakeOsAdapter` (ordered call log, capability switches, `press`, `setMonitors`, `failNext`). `packages/adapters/os-system`: `SystemOsAdapter` (config dir per OS; desktop actions unsupported until M3).
 - `packages/pack-hello`: throwaway test pack (vocabulary, panel, commands, note type, scheduled task, connector-gated approval act).
+- `packages/core/src/jobs/`: `JobManager` (queue, limits, approvals to continue, restart recovery, kill switch), `job-states.ts` (transition table), `crash-child.fixture.ts` (child process for the kill test). `packages/core/src/agents/agent-runner.ts`: `ClaudeCodeRunner`.
 - `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".
 - `packs/pack-host.ts`: `PackHost` per workspace. Features get a frozen `FeatureContext`; everything registered through it is undone on unload. Design: DECISIONS.md "Pack host (M1-T05)".
@@ -74,6 +77,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - pnpm warns about a core/testkit workspace cycle. Expected, see DECISIONS.md.
 - The pre-commit hook runs the secret scan on staged files; it prints `scan-secrets: ok` on commit.
 
+- Python `open(..., 'w')` on Windows writes CRLF. Use `newline=''` or run `pnpm format` after; lint fails on CRLF.
+- Do not poll job records from tests at high rate without the guarded read path: on Windows an open reader makes the atomic rename fail. Wait on `job.state` bus events.
 - Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4).
 
 ## Open questions for the owner

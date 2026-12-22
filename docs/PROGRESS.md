@@ -1,7 +1,7 @@
-# Progress (last updated: 2026-12-01 by Claude Code session 4)
+# Progress (last updated: 2026-12-22 by Claude Code session 5)
 
 ## Status
-- Current milestone: M1 complete (CI run 46742527891 on `1f9e6bd`, all six jobs green: ubuntu, macOS, Windows, e2e, gitleaks, audit). Coverage floors and mutation testing added after M1 (88.3% mutation score). Next: M2-T01.
+- Current milestone: M2. M1 complete (CI run 46742527891). M2-T01 to M2-T03 pushed, waiting on a full green CI run (macOS was cancelled by GitHub on the last two runs). Next: M2-T04.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 625 passed and 2 opt-in skipped on all three OSes; Playwright e2e 7/7 on ubuntu CI. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
@@ -33,10 +33,11 @@
 - Daemon (127.0.0.1 only, token in keychain, bearer auth, Host and Origin checks, no CORS, body caps, hardening headers, static UI serving with traversal tests, approvals, audit, panels, kill switch, WebSocket auth and per-workspace event streams): `apps/daemon/src/*.test.ts`. Real-process smoke run on Windows: shell 200, API without token 401, foreign Host 421.
 - Web UI shell (workspace switcher, dashboard panels, approvals inbox, audit log, command palette, theme, kill switch, live updates): `packages/ui-core/src/**/*.test.ts(x)` and Playwright `apps/web/e2e/shell.spec.ts`.
 - `OsAdapter`, `parseHotkey`, `FakeOsAdapter`, `SystemOsAdapter` (config dir per OS): `packages/core/src/os/`, `packages/adapters/os-*`.
+- Job queue (F1): state table, limits parking jobs with an approval request, restart recovery including a real killed process, kill switch, three real worktrees through the daemon: `packages/core/src/jobs/job-manager.test.ts`, `apps/daemon/src/jobs.test.ts`. Reads no longer make atomic writes fail on Windows: `packages/core/src/storage/atomic.test.ts`.
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- None. Waiting on CI for the SPEC 10.2 commit. See `docs/HANDOFF.md`.
+- CI for `5818ba1` (M2-T01 to T03). See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -46,7 +47,10 @@
 
 ## Known issues and tech debt
 - Repo lives inside OneDrive: medium. OneDrive can lock files mid-install and mid-write. Recommend moving to a non-synced path such as `C:\dev\deskos`.
-- Fake claude event shapes are unverified against the real CLI: low until M2-T02.
+- Fake claude event shapes were verified against the CLI docs in M2-T02, not against a real run yet: medium until the owner runs the real-CLI checks in TESTING.md.
+- Orphaned agents: when the daemon is killed, its agent process keeps running until it next writes to its closed stdout or finishes; on resume a second agent could briefly share the sandbox. Not killed by stored pid (pid reuse). Medium. Fix idea: a lock file in the sandbox the agent holds, or a process group / job object per agent (adapter code).
+- Approval held across the kill switch lives in memory only; a restart while paused drops it and the job goes to review: low.
+- File-change limit is checked only after a run (worktree diff stages the index): low.
 - CI actions (`actions/checkout@v4`, `setup-node@v4`, `pnpm/action-setup@v4`, `gitleaks-action@v2`) target Node 20 and GitHub warns they are being forced onto Node 24: low. Bump to current majors when convenient. `ubuntu-latest` moves to Ubuntu 26 from 2026-10-19.
 - DeskOS rewrites of hand-edited notes drop YAML comments and convert CRLF to LF: low. Fix later with the `yaml` Document API if users complain.
 - `Vault.create` checks the name is free, then writes. Not race-safe across processes. Fine while the daemon is the only writer.
@@ -63,7 +67,9 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. M2-T01 `pack-swe` skeleton.
+1. Confirm CI green on `5818ba1` (all six jobs), flip M2-T01 to T03 to `[x]`.
+2. M2-T04 queue UI and review screen.
+3. M2-T05 post-run test command, M2-T06 approve path.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -71,6 +77,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+### 2026-12-22 session 5
+- Did: pushed M2-T02. Reviewed the uncommitted M2-T03 work from session 4 and fixed: a lost queue wakeup, a runner or diff error leaving a job stuck in `running`, cancel racing a finishing run, cancel leaving its approval in the inbox, an approval granted during the kill switch leaving the job stuck, a crash between parking and asking, the cost limit applied per run instead of per job, `max_tokens` never enforced, approve after a pre-run limit skipping the run. Wired `JobManager` into `WorkspaceRuntime` (`jobQueue`) and the kill switch. Added `PathGate` after tests showed Windows renames failing for 3 s under polling reads. Bumped vite for a critical advisory that failed CI audit.
+- Verified by: `pnpm check` (751 tests), `pnpm test:coverage` (floors met; job manager 92% statements, 87% branches), `pnpm test:e2e` 7/7, `pnpm audit --audit-level high`, job suites run 10 times without a flake, the PathGate stress test failing without the gate on Windows. CI run 51132820746 on `e2f0408`: ubuntu, Windows, e2e, gitleaks green, macOS cancelled, audit failed (fixed).
+- Left off at: CI pending on `5818ba1`.
+- Decisions: DECISIONS.md "Job state machine, limits, and recovery (M2-T03)" rewritten. No new external dependencies; `@deskos/pack-swe` added as a daemon dev dependency; vite 8.3.3 to 8.4.5.
+
 ### 2026-12-01 session 4 (continued)
 - Did: M1-T06 (`SecretStore`, `Keychain`, `@deskos/keychain` over `@napi-rs/keyring`, connector contract, `ConnectorHost`, `FakeKeychain`, `FakeConnector`), M1-T07 (daemon: Hono plus `ws` on node:http, token, host and origin checks, API, WebSocket, `WorkspaceRuntime`, kill switch), M1-T08 (ui-core and `apps/web`, Vite 8, React 19, Playwright e2e and CI job), M1-T09 (`OsAdapter`, `os-fake`, `os-system`), M1-T10 (isolation suite, zero-connector workspace; runtime now owns vault, index, jobs), M1-T11 (`pack-hello`, pack toggle suite).
 - Found and fixed: Biome turning `
