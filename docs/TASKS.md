@@ -32,14 +32,14 @@ Exit: UI shows an empty dashboard with working workspace switching, approvals in
 - [x] M2-T02 (CI run 51139642322) `AgentRunner` for Claude Code headless, with verified CLI flags recorded in DECISIONS.md. Fake claude binary integration tests.
 - [x] M2-T03 (CI run 51139642322) Job state machine, budgets and limits, orphan detection and resume. `JobManager` wired into the workspace runtime and kill switch.
 - [x] M2-T04 (CI run 51144118727) Queue UI and review screen (diff view, event log, test results, approve/reject/request changes). Test results land with M2-T05, approve with M2-T06, open in editor with M3 (see DECISIONS.md).
-- [~] local M2-T05 Post-run test execution in sandbox with configurable command, captured results.
-- [~] local M2-T06 Approve path: open PR or merge behind the approval gate. Merge now; open PR with the GitHub connector (M4-T01, M4-T06), see DECISIONS.md.
+- [x] M2-T05 (CI run 51162811523) Post-run test execution in sandbox with configurable command, captured results.
+- [x] M2-T06 (CI run 51162811523) Approve path: open PR or merge behind the approval gate. Merge now; open PR with the GitHub connector (M4-T01, M4-T06), see DECISIONS.md.
 Exit: all F1 AC met. Demo: 3 parallel agent jobs on a sample repo, reviewed and approved from the UI.
 
 ## M2b: Ask chat basics (F13)
-- [~] local M2b-T01 Chat engine in core: conversation store, `ChatModel` interface, fake chat model, Claude Code CLI print mode with every tool disabled (verify flags), streaming, AI-off check, workspace scope.
-- [~] local M2b-T02 Context sources: `chat-context-source` extension point, core sources (notes, work items, jobs), retrieval, size budget, delimited untrusted data, citations.
-- [ ] M2b-T03 Proposals (note, work item, prefilled job, reply draft into Approvals), all needing a click; bypass hunt and injection corpus.
+- [x] M2b-T01 (CI run 51162811523) Chat engine in core: conversation store, `ChatModel` interface, fake chat model, Claude Code CLI print mode with every tool disabled (verify flags), streaming, AI-off check, workspace scope.
+- [x] M2b-T02 (CI run 51162811523) Context sources: `chat-context-source` extension point, core sources (notes, work items, jobs), retrieval, size budget, delimited untrusted data, citations.
+- [~] M2b-T03 Proposals (note, work item, prefilled job, reply draft into Approvals), all needing a click; bypass hunt and injection corpus.
 - [ ] M2b-T04 UI: Chat view, chat panel over any view (Ctrl/Cmd+J, palette "Ask"), streaming, citations, conversation list and delete.
 - [ ] M2b-T05 Job chat: live transcript of a job's events with reply (request changes) and stop (cancel).
 - [ ] M2b-T06 Tests and e2e for F13 AC; eval fixtures for grounding.

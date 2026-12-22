@@ -1,16 +1,16 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 7, after: fixed two Windows CI test races (run 51157780623), pushed for a fresh run.
+Last updated: 2026-12-22, Claude Code session 7, after: CI run 51162811523 green on all six jobs; M2-T05, M2-T06, M2b-T01, M2b-T02 flipped to done. M2b-T03 in progress.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
-- Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
-- Active: CI for the newest commit covers M2-T05, M2-T06, and M2b-T01. Run 51150884043 (M2-T06 commit `4f9910c`) was green on ubuntu, Windows, e2e, gitleaks, audit; GitHub cancelled macOS in the queue. When all six jobs are green on the newest commit, flip M2-T05, M2-T06, M2b-T01 to `[x]` with the run id.
+- Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T06 code (last four green in run 51162811523 on `fcb6b20`, all six jobs incl. macOS), M2b-T01, M2b-T02 (same run). M2 completes after the owner's exit demo and real-machine checks.
+- Active: M2b-T03 (proposals, secret redaction of prompts, injection corpus, chat bypass hunt). Uncommitted work in progress: see "Uncommitted work" below.
 - M2b-T01 (Ask chat engine): `packages/core/src/chat/` (`ChatModel`, `ClaudeCodeChatModel` with every tool off and fail-closed tool check, `ConversationStore` in `.deskos/chats/`, `ChatEngine`, prompt flattening with a random boundary). `FakeChatModel` in testkit. Workspace config `ai` (`enabled`, unset = off for employer; `chat_model`; `chat_timeout_ms`). `WorkspaceRuntime.chat`, routes in `apps/daemon/src/chat-routes.ts`, tests in `apps/daemon/src/chat.test.ts`. DECISIONS.md "Ask chat engine (M2b-T01)".
 - Job queue honors the AI switch (commit after `2c2c2d8`): employer workspaces need `"ai": { "enabled": true }` to run agents. Tell the owner before the M2 exit demo.
 - M2b-T02 (context sources): `chat/context.ts` (contract, `chat-context-source` point, query words, budget, citation parsing), `chat/sources.ts` (notes, work items, jobs), engine retrieval with per-source time limits, data sections in the prompt, `citations` on answers, route `GET chat/source`. DECISIONS.md "Ask context sources (M2b-T02)".
-- CI: run 51157780623 on `da9a468` failed on Windows only: two test races (chat cancel landed before the first delta; jobs restart test stopped the daemon before the fake CLI reported its session). macOS was cancelled. Session 7 fixed both tests (wait for the `chat.delta` frame; wait up to about 10 s for the session id and assert it). The newest run covers M2-T05, M2-T06, M2b-T01, M2b-T02. Check it (`https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`). If all six jobs are green, flip those four tasks to `[x]` with the run id. If macOS is cancelled or queued again, push the next commit for a fresh run.
-- Next: M2b-T03 proposals plus the injection corpus and secret redaction of context text.
+- CI: run 51157780623 failed on Windows from two test races; fixed in `fcb6b20` (chat cancel waits for the first `chat.delta`; job restart test waits for the session id). Run 51162811523 on `fcb6b20` all green.
+- Next after M2b-T03: M2b-T04 UI (Chat view, panel, citations, proposals buttons).
 - M2-T04 done: run 51144118727 on `d6e43cd`.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
 - M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".
@@ -19,7 +19,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - After M2: new milestone M2b, Ask chat basics (SPEC F13, added 2026-12-22 at the owner's request; DECISIONS.md "Ask chat added to the spec (F13)"). Chat view plus a panel over any view, read and draft only, plus a job chat transcript.
 - Owner must run the five real-machine checks in TESTING.md before M2 exit (three real-CLI, the exit demo, one Windows `pnpm test` through a job).
 - macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
-- Uncommitted work: none.
+- Uncommitted work: M2b-T03 in progress (not in this docs commit). Files: `packages/core/src/redact/`, `chat/proposals.ts`, `chat/proposal-actions.ts`, engine and store changes, `Vault.createPlain`.
 
 ## Where things are (packages/core/src)
 - `clock.ts`: `Clock` interface. All time goes through it. Tests use `FakeClock` from testkit.
