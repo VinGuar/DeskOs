@@ -154,6 +154,27 @@ export class Vault {
   }
 
   /**
+   * New plain note (no frontmatter): a `# title` heading and the body, under
+   * a unique file name. For text the owner keeps as an ordinary note.
+   */
+  async createPlain(input: { title: string; folder?: string; body: string }): Promise<{
+    path: string;
+  }> {
+    const title = input.title.replace(/\s+/g, " ").trim() || "Untitled";
+    const folder = input.folder ? normalizeFolder(input.folder) : "";
+    const text = `# ${title}\n\n${input.body.replace(/\r\n?/g, "\n").trim()}\n`;
+    for (let i = 0; i < MAX_NAME_ATTEMPTS; i++) {
+      const name = noteFileName("note", title, this.#newShortId());
+      const rel = folder ? `${folder}/${name}` : name;
+      const target = await this.#guarded(rel);
+      if (await exists(target)) continue;
+      await writeFileAtomic(target, text, this.#writeOpts);
+      return { path: rel };
+    }
+    throw new Error(`could not find a free file name for note "${title}"`);
+  }
+
+  /**
    * Shallow-patch an entity note's frontmatter, keeping fields the patch does not
    * name (including unknown ones). Bumps updated_at. `id` and `type` are fixed.
    */

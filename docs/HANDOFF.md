@@ -1,16 +1,17 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 7, after: CI run 51162811523 green on all six jobs; M2-T05, M2-T06, M2b-T01, M2b-T02 flipped to done. M2b-T03 in progress.
+Last updated: 2026-12-22, Claude Code session 7, after: M2b-T03 pushed (proposals, redaction, injection corpus, chat bypass hunt); CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T06 code (last four green in run 51162811523 on `fcb6b20`, all six jobs incl. macOS), M2b-T01, M2b-T02 (same run). M2 completes after the owner's exit demo and real-machine checks.
-- Active: M2b-T03 (proposals, secret redaction of prompts, injection corpus, chat bypass hunt). Uncommitted work in progress: see "Uncommitted work" below.
+- Active: M2b-T03 code complete and pushed; CI pending. Check the newest run (`https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`). All six jobs green: flip M2b-T03 to `[x]` with the run id. macOS cancelled or queued: push the next commit for a fresh run.
+- M2b-T03: `chat/proposals.ts` (`::: proposal <kind>` blocks parsed out of answers, edits), `chat/proposal-actions.ts` (`WorkspaceProposalActions`: plain note, work item, reply draft into the inbox, sent only after approval through `ConnectorHost.act`; re-watches after restart), `ChatEngine.acceptProposal` / `dismissProposal`, routes `POST chats/:id/messages/:mid/proposals/:pid/accept|dismiss`, `Vault.createPlain`, optional `replyTarget` on `ChatContextSource`, `redact/secrets.ts` (`redactSecrets`, applied to the question and to everything sent), testkit `INJECTION_CORPUS` (35 cases), `apps/daemon/src/chat-safety.test.ts` (routes, bypass hunt, corpus). DECISIONS.md "Ask proposals, redaction, and injection corpus (M2b-T03)".
 - M2b-T01 (Ask chat engine): `packages/core/src/chat/` (`ChatModel`, `ClaudeCodeChatModel` with every tool off and fail-closed tool check, `ConversationStore` in `.deskos/chats/`, `ChatEngine`, prompt flattening with a random boundary). `FakeChatModel` in testkit. Workspace config `ai` (`enabled`, unset = off for employer; `chat_model`; `chat_timeout_ms`). `WorkspaceRuntime.chat`, routes in `apps/daemon/src/chat-routes.ts`, tests in `apps/daemon/src/chat.test.ts`. DECISIONS.md "Ask chat engine (M2b-T01)".
 - Job queue honors the AI switch (commit after `2c2c2d8`): employer workspaces need `"ai": { "enabled": true }` to run agents. Tell the owner before the M2 exit demo.
 - M2b-T02 (context sources): `chat/context.ts` (contract, `chat-context-source` point, query words, budget, citation parsing), `chat/sources.ts` (notes, work items, jobs), engine retrieval with per-source time limits, data sections in the prompt, `citations` on answers, route `GET chat/source`. DECISIONS.md "Ask context sources (M2b-T02)".
 - CI: run 51157780623 failed on Windows from two test races; fixed in `fcb6b20` (chat cancel waits for the first `chat.delta`; job restart test waits for the session id). Run 51162811523 on `fcb6b20` all green.
-- Next after M2b-T03: M2b-T04 UI (Chat view, panel, citations, proposals buttons).
+- Next: M2b-T04 UI (Chat view, panel over any view, Ctrl/Cmd+J and palette "Ask", streaming, citations that open the source, proposal buttons: accept, edit, dismiss, job opens the new-job form with `prefill`, conversation list and delete). The UI should hide `::: proposal` blocks while an answer streams (saved answers have them removed already).
 - M2-T04 done: run 51144118727 on `d6e43cd`.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
 - M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".
@@ -19,7 +20,7 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - After M2: new milestone M2b, Ask chat basics (SPEC F13, added 2026-12-22 at the owner's request; DECISIONS.md "Ask chat added to the spec (F13)"). Chat view plus a panel over any view, read and draft only, plus a job chat transcript.
 - Owner must run the five real-machine checks in TESTING.md before M2 exit (three real-CLI, the exit demo, one Windows `pnpm test` through a job).
 - macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
-- Uncommitted work: M2b-T03 in progress (not in this docs commit). Files: `packages/core/src/redact/`, `chat/proposals.ts`, `chat/proposal-actions.ts`, engine and store changes, `Vault.createPlain`.
+- Uncommitted work: none.
 
 ## Where things are (packages/core/src)
 - `clock.ts`: `Clock` interface. All time goes through it. Tests use `FakeClock` from testkit.
@@ -48,7 +49,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `packages/ui-core/src/shell/jobs.tsx`: queue and review views (incl. Tests section). `apps/daemon/src/job-routes.ts`: job API.
 - `packages/core/src/jobs/test-run.ts` and `util/resolve-command.ts`: post-run tests and safe program lookup (Windows `.cmd`).
 - `packages/pack-swe/src/worktree-provider.ts`: worktree create, diff, destroy, and delivery (`prepare`, `deliver`, `MERGE_MODE`).
-- `packages/core/src/chat/`: Ask (F13). `apps/daemon/src/chat-routes.ts`: chat API. `packages/testkit/src/fake-chat-model.ts`: `FakeChatModel`.
+- `packages/core/src/chat/`: Ask (F13), incl. proposals. `apps/daemon/src/chat-routes.ts`: chat API. `packages/testkit/src/fake-chat-model.ts`: `FakeChatModel`. `packages/testkit/src/injection/`: injection corpus.
+- `packages/core/src/redact/secrets.ts`: `redactSecrets` (SPEC 9.6). Mutation tested; keep it at 85% or above.
 - `packages/core/src/util/read-lines.ts`, `util/event-queue.ts`: shared by the agent runner and the chat model.
 - `packages/core/src/jobs/`: `JobManager` (queue, limits, approvals to continue, restart recovery, kill switch), `job-states.ts` (transition table), `crash-child.fixture.ts` (child process for the kill test). `packages/core/src/agents/agent-runner.ts`: `ClaudeCodeRunner`.
 - `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
@@ -96,6 +98,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - Tests that wait on real disk writes: poll a condition, never a fixed short sleep (a 10 ms sleep flaked under load in session 4). Windows CI can take seconds to start a child process: give spawn waits about 10 s and assert the condition before going on.
 - `pnpm -s typecheck` can hide a failing package; run `pnpm typecheck` or `pnpm check` and read the exit code.
 - Windows: Node will not spawn `.cmd` / `.bat` without a shell (EINVAL). Use `resolveCommand` before `runProcess` for any owner-supplied program.
+- The Ask system prompt must not contain `" % ! ^ & | < >` (a test checks). Proposal syntax was chosen around that.
+- Redaction tests: assert exact output (`before [redacted] after`), not `not.toContain(secret)`: partial matches pass the weak check (Stryker found it).
 
 ## Open questions for the owner
 - Repo is public; plan default was private. Keep public?

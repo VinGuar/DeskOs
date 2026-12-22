@@ -8,7 +8,8 @@
   "mutate": [
     "packages/core/src/approvals/approval-gate.ts",
     "packages/core/src/connectors/connector-host.ts",
-    "apps/daemon/src/security.ts"
+    "apps/daemon/src/security.ts",
+    "packages/core/src/redact/secrets.ts"
   ],
   "reporters": ["clear-text", "progress", "html"],
   "htmlReporter": {

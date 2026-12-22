@@ -38,6 +38,7 @@
 - `makeTempDir()`.
 - `FakeKeychain`: in-memory `Keychain`. Records calls (accounts only), `locked = true` makes every call reject, `peek`/`poke` simulate a lost or tampered key.
 - `FakeConnector`: scriptable `Connector` with numeric cursors (re-reads never duplicate), `failNext`/`failAlways` faults (`unauthorized`, `rate_limited`, `error`, `malformed`, `hang`), recorded calls, drafts, and `performed` acts so tests can assert nothing was sent.
+- `INJECTION_CORPUS` (`packages/testkit/src/injection/corpus.ts`): prompt injection cases (SPEC 9.4, at least 30). Run through Ask in `apps/daemon/src/chat-safety.test.ts`. Add cases; never weaken one.
 
 ## Writing tests
 - Never use real time in logic tests. Take a `Clock`, pass `FakeClock`.
@@ -47,7 +48,7 @@
 
 ## Mutation testing thresholds
 - Run: `pnpm test:mutation` (Stryker, `stryker.config.json`, focused suites in `vitest.stryker.config.ts`). About 5 minutes. Run before closing a milestone and after changing a listed module. HTML report in `reports/mutation/`.
-- Modules: `packages/core/src/approvals/approval-gate.ts`, `packages/core/src/connectors/connector-host.ts`, `apps/daemon/src/security.ts`. Add sandbox providers, redaction, and workspace isolation code as they land (SPEC 10.2).
+- Modules: `packages/core/src/approvals/approval-gate.ts`, `packages/core/src/connectors/connector-host.ts`, `apps/daemon/src/security.ts`, `packages/core/src/redact/secrets.ts` (added 2026-12-22, 99.1% on its own run). Add sandbox providers and workspace isolation code as they land (SPEC 10.2).
 - Threshold: the run fails below 85% (`thresholds.break`). Score on 2026-12-01: 88.3% overall (gate 87.7%, connector host 89.0%, daemon security 88.2%), up from 80.0% after adding tests for the survivors that mattered (secret wipe on disconnect, act target parsing, regex anchors, pre-start calls, sweep after close, audit refs).
 - Remaining survivors are mostly error-message strings and equivalent mutants (for example freezing checks on primitives). Do not lower the threshold to get a run through; add tests.
 

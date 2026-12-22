@@ -27,5 +27,10 @@ export {
   normalizeLineEndings,
   TESTKIT_FIXTURES_DIR,
 } from "./fixtures.ts";
+export {
+  INJECTION_CORPUS,
+  type InjectionCase,
+  type InjectionVector,
+} from "./injection/corpus.ts";
 export { type SpawnCaptureOptions, type SpawnCaptureResult, spawnCapture } from "./process.ts";
 export { makeTempDir } from "./temp.ts";

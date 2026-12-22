@@ -70,6 +70,9 @@ export {
   DEFAULT_HISTORY_CHARS,
   DEFAULT_SOURCE_TIMEOUT_MS,
   InvalidQuestionError,
+  NoSuchProposalError,
+  ProposalDecidedError,
+  type ProposalOutcome,
 } from "./chat/chat-engine.ts";
 export {
   type ChatDataSection,
@@ -100,6 +103,7 @@ export {
   DEFAULT_CONTEXT_BUDGET,
   foldWord,
   queryTerms,
+  type ReplyTarget,
   type SelectedContext,
   selectContext,
   termOverlap,
@@ -107,21 +111,48 @@ export {
 export {
   type ChatMessage,
   type ChatMessageInput,
+  type ChatProposal,
+  type ChatProposalInput,
   type ChatSourceRef,
   type Conversation,
   ConversationFullError,
   ConversationStore,
   type ConversationSummary,
   chatMessageSchema,
+  chatProposalSchema,
   chatSourceRefSchema,
   conversationSchema,
   MAX_CONVERSATION_MESSAGES,
+  MAX_PROPOSAL_BODY_CHARS,
+  MAX_PROPOSAL_TITLE_CHARS,
   MAX_QUESTION_CHARS,
   MAX_TITLE_CHARS,
   NoSuchConversationError,
+  NoSuchMessageError,
+  PROPOSAL_KINDS,
+  PROPOSAL_STATUSES,
+  type ProposalKind,
   titleFrom,
 } from "./chat/conversation-store.ts";
 export { CHAT_SYSTEM_PROMPT, flattenConversation, newBoundary } from "./chat/prompt.ts";
+export {
+  CHAT_APPROVAL_SOURCE,
+  CHAT_NOTES_FOLDER,
+  type ProposalActions,
+  ProposalNotPossibleError,
+  type ProposalResult,
+  WorkspaceProposalActions,
+  type WorkspaceProposalActionsOptions,
+} from "./chat/proposal-actions.ts";
+export {
+  applyProposalEdits,
+  type ExtractedProposals,
+  extractProposals,
+  InvalidProposalEditError,
+  MAX_PROPOSALS_PER_ANSWER,
+  type ProposalEdits,
+  proposalEditsSchema,
+} from "./chat/proposals.ts";
 export {
   JobsContextSource,
   NotesContextSource,
@@ -315,6 +346,12 @@ export {
   packEnabledTopic,
   packFeaturesChangedTopic,
 } from "./packs/pack-host.ts";
+export {
+  type RedactionResult,
+  redactSecrets,
+  SECRET_MARK,
+  SECRET_RULES,
+} from "./redact/secrets.ts";
 export {
   CHANGE_STATUSES,
   type ChangedFile,

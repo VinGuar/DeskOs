@@ -47,6 +47,16 @@ export interface ContextTarget {
   view: string;
 }
 
+/** Where a reply to an item goes: a connector and the address it drafts to. */
+export interface ReplyTarget {
+  /** Connector id in this workspace. */
+  connector: string;
+  /** Dotted draft and act type, for example `message.reply`. */
+  type: string;
+  /** Address within the connector. */
+  target: string;
+}
+
 export interface ChatContextSource {
   /** Shown to the owner in "sent to the model" lists. */
   readonly label: string;
@@ -55,6 +65,11 @@ export interface ChatContextSource {
   search(query: ContextQuery, signal: AbortSignal): Promise<ContextItem[]>;
   /** The original item, or null if it is gone. */
   resolve(kind: string, id: string): Promise<ContextTarget | null>;
+  /**
+   * Where a reply to this item would be drafted, or null if it takes none.
+   * Optional: sources whose items cannot be answered (notes, jobs) leave it out.
+   */
+  replyTarget?(kind: string, id: string): Promise<ReplyTarget | null>;
 }
 
 export const chatContextSourcePoint = defineExtensionPoint(
@@ -69,7 +84,9 @@ export const chatContextSourcePoint = defineExtensionPoint(
       (v as ChatContextSource).kinds.length > 0 &&
       (v as ChatContextSource).kinds.every((k) => typeof k === "string" && CONTEXT_KIND.test(k)) &&
       typeof (v as ChatContextSource).search === "function" &&
-      typeof (v as ChatContextSource).resolve === "function",
+      typeof (v as ChatContextSource).resolve === "function" &&
+      ((v as ChatContextSource).replyTarget === undefined ||
+        typeof (v as ChatContextSource).replyTarget === "function"),
     { message: "a chat context source needs label, kinds, search, and resolve" },
   ),
 );

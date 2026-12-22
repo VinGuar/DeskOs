@@ -38,6 +38,7 @@ import {
   saveIndexSnapshot,
   Vault,
   WorkItemsContextSource,
+  WorkspaceProposalActions,
 } from "@deskos/core";
 import { z } from "zod";
 
@@ -143,6 +144,7 @@ export class WorkspaceRuntime {
   /** Ask (F13): this workspace's conversations, read and draft only. */
   readonly chat: ChatEngine;
   readonly #inbox: ApprovalInbox;
+  readonly #proposals: WorkspaceProposalActions;
   readonly #scratch: ScratchSandboxProvider;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
@@ -162,6 +164,7 @@ export class WorkspaceRuntime {
     jobs: JobRepository;
     jobQueue: JobManager;
     chat: ChatEngine;
+    proposals: WorkspaceProposalActions;
     scratch: ScratchSandboxProvider;
     onError: (err: unknown) => void;
   }) {
@@ -179,6 +182,7 @@ export class WorkspaceRuntime {
     this.jobs = parts.jobs;
     this.jobQueue = parts.jobQueue;
     this.chat = parts.chat;
+    this.#proposals = parts.proposals;
     this.#scratch = parts.scratch;
     this.#onError = parts.onError;
   }
@@ -276,12 +280,23 @@ export class WorkspaceRuntime {
       new WorkItemsContextSource({ vault, index }),
       new JobsContextSource({ jobs }),
     ];
+    const sources = () => [
+      ...coreSources,
+      ...packs.contributions(chatContextSourcePoint).map((c) => c.value),
+    ];
+    // What accepted Ask proposals may do: vault drafts, and reply drafts into the inbox.
+    const proposals = new WorkspaceProposalActions({
+      vault,
+      index,
+      sources,
+      connectors,
+      approvals,
+      onError,
+    });
     const chat = new ChatEngine({
       workspaceId,
-      sources: () => [
-        ...coreSources,
-        ...packs.contributions(chatContextSourcePoint).map((c) => c.value),
-      ],
+      sources,
+      proposals,
       store: new ConversationStore({ internalDir, workspaceId, ...withClock }),
       model: opts.chatModel ?? new ClaudeCodeChatModel(withClock),
       audit,
@@ -307,6 +322,7 @@ export class WorkspaceRuntime {
       jobs,
       jobQueue,
       chat,
+      proposals,
       scratch,
       onError,
     });
@@ -317,6 +333,8 @@ export class WorkspaceRuntime {
         onError(err);
       }
     }
+    // Reply drafts still in the inbox from before a restart are sent once approved.
+    proposals.start();
     if (opts.paused) await runtime.pause();
     // After the packs, so jobs that need a pack's sandbox provider find it.
     await jobQueue.start({ paused: opts.paused ?? false });
@@ -376,6 +394,7 @@ export class WorkspaceRuntime {
   async close(graceMs = 5000): Promise<void> {
     await this.#reevaluating;
     await this.chat.close().catch((err: unknown) => this.#onError(err));
+    this.#proposals.close();
     // Running agents stop first and their jobs become interrupted (F1 AC2).
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
     await this.packs.close();

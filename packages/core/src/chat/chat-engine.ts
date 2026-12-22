@@ -3,6 +3,8 @@ import { AiDisabledError } from "../ai-switch.ts";
 import type { AuditActor, AuditLog } from "../audit/audit-log.ts";
 import { type Clock, systemClock } from "../clock.ts";
 import { defineTopic, type EventBus, type Topic, type WorkspaceBus } from "../events/bus.ts";
+import { redactSecrets } from "../redact/secrets.ts";
+import { KeyedLock } from "../util/keyed-lock.ts";
 import type { ChatModel, ChatModelEvent, ChatModelMessage } from "./chat-model.ts";
 import {
   type ChatContextSource,
@@ -19,12 +21,15 @@ import {
 import {
   type ChatMessage,
   type ChatMessageInput,
+  type ChatProposal,
   type Conversation,
   type ConversationStore,
   type ConversationSummary,
   MAX_QUESTION_CHARS,
 } from "./conversation-store.ts";
 import { CHAT_SYSTEM_PROMPT } from "./prompt.ts";
+import { type ProposalActions, ProposalNotPossibleError } from "./proposal-actions.ts";
+import { applyProposalEdits, extractProposals, type ProposalEdits } from "./proposals.ts";
 
 /** Earlier messages sent with a question, newest first until this many characters. */
 export const DEFAULT_HISTORY_CHARS = 24_000;
@@ -66,6 +71,29 @@ export class ChatBusyError extends Error {
   }
 }
 
+export class NoSuchProposalError extends Error {
+  constructor(id: string) {
+    super(`no such proposal: ${id}`);
+    this.name = "NoSuchProposalError";
+  }
+}
+
+/** The proposal was already accepted or dismissed. Each one is used at most once. */
+export class ProposalDecidedError extends Error {
+  readonly status: string;
+  constructor(id: string, status: string) {
+    super(`proposal ${id} is already ${status}`);
+    this.name = "ProposalDecidedError";
+    this.status = status;
+  }
+}
+
+export interface ProposalOutcome {
+  proposal: ChatProposal;
+  /** Job proposals: the new job form, filled in. No job exists until the owner submits it. */
+  prefill?: { title: string; instructions: string };
+}
+
 export interface ChatEngineOptions {
   workspaceId: string;
   store: ConversationStore;
@@ -83,6 +111,8 @@ export interface ChatEngineOptions {
   sources?: () => readonly ChatContextSource[];
   contextBudget?: ContextBudget;
   sourceTimeoutMs?: number;
+  /** What accepted proposals may do. Absent: only job proposals (a prefilled form) work. */
+  proposals?: ProposalActions;
   onError?: (err: unknown) => void;
 }
 
@@ -128,6 +158,7 @@ export class ChatEngine {
   readonly #clock: Clock;
   readonly #active = new Map<string, Active>();
   readonly #onError: (err: unknown) => void;
+  readonly #deciding = new KeyedLock();
   #closed = false;
 
   constructor(opts: ChatEngineOptions) {
@@ -171,11 +202,13 @@ export class ChatEngine {
    */
   async ask(input: AskInput): Promise<AskHandle> {
     if (this.#closed) throw new Error("chat engine is closed");
-    const question = input.question.trim();
-    if (question.length === 0) throw new InvalidQuestionError("question is empty");
-    if (question.length > MAX_QUESTION_CHARS) {
+    const typed = input.question.trim();
+    if (typed.length === 0) throw new InvalidQuestionError("question is empty");
+    if (typed.length > MAX_QUESTION_CHARS) {
       throw new InvalidQuestionError(`question is longer than ${MAX_QUESTION_CHARS} characters`);
     }
+    // A pasted secret is never stored or sent (SPEC 9.6).
+    const question = redactSecrets(typed).text;
     if (!this.#o.aiEnabled()) {
       await this.#o.audit.record({
         actor: OWNER,
@@ -260,6 +293,123 @@ export class ChatEngine {
     return null;
   }
 
+  /**
+   * The owner accepts a proposal (F13 AC2): the only way one runs. Notes and
+   * work items are written to the vault, a reply is drafted into the
+   * Approvals inbox, a job proposal returns the job form filled in (and stays
+   * open: nothing exists until the owner submits the form). Each proposal is
+   * used at most once.
+   */
+  async acceptProposal(
+    conversationId: string,
+    messageId: string,
+    proposalId: string,
+    edits: ProposalEdits = {},
+  ): Promise<ProposalOutcome> {
+    return this.#deciding.run(`${conversationId}/${messageId}/${proposalId}`, async () => {
+      const current = await this.#proposal(conversationId, messageId, proposalId);
+      const p = applyProposalEdits(current, edits);
+      const target = `chat:${conversationId}/${messageId}/${proposalId}`;
+      const edited = Object.keys(edits).length > 0;
+      if (p.kind === "job") {
+        await this.#o.audit.record({
+          actor: OWNER,
+          action: "chat.proposal_opened",
+          outcome: "ok",
+          target,
+          data: { kind: p.kind, edited },
+        });
+        return { proposal: current, prefill: { title: p.title, instructions: p.body } };
+      }
+      const actions = this.#o.proposals;
+      let result: { ref: string; view: string };
+      try {
+        if (!actions) throw new ProposalNotPossibleError("proposals are not available here");
+        if (p.kind === "note") {
+          result = await actions.saveNote({ title: p.title, body: p.body });
+        } else if (p.kind === "work-item") {
+          result = await actions.createWorkItem({
+            title: p.title,
+            body: p.body,
+            ...(p.due ? { due: p.due } : {}),
+            ...(p.priority ? { priority: p.priority } : {}),
+          });
+        } else {
+          if (!p.target) throw new ProposalNotPossibleError("the reply has no source to answer");
+          result = await actions.draftReply({
+            text: p.body,
+            title: p.title,
+            target: { kind: p.target.kind, id: p.target.id },
+          });
+        }
+      } catch (err) {
+        await this.#o.audit
+          .record({
+            actor: OWNER,
+            action: "chat.proposal_failed",
+            outcome: err instanceof ProposalNotPossibleError ? "denied" : "error",
+            target,
+            data: { kind: p.kind, error: messageOf(err).slice(0, 500) },
+          })
+          .catch((e: unknown) => this.#onError(e));
+        throw err;
+      }
+      const decided: ChatProposal = {
+        ...p,
+        status: "accepted",
+        decided_at: this.#now(),
+        result: { ref: result.ref.slice(0, 512), view: result.view },
+      };
+      await this.#o.audit.record({
+        actor: OWNER,
+        action: "chat.proposal_accepted",
+        outcome: "ok",
+        target,
+        refs: { outputs: [`${result.view}:${result.ref}`] },
+        data: { kind: p.kind, edited },
+      });
+      await this.#saveProposal(conversationId, messageId, decided);
+      return { proposal: decided };
+    });
+  }
+
+  /** The owner sets a proposal aside. It can no longer be accepted. */
+  async dismissProposal(
+    conversationId: string,
+    messageId: string,
+    proposalId: string,
+  ): Promise<ChatProposal> {
+    return this.#deciding.run(`${conversationId}/${messageId}/${proposalId}`, async () => {
+      const current = await this.#proposal(conversationId, messageId, proposalId);
+      const decided: ChatProposal = { ...current, status: "dismissed", decided_at: this.#now() };
+      await this.#saveProposal(conversationId, messageId, decided);
+      await this.#o.audit.record({
+        actor: OWNER,
+        action: "chat.proposal_dismissed",
+        outcome: "ok",
+        target: `chat:${conversationId}/${messageId}/${proposalId}`,
+        data: { kind: current.kind },
+      });
+      return decided;
+    });
+  }
+
+  async #proposal(conversationId: string, messageId: string, proposalId: string) {
+    const c = await this.#o.store.require(conversationId);
+    const m = c.messages.find((x) => x.id === messageId);
+    const p = m?.role === "assistant" ? m.proposals?.find((x) => x.id === proposalId) : undefined;
+    if (!p) throw new NoSuchProposalError(proposalId);
+    if (p.status !== "open") throw new ProposalDecidedError(proposalId, p.status);
+    return p;
+  }
+
+  async #saveProposal(conversationId: string, messageId: string, p: ChatProposal): Promise<void> {
+    await this.#o.store.updateMessage(conversationId, messageId, (m) => ({
+      ...m,
+      proposals: (m.proposals ?? []).map((x) => (x.id === p.id ? p : x)),
+    }));
+  }
+
   /** Stops an answer. True if one was running. */
   cancel(id: string): boolean {
     const a = this.#active.get(id);
@@ -328,16 +478,29 @@ export class ChatEngine {
     let selected: SelectedContext[] = [];
     let failedSources: string[] = [];
     let sent: ChatMessageInput["sent"];
+    let redacted = 0;
+    const scrub = (text: string) => {
+      const r = redactSecrets(text);
+      redacted += r.count;
+      return r.text;
+    };
     if (!signal.aborted) {
       const gathered = await this.#gather(t.question, t.previous, signal);
-      selected = gathered.selected;
+      // Likely secrets never leave the machine (SPEC 9.6).
+      selected = gathered.selected.map((s) => ({
+        ...s,
+        title: scrub(s.title),
+        text: scrub(s.text),
+      }));
       failedSources = gathered.failed;
     }
+    const outgoing = messages.map((m) => ({ ...m, content: scrub(m.content) }));
     if (!signal.aborted) {
       sent = {
         to: this.#o.model.label,
         model: this.#o.modelName ?? "default",
         history: messages.length - 1,
+        ...(redacted > 0 ? { redacted } : {}),
         sources: selected.map((s) => ({
           ref: s.ref,
           kind: s.kind,
@@ -363,9 +526,10 @@ export class ChatEngine {
           model: sent.model,
           history: sent.history,
           chars:
-            messages.reduce((n, m) => n + m.content.length, 0) +
+            outgoing.reduce((n, m) => n + m.content.length, 0) +
             selected.reduce((n, s) => n + s.text.length + s.title.length, 0),
           sources: selected.length,
+          redacted,
           ...(failedSources.length > 0 ? { failed_sources: failedSources } : {}),
         },
       });
@@ -377,7 +541,7 @@ export class ChatEngine {
       const stream = this.#o.model.complete(
         {
           system: CHAT_SYSTEM_PROMPT,
-          messages,
+          messages: outgoing,
           data: selected.map((s) => ({
             ref: s.ref,
             kind: s.kind,
@@ -419,12 +583,17 @@ export class ChatEngine {
       terminal = { kind: "error", reason: "cancelled", message: "cancelled" };
     }
 
+    // Suggested actions become inert proposals; nothing here runs them (F13 AC2).
+    const extracted = terminal.kind === "done" ? extractProposals(terminal.text, selected) : null;
     const answer: ChatMessageInput =
       terminal.kind === "done"
         ? {
             id: answerId,
             role: "assistant",
-            content: terminal.text,
+            content: extracted?.content ?? terminal.text,
+            ...(extracted && extracted.proposals.length > 0
+              ? { proposals: extracted.proposals }
+              : {}),
             at: this.#now(),
             status: "complete",
             ...(sent ? { sent } : {}),
@@ -465,6 +634,7 @@ export class ChatEngine {
         refs: { outputs: [`chat:${conversationId}/${answerId}`] },
         data: {
           status: saved.status,
+          proposals: saved.proposals?.length ?? 0,
           ...(terminal.kind === "done"
             ? { model: terminal.model, cost_usd: terminal.cost_usd, tokens: terminal.tokens }
             : { reason: terminal.reason }),

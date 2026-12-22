@@ -3,19 +3,26 @@ import {
   type AskHandle,
   ChatBusyError,
   ConversationFullError,
+  InvalidProposalEditError,
   InvalidQuestionError,
   MAX_QUESTION_CHARS,
   NoSuchConversationError,
+  NoSuchProposalError,
+  ProposalDecidedError,
+  ProposalNotPossibleError,
+  proposalEditsSchema,
 } from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { WorkspaceRuntime } from "./workspace-runtime.ts";
 
 const CHAT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const PROPOSAL_ID = /^P\d{1,2}$/;
 
 /** A little over the cap so the engine, not zod, says what was wrong after trimming. */
 const askBody = z.object({ question: z.string().max(MAX_QUESTION_CHARS * 2) }).strict();
 const emptyBody = z.object({}).strict();
+const acceptBody = z.object({ edits: proposalEditsSchema.optional() }).strict();
 const sourceQuery = z.object({ kind: z.string().min(1).max(60), id: z.string().min(1).max(512) });
 
 type ReadBody = <S extends z.ZodType>(
@@ -88,6 +95,28 @@ export function registerChatRoutes(
     }),
   );
 
+  // The owner's click on a proposal (F13 AC2): the only way one runs.
+  api.post("/workspaces/:ws/chats/:id/messages/:mid/proposals/:pid/accept", (c) =>
+    withProposal(c, withWorkspace, async (w, id, mid, pid) => {
+      const body = await readBody(c, acceptBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      return decided(c, async () => {
+        const out = await w.chat.acceptProposal(id, mid, pid, body.value.edits ?? {});
+        return c.json(out);
+      });
+    }),
+  );
+
+  api.post("/workspaces/:ws/chats/:id/messages/:mid/proposals/:pid/dismiss", (c) =>
+    withProposal(c, withWorkspace, async (w, id, mid, pid) => {
+      const body = await readBody(c, emptyBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      return decided(c, async () =>
+        c.json({ proposal: await w.chat.dismissProposal(id, mid, pid) }),
+      );
+    }),
+  );
+
   api.delete("/workspaces/:ws/chats/:id", (c) =>
     withChat(c, withWorkspace, async (w, id) => {
       if (!(await w.chat.delete(id))) return c.json({ error: "unknown_conversation" }, 404);
@@ -121,6 +150,41 @@ async function asked(c: Context, ask: () => Promise<AskHandle>): Promise<Respons
     }
     throw err;
   }
+}
+
+async function decided(c: Context, fn: () => Promise<Response>): Promise<Response> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof NoSuchConversationError || err instanceof NoSuchProposalError) {
+      return c.json({ error: "unknown_proposal" }, 404);
+    }
+    if (err instanceof ProposalDecidedError) {
+      return c.json({ error: "proposal_decided", status: err.status }, 409);
+    }
+    if (err instanceof ProposalNotPossibleError) {
+      return c.json({ error: "proposal_not_possible", detail: err.message }, 409);
+    }
+    if (err instanceof InvalidProposalEditError) {
+      return c.json({ error: "bad_request", detail: err.message }, 400);
+    }
+    throw err;
+  }
+}
+
+async function withProposal(
+  c: Context,
+  withWorkspace: WithWorkspace,
+  fn: (w: WorkspaceRuntime, id: string, messageId: string, proposalId: string) => Promise<Response>,
+): Promise<Response> {
+  return withChat(c, withWorkspace, async (w, id) => {
+    const mid = c.req.param("mid") ?? "";
+    const pid = c.req.param("pid") ?? "";
+    if (!CHAT_ID.test(mid) || !PROPOSAL_ID.test(pid)) {
+      return c.json({ error: "unknown_proposal" }, 404);
+    }
+    return fn(w, id, mid, pid);
+  });
 }
 
 async function withChat(
