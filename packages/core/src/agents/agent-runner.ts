@@ -154,6 +154,10 @@ export function claudeArgs(req: AgentRunRequest): string[] {
     "--permission-mode",
     "acceptEdits",
     "--strict-mcp-config",
+    // No user, project, or local settings: the owner's own allow rules
+    // (for example `Bash(docker *)`) must not reach a sandboxed agent.
+    "--setting-sources",
+    "",
   ];
   if (req.resumeSessionId) args.push("--resume", req.resumeSessionId);
   if (req.model) args.push("--model", req.model);
@@ -176,6 +180,10 @@ const messageLine = z.looseObject({
   subtype: z.string().optional(),
   session_id: z.string().optional(),
   model: z.string().optional(),
+  // A string on some system lines (`permission_denied`); checked per type below.
+  message: z.unknown().optional(),
+});
+const chatLine = z.looseObject({
   message: z
     .looseObject({ content: z.union([z.string(), z.array(contentBlock)]).optional() })
     .optional(),
@@ -298,7 +306,12 @@ export class ClaudeCodeRunner implements AgentRunner {
       if (m.type === "system" && m.subtype === "init") {
         push({ kind: "started", at: at(), session_id: m.session_id ?? "", model: m.model ?? null });
       } else if (m.type === "assistant" || m.type === "user") {
-        const content = m.message?.content;
+        const c = chatLine.safeParse(json);
+        if (!c.success) {
+          push({ kind: "malformed", at: at(), line, truncated: false });
+          return;
+        }
+        const content = c.data.message?.content;
         if (typeof content === "string") {
           if (m.type === "assistant") push({ kind: "text", at: at(), text: content });
           return;

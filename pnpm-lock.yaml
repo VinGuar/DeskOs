@@ -41,6 +41,9 @@ importers:
       '@deskos/os-system':
         specifier: workspace:^
         version: link:../../packages/adapters/os-system
+      '@deskos/pack-swe':
+        specifier: workspace:^
+        version: link:../../packages/pack-swe
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
@@ -60,9 +63,6 @@ importers:
       '@deskos/pack-hello':
         specifier: workspace:^
         version: link:../../packages/pack-hello
-      '@deskos/pack-swe':
-        specifier: workspace:^
-        version: link:../../packages/pack-swe
       '@deskos/testkit':
         specifier: workspace:*
         version: link:../../packages/testkit

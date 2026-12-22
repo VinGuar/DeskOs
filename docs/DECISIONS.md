@@ -383,6 +383,13 @@
 - "Save current layout": `OsAdapter.listWindows` with a `windowList` capability (contract suite updated). `captureLayout` snaps windows to a named zone within 3% and keeps custom fractions otherwise, groups by monitor and zone, opens back to front, and maps desktop d of monitor i to layout monitor d * count + i + 1. The draft is shown for review; nothing is saved until the owner saves it.
 - Not yet: switching workspace to its default mode (F2), a `mode-template` extension point for packs, re-activation without duplicates (F2 AC4, needs real adapters with window lookup).
 
+## 2026-12-22: Fixes from the real-machine checks (M2 exit)
+- `ClaudeCodeRunner` and `ClaudeCodeChatModel` pass `--setting-sources ""`: no user, project, or local Claude settings load. Found when the owner's own allow rules (`Bash(docker compose *)`) let a sandboxed agent run a shell command. Project settings are off too: a repository's `.claude/settings.json` is content the agent works on, not the owner's policy. Login still works (OAuth is not a settings file).
+- The runner accepts a string `message` on non-chat lines (the new `system/permission_denied` line is a `raw` event); assistant and user lines are still checked strictly.
+- pack-swe delivers one job at a time per repository (module-level `KeyedLock` keyed by the resolved, lowercased repository path), so approvals decided together no longer race each other's fast-forward.
+- `apps/daemon/src/main.ts` registers pack-swe in the catalog (moved from dev to runtime dependency) and drops a leading `--` from its arguments (pnpm 9 passes it through).
+- Known, not fixed: when the workspace folder is the repository itself, `.deskos/` shows as untracked in `git status`. Add it to `.gitignore` or `.git/info/exclude`, or keep the workspace folder above the repository. DeskOS looks for `claude` on PATH; this machine has only the copy inside the VS Code extension, so the owner needs the standalone CLI installed.
+
 ## Spec deviations
 - 2026-12-22: F1 "approve (merge or open PR)": M2-T06 ships merge only. Open PR needs the GitHub connector's act tier, so it lands with M4-T01 and M4-T06 as a second delivery mode. See "Approve and delivery (M2-T06)".
 - 2026-12-22: SPEC 1.5 non-goal narrowed to allow Ask (F13), the owner's own-work chat. See the entry above.

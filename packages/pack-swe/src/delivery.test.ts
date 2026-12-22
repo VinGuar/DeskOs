@@ -143,6 +143,39 @@ describe("worktree delivery", () => {
     expect(read(path.join(s.repo, "readme.md"))).toBe("hello from main\n");
   });
 
+  it("deliveries approved together land one after another, none refused (M2 exit demo)", async () => {
+    const s = await setup();
+    const boxes = [s.box];
+    for (const jobId of ["job-2", "job-3"]) {
+      boxes.push(
+        await s.provider.create(
+          {
+            jobId,
+            workspaceId: "ws",
+            target: s.repo,
+            root: path.join(s.workspace, ".deskos", "sandboxes"),
+            allowedRoots: [s.workspace],
+          },
+          signal,
+        ),
+      );
+    }
+    const prepared: Awaited<ReturnType<typeof s.prepare>>[] = [];
+    for (const [i, box] of boxes.entries()) {
+      writeFileSync(path.join(box.path, `file-${i}.md`), `from job ${i}\n`);
+      prepared.push(await s.provider.prepare(box, { mode: MERGE_MODE, message: `job ${i}` }));
+    }
+    const results = await Promise.all(
+      boxes.map((box, i) =>
+        s.provider.deliver(box, { mode: MERGE_MODE, params: prepared[i]?.params ?? {} }),
+      ),
+    );
+    expect(results).toHaveLength(3);
+    for (let i = 0; i < 3; i++) {
+      expect(read(path.join(s.repo, `file-${i}.md`))).toBe(`from job ${i}\n`);
+    }
+  });
+
   it("a conflict leaves the branch and the sandbox as they were", async () => {
     const s = await setup();
     writeFileSync(path.join(s.box.path, "shared.txt"), "one\nTWO from the agent\nthree\n");

@@ -101,6 +101,7 @@ describe("chatArgs", () => {
     expect(flag("--tools")).toBe("");
     expect(flag("--disallowedTools")).toBe("*");
     expect(args).toContain("--strict-mcp-config");
+    expect(flag("--setting-sources")).toBe("");
     expect(args).toContain("--disable-slash-commands");
     expect(args).toContain("--no-session-persistence");
     expect(flag("--permission-mode")).toBe("dontAsk");

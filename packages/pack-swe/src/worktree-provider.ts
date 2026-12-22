@@ -8,6 +8,7 @@ import {
   type DeliveryMode,
   type DeliveryResult,
   isInsideRoots,
+  KeyedLock,
   type PreparedDelivery,
   type RunProcessResult,
   runProcess,
@@ -25,6 +26,14 @@ export const BRANCH_PREFIX = "deskos/";
 
 /** The one delivery mode for now: fast-forward the branch the job started from. */
 export const MERGE_MODE = "merge";
+
+/**
+ * One delivery at a time per repository, across every provider instance.
+ * Two approvals decided together would otherwise both read the target, and
+ * the second fast-forward fails because the first moved it (seen in the
+ * M2 exit demo, 2026-12-22).
+ */
+const deliveries = new KeyedLock();
 
 /** Identity for DeskOS's own commit when the user has none configured. */
 const FALLBACK_IDENTITY = ["-c", "user.name=DeskOS", "-c", "user.email=deskos@localhost"];
@@ -159,6 +168,14 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     opts: { mode: string; params: Readonly<Record<string, string>> },
   ): Promise<DeliveryResult> {
     if (opts.mode !== MERGE_MODE) throw new Error(`unknown delivery mode: ${opts.mode}`);
+    const repo = meta(sandbox, "repo");
+    return deliveries.run(path.resolve(repo).toLowerCase(), () => this.#deliver(sandbox, opts));
+  }
+
+  async #deliver(
+    sandbox: Sandbox,
+    opts: { mode: string; params: Readonly<Record<string, string>> },
+  ): Promise<DeliveryResult> {
     const { head, into } = opts.params;
     if (!head || !/^[0-9a-f]{40,64}$/.test(head)) throw new WorkChangedError("no commit named");
     if (into !== meta(sandbox, "into")) throw new WorkChangedError("a different target");

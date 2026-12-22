@@ -4,13 +4,17 @@ import { parseArgs } from "node:util";
 import { PackCatalog } from "@deskos/core";
 import { OsKeychain } from "@deskos/keychain";
 import { createSystemOsAdapter } from "@deskos/os-system";
+import { swePack } from "@deskos/pack-swe";
 import { Daemon, DEFAULT_PORT } from "./daemon.ts";
 
 /** The web UI build, if `pnpm build` has run. */
 const WEB_DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
 
 async function main(): Promise<void> {
+  // pnpm 9 passes the `--` in `pnpm start -- --port 0` through to the script.
+  const argv = process.argv.slice(2);
   const { values } = parseArgs({
+    args: argv[0] === "--" ? argv.slice(1) : argv,
     options: { port: { type: "string" } },
     strict: true,
   });
@@ -25,8 +29,8 @@ async function main(): Promise<void> {
     keychain: new OsKeychain(
       process.env.DESKOS_KEYCHAIN_SERVICE ? { service: process.env.DESKOS_KEYCHAIN_SERVICE } : {},
     ),
-    // Packs are added to the catalog as they ship (pack-swe in M2).
-    catalog: new PackCatalog(),
+    // Packs a workspace may enable by id in config.json (`"packs": ["swe"]`).
+    catalog: new PackCatalog([swePack]),
     port,
     ...(existsSync(WEB_DIST) ? { staticDir: WEB_DIST } : {}),
     onError: (err) => console.error("deskos:", err instanceof Error ? err.message : err),

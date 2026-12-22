@@ -57,7 +57,7 @@ async function run(
 describe("claudeArgs", () => {
   it("uses print mode, stream-json, acceptEdits, strict MCP, and the sandbox rules", () => {
     const args = claudeArgs({ cwd: "x", prompt: "p" });
-    expect(args.slice(0, 7)).toEqual([
+    expect(args.slice(0, 9)).toEqual([
       "-p",
       "--output-format",
       "stream-json",
@@ -65,6 +65,9 @@ describe("claudeArgs", () => {
       "--permission-mode",
       "acceptEdits",
       "--strict-mcp-config",
+      // The owner's own Claude settings (allow rules) never reach an agent.
+      "--setting-sources",
+      "",
     ]);
     expect(args).toContain(SANDBOX_RULES);
     expect(args[args.indexOf("--disallowedTools") + 1]).toBe("WebFetch,WebSearch");
@@ -271,6 +274,39 @@ describe("ClaudeCodeRunner with the fake claude binary", () => {
       ],
     });
     expect(events.filter((e) => e.kind === "raw")).toHaveLength(2);
+  });
+
+  it("the real CLI's permission_denied line (message is a string) is raw, not malformed", async () => {
+    // Shape recorded from Claude Code 2.1.355 on 2026-12-22.
+    const { events } = await run({
+      steps: [
+        {
+          emit: {
+            type: "system",
+            subtype: "permission_denied",
+            tool_name: "Bash",
+            tool_use_id: "toolu_1",
+            decision_reason_type: "other",
+            decision_reason: "This command requires approval",
+            message: "This command requires approval",
+            session_id: "s",
+          },
+        },
+        ...fakeClaudeScenarios.success().steps,
+      ],
+    });
+    expect(events.filter((e) => e.kind === "malformed")).toEqual([]);
+    expect(events.filter((e) => e.kind === "raw")).toHaveLength(1);
+  });
+
+  it("an assistant line whose message is not an object is still malformed", async () => {
+    const { events } = await run({
+      steps: [
+        { emit: { type: "assistant", message: "oops" } },
+        ...fakeClaudeScenarios.success().steps,
+      ],
+    });
+    expect(events.filter((e) => e.kind === "malformed")).toHaveLength(1);
   });
 
   it("a program that cannot start ends as crashed", async () => {

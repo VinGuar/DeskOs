@@ -91,6 +91,10 @@
 
 ## Session log (newest first)
 
+### 2026-12-22 session 7 (real-machine checks)
+- Did: at the owner's request, ran the M2 and M2b real-machine checks and the M2 exit demo on this Windows machine (throwaway Node project, three haiku jobs, under 2 cents). Fixed four problems they found: agents inherited the owner's Claude allow rules (now `--setting-sources ""`), `system/permission_denied` lines parsed as malformed, approvals decided together raced each other's delivery (now one per repository), and the real daemon could not load pack-swe or take `-- --port`.
+- Verified by: TESTING.md checklist items with results; regression tests for each fix; `pnpm check`.
+
 ### 2026-12-22 session 7 (continued)
 - Did: M2b-T04 Ask UI, M2b-T05 job chat, M2b-T06 grounding evals (`packages/evals`, `pnpm eval`) and the F13 AC e2e. M3-T01 layout resolver with fast-check properties. M3-T05 `@deskos/os-contract` suite, run on the fake and system adapters. M3-T06 part 1: `listWindows` on the adapter, `activateMode`, `captureLayout`, `ModeStore`, daemon `DeskModes` (hotkeys across workspaces, audit, `mode.activated`) and mode routes; part 2: client methods. The UI is not built yet.
 - Verified by: `pnpm check` green before each commit; daemon, core, and adapter suites (924 tests) after M3-T06 part 1. CI run 51173384579 on `ab64482`: five jobs green, macOS cancelled.

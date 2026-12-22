@@ -41,6 +41,8 @@ export function chatArgs(req: Pick<ChatModelRequest, "model">, systemPromptFile:
     "--disallowedTools",
     "*",
     "--strict-mcp-config",
+    "--setting-sources",
+    "",
     "--disable-slash-commands",
     "--no-session-persistence",
     "--permission-mode",
