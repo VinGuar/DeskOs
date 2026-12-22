@@ -1,7 +1,7 @@
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 import type { z } from "zod";
-import { type AtomicWriteOptions, errorCode, writeFileAtomic } from "./atomic.ts";
+import { type AtomicWriteOptions, errorCode, readFileGuarded, writeFileAtomic } from "./atomic.ts";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -40,7 +40,7 @@ export class JsonStore<S extends z.ZodType> {
     const file = this.#file(id);
     let text: string;
     try {
-      text = await fsp.readFile(file, "utf8");
+      text = await readFileGuarded(file);
     } catch (err) {
       if (errorCode(err) === "ENOENT") return undefined;
       throw err;

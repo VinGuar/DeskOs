@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@deskos/pack-hello": "workspace:^",
+    "@deskos/pack-swe": "workspace:^",
     "@deskos/testkit": "workspace:*",
     "@types/ws": "^8.18.2"
   }

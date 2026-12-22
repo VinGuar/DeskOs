@@ -27,8 +27,97 @@ export interface AtomicWriteOptions {
   retryDelaysMs?: readonly number[];
 }
 
-const DEFAULT_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320] as const;
+/**
+ * About 3 s in total. On Windows a reader that has the target open (an index
+ * scan, a UI request reading a record) makes rename fail until it closes.
+ */
+const DEFAULT_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320, 500, 1000, 1000] as const;
 const RETRYABLE = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+/**
+ * Keeps this process's own reads of a file and renames over it apart. On
+ * Windows, replacing a file fails while any handle to it is open, so a UI
+ * polling a record could otherwise make the write that changes it fail.
+ * Readers share; a rename waits for them and holds new readers back until it
+ * is done, so steady reads cannot starve a write. Other processes are covered
+ * by the rename retries only.
+ */
+export class PathGate {
+  readonly #state = new Map<
+    string,
+    { readers: number; writing: Promise<void> | null; drained: (() => void)[] }
+  >();
+
+  async read<T>(file: string, fn: () => Promise<T>): Promise<T> {
+    const key = gateKey(file);
+    let s = this.#entry(key);
+    while (s.writing) {
+      await s.writing;
+      s = this.#entry(key);
+    }
+    s.readers++;
+    try {
+      return await fn();
+    } finally {
+      s.readers--;
+      if (s.readers === 0) for (const done of s.drained.splice(0)) done();
+      this.#tidy(key, s);
+    }
+  }
+
+  async write<T>(file: string, fn: () => Promise<T>): Promise<T> {
+    const key = gateKey(file);
+    let s = this.#entry(key);
+    while (s.writing) {
+      await s.writing;
+      s = this.#entry(key);
+    }
+    let release!: () => void;
+    s.writing = new Promise<void>((r) => {
+      release = r;
+    });
+    try {
+      while (s.readers > 0) await new Promise<void>((r) => s.drained.push(r));
+      return await fn();
+    } finally {
+      s.writing = null;
+      release();
+      this.#tidy(key, s);
+    }
+  }
+
+  /** Paths with readers or a writer in flight. For tests. */
+  get size(): number {
+    return this.#state.size;
+  }
+
+  #entry(key: string) {
+    let s = this.#state.get(key);
+    if (!s) {
+      s = { readers: 0, writing: null, drained: [] };
+      this.#state.set(key, s);
+    }
+    return s;
+  }
+
+  #tidy(key: string, s: { readers: number; writing: Promise<void> | null }): void {
+    if (s.readers === 0 && s.writing === null && this.#state.get(key) === s)
+      this.#state.delete(key);
+  }
+}
+
+function gateKey(file: string): string {
+  const abs = path.resolve(file);
+  return process.platform === "win32" || process.platform === "darwin" ? abs.toLowerCase() : abs;
+}
+
+/** The process-wide gate `writeFileAtomic` and `readFileGuarded` share. */
+export const pathGate = new PathGate();
+
+/** Reads a file without overlapping this process's atomic renames over it. */
+export function readFileGuarded(file: string): Promise<string> {
+  return pathGate.read(file, () => fsp.readFile(file, "utf8"));
+}
 
 /**
  * Write a file so readers see either the old content or the new content, never
@@ -52,7 +141,7 @@ export async function writeFileAtomic(
     await fs.writeFile(temp, data);
     for (let attempt = 0; ; attempt++) {
       try {
-        await fs.rename(temp, target);
+        await pathGate.write(target, () => fs.rename(temp, target));
         return;
       } catch (err) {
         const delay = delays[attempt];

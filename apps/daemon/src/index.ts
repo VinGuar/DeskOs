@@ -12,6 +12,7 @@ export {
 export { type Automation, DaemonServer, type DaemonServerOptions } from "./server.ts";
 export {
   OWNER,
+  SCRATCH_PROVIDER_ID,
   WORKSPACE_TYPES,
   type WorkspaceConfig,
   type WorkspaceConfigInput,

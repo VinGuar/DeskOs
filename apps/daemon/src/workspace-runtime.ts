@@ -1,14 +1,17 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
+  type AgentRunner,
   type Approval,
   ApprovalGate,
   type ApprovalInbox,
   type AuditActor,
   AuditLog,
+  ClaudeCodeRunner,
   type Clock,
   ConnectorHost,
   type EventBus,
+  JobManager,
   JobRepository,
   type Keychain,
   loadIndex,
@@ -19,8 +22,11 @@ import {
   type PendingAction,
   type Rejection,
   registerCoreNoteTypes,
+  type SandboxProvider,
   Scheduler,
+  ScratchSandboxProvider,
   SecretStore,
+  sandboxProviderPoint,
   saveIndexSnapshot,
   Vault,
 } from "@deskos/core";
@@ -46,6 +52,9 @@ export const workspaceConfigSchema = z.object({
 export type WorkspaceConfig = z.output<typeof workspaceConfigSchema>;
 export type WorkspaceConfigInput = z.input<typeof workspaceConfigSchema>;
 
+/** Extension id of the sandbox provider core ships (an empty folder per job). */
+export const SCRATCH_PROVIDER_ID = "core.scratch";
+
 /** The one human who decides approvals on a local install. */
 export const OWNER: AuditActor = Object.freeze({ type: "user", id: "owner" });
 
@@ -55,6 +64,10 @@ export interface WorkspaceRuntimeOptions {
   keychain: Keychain;
   bus: EventBus;
   clock?: Clock;
+  /** Runs agents for jobs. Default: the Claude Code CLI on PATH. */
+  agentRunner?: AgentRunner;
+  /** Open with the kill switch on: no job starts until resume. */
+  paused?: boolean;
   onError?: (err: unknown) => void;
 }
 
@@ -76,6 +89,8 @@ export class WorkspaceRuntime {
   /** Search over this workspace's notes only. */
   readonly index: NoteIndex;
   readonly jobs: JobRepository;
+  /** Runs this workspace's jobs (F1): queue, sandboxes, agents, limits, recovery. */
+  readonly jobQueue: JobManager;
   readonly #inbox: ApprovalInbox;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
@@ -93,6 +108,7 @@ export class WorkspaceRuntime {
     vault: Vault;
     index: NoteIndex;
     jobs: JobRepository;
+    jobQueue: JobManager;
     onError: (err: unknown) => void;
   }) {
     this.config = Object.freeze(parts.config);
@@ -107,6 +123,7 @@ export class WorkspaceRuntime {
     this.vault = parts.vault;
     this.index = parts.index;
     this.jobs = parts.jobs;
+    this.jobQueue = parts.jobQueue;
     this.#onError = parts.onError;
   }
 
@@ -178,6 +195,22 @@ export class WorkspaceRuntime {
       onError,
       ...withClock,
     });
+    const scratch = new ScratchSandboxProvider(withClock);
+    const providers = (id: string): SandboxProvider | undefined =>
+      id === SCRATCH_PROVIDER_ID ? scratch : packs.contribution(sandboxProviderPoint, id)?.value;
+    const jobQueue = new JobManager({
+      workspaceId,
+      internalDir,
+      workspaceRoot: config.path,
+      jobs,
+      audit,
+      approvals,
+      runner: opts.agentRunner ?? new ClaudeCodeRunner(withClock),
+      providers,
+      bus: opts.bus,
+      onError,
+      ...withClock,
+    });
     runtime = new WorkspaceRuntime({
       config,
       audit,
@@ -191,6 +224,7 @@ export class WorkspaceRuntime {
       vault,
       index,
       jobs,
+      jobQueue,
       onError,
     });
     for (const id of config.packs) {
@@ -200,6 +234,9 @@ export class WorkspaceRuntime {
         onError(err);
       }
     }
+    if (opts.paused) await runtime.pause();
+    // After the packs, so jobs that need a pack's sandbox provider find it.
+    await jobQueue.start({ paused: opts.paused ?? false });
     return runtime;
   }
 
@@ -215,15 +252,18 @@ export class WorkspaceRuntime {
     return this.#inbox.reject(pendingId, { by: OWNER, ...(note === undefined ? {} : { note }) });
   }
 
-  /** Kill switch for this workspace: blocks acts and stops scheduled work. */
+  /** Kill switch for this workspace: blocks acts, stops scheduled work, stops agents. */
   async pause(): Promise<void> {
     this.approvals.pause();
     await this.scheduler.pause();
+    await this.jobQueue.pause();
   }
 
+  /** Interrupted jobs stay interrupted; the owner resumes each one. */
   resume(): void {
     this.approvals.resume();
     this.scheduler.resume();
+    this.jobQueue.unpause();
   }
 
   get paused(): boolean {
@@ -237,6 +277,8 @@ export class WorkspaceRuntime {
 
   async close(graceMs = 5000): Promise<void> {
     await this.#reevaluating;
+    // Running agents stop first and their jobs become interrupted (F1 AC2).
+    await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
     await this.packs.close();
     await this.scheduler.stop(graceMs);
     this.approvals.close();

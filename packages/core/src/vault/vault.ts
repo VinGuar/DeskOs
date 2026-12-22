@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 import { type Clock, systemClock } from "../clock.ts";
-import { type AtomicWriteOptions, errorCode, writeFileAtomic } from "../storage/atomic.ts";
+import {
+  type AtomicWriteOptions,
+  errorCode,
+  readFileGuarded,
+  writeFileAtomic,
+} from "../storage/atomic.ts";
 import { FrontmatterError, parseNote, serializeNote } from "./frontmatter.ts";
 import { noteFileName, randomShortId } from "./naming.ts";
 import { type BaseNoteFrontmatter, NoteSchemaRegistry } from "./schema.ts";
@@ -85,7 +90,7 @@ export class Vault {
 
   async read(notePath: string): Promise<NoteReadResult> {
     const rel = normalizeNotePath(notePath);
-    const text = await fsp.readFile(await this.#guarded(rel), "utf8");
+    const text = await readFileGuarded(await this.#guarded(rel));
     let parsed: ReturnType<typeof parseNote>;
     try {
       parsed = parseNote(text);

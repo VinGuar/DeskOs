@@ -30,6 +30,16 @@ export const JOB_STATES = [
 ] as const;
 export type JobState = (typeof JOB_STATES)[number];
 
+/** Limits a job can hit (F1). `max_turns` comes from the agent CLI, not the job's budget. */
+export const JOB_LIMITS = [
+  "max_wall_ms",
+  "max_cost_usd",
+  "max_tokens",
+  "max_files_changed",
+  "max_turns",
+] as const;
+export type JobLimit = (typeof JOB_LIMITS)[number];
+
 export const jobBudgetSchema = z.object({
   max_wall_ms: z.number().int().positive().optional(),
   max_cost_usd: z.number().positive().optional(),
@@ -58,6 +68,40 @@ export const jobSchema = z.looseObject({
   budget: jobBudgetSchema.default({}),
   sandbox: sandboxRecordSchema.optional(),
   error: z.string().optional(),
+  /** Extension id of the sandbox provider, for example `core.scratch`. */
+  provider: z.string().min(1).optional(),
+  /** Agent session to resume on the next run. */
+  session_id: z.string().min(1).optional(),
+  /** Prompt for the next run, when it is not the instructions (continue, request changes). */
+  next_prompt: z.string().optional(),
+  /** Summary of the most recent agent run. */
+  last_run: z
+    .object({
+      outcome: z.string(),
+      finished_at: z.iso.datetime({ offset: true }),
+      cost_usd: z.number().nullable(),
+      turns: z.number().nullable(),
+      result: z.string().nullable(),
+      errors: z.array(z.string()),
+    })
+    .optional(),
+  cost_total_usd: z.number().nonnegative().default(0),
+  /** Input plus output tokens over every run, as the agent reported them. */
+  tokens_total: z.number().int().nonnegative().default(0),
+  /** Files changed in the sandbox at the end of the last run. */
+  changes: z
+    .object({ files: z.number().int(), additions: z.number().int(), deletions: z.number().int() })
+    .optional(),
+  /** A limit was hit; waiting for the owner to allow more. */
+  limit_hit: z
+    .object({
+      limit: z.enum(JOB_LIMITS),
+      used: z.number().nullable(),
+      allowed: z.number().nullable(),
+    })
+    .optional(),
+  /** Pending approval request for continuing past a limit. */
+  pending_approval: z.string().optional(),
 });
 export type Job = z.output<typeof jobSchema>;
 
@@ -69,9 +113,13 @@ export interface CreateJobInput {
   target?: string;
   model?: string;
   budget?: z.input<typeof jobBudgetSchema>;
+  provider?: string;
 }
 
-export type JobPatch = Partial<Omit<Job, "id" | "workspace_id" | "created_at" | "updated_at">>;
+/** Fields to change. `undefined` clears an optional field. */
+export type JobPatch = {
+  [K in keyof Omit<Job, "id" | "workspace_id" | "created_at" | "updated_at">]?: Job[K] | undefined;
+};
 
 export class WorkspaceMismatchError extends Error {
   constructor(id: string, expected: string, actual: string) {
@@ -135,10 +183,24 @@ export class JobRepository {
     });
   }
 
-  async list(filter: { state?: JobState } = {}): Promise<Job[]> {
+  /**
+   * Oldest first. A record that cannot be read (corrupt, another workspace's)
+   * throws, unless `onInvalid` is given: then it is reported and skipped.
+   */
+  async list(
+    filter: { state?: JobState } = {},
+    onInvalid?: (id: string, err: unknown) => void,
+  ): Promise<Job[]> {
     const jobs: Job[] = [];
     for (const id of await this.#store.ids()) {
-      const job = await this.get(id);
+      let job: Job | undefined;
+      try {
+        job = await this.get(id);
+      } catch (err) {
+        if (!onInvalid) throw err;
+        onInvalid(id, err);
+        continue;
+      }
       if (job && (filter.state === undefined || job.state === filter.state)) jobs.push(job);
     }
     return jobs.sort((a, b) =>

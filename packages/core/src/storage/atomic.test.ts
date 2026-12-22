@@ -2,7 +2,14 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AtomicFs, nodeAtomicFs, writeFileAtomic } from "./atomic.ts";
+import {
+  type AtomicFs,
+  nodeAtomicFs,
+  PathGate,
+  pathGate,
+  readFileGuarded,
+  writeFileAtomic,
+} from "./atomic.ts";
 
 let cleanup: () => void = () => {};
 afterEach(() => cleanup());
@@ -119,5 +126,138 @@ describe("writeFileAtomic", () => {
       writeFileAtomic(path.join(dir, "x.md"), "y", { fs: broken, retryDelaysMs: [0, 0] }),
     ).rejects.toThrow("ENOENT");
     expect(calls).toBe(1);
+  });
+});
+
+describe("PathGate", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  it("lets readers share and makes a rename wait for them", async () => {
+    const gate = new PathGate();
+    const order: string[] = [];
+    const r1 = deferred();
+    const r2 = deferred();
+    const a = gate.read("f", async () => {
+      order.push("read 1 start");
+      await r1.promise;
+      order.push("read 1 end");
+    });
+    const b = gate.read("f", async () => {
+      order.push("read 2 start");
+      await r2.promise;
+      order.push("read 2 end");
+    });
+    const w = gate.write("f", async () => {
+      order.push("write");
+    });
+    await tick();
+    expect(order).toEqual(["read 1 start", "read 2 start"]);
+    r1.resolve();
+    await tick();
+    expect(order).not.toContain("write");
+    r2.resolve();
+    await Promise.all([a, b, w]);
+    expect(order.at(-1)).toBe("write");
+    expect(gate.size).toBe(0);
+  });
+
+  it("holds new readers back while a rename waits, so reads cannot starve it", async () => {
+    const gate = new PathGate();
+    const order: string[] = [];
+    const first = deferred();
+    const a = gate.read("f", async () => {
+      await first.promise;
+      order.push("old reader");
+    });
+    const w = gate.write("f", async () => {
+      order.push("write");
+    });
+    await tick();
+    const late = gate.read("f", async () => {
+      order.push("late reader");
+    });
+    await tick();
+    expect(order).toEqual([]);
+    first.resolve();
+    await Promise.all([a, w, late]);
+    expect(order).toEqual(["old reader", "write", "late reader"]);
+  });
+
+  it("runs writes to one path one at a time and other paths freely", async () => {
+    const gate = new PathGate();
+    const hold = deferred();
+    const order: string[] = [];
+    const w1 = gate.write("f", async () => {
+      await hold.promise;
+      order.push("w1");
+    });
+    const w2 = gate.write("f", async () => {
+      order.push("w2");
+    });
+    const other = gate.read("g", async () => {
+      order.push("g");
+    });
+    await other;
+    expect(order).toEqual(["g"]);
+    hold.resolve();
+    await Promise.all([w1, w2]);
+    expect(order).toEqual(["g", "w1", "w2"]);
+  });
+
+  it("releases the path when the work throws", async () => {
+    const gate = new PathGate();
+    await expect(
+      gate.write("f", async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    await expect(
+      gate.read("f", async () => {
+        throw new Error("bang");
+      }),
+    ).rejects.toThrow("bang");
+    expect(gate.size).toBe(0);
+    expect(await gate.read("f", async () => 1)).toBe(1);
+  });
+
+  it("treats differently cased paths as one file where the file system does", async () => {
+    if (process.platform === "linux") return;
+    const gate = new PathGate();
+    const hold = deferred();
+    let wrote = false;
+    const r = gate.read("C:/Data/F.json", () => hold.promise);
+    const w = gate.write("c:/data/f.json", async () => {
+      wrote = true;
+    });
+    await tick();
+    expect(wrote).toBe(false);
+    hold.resolve();
+    await Promise.all([r, w]);
+    expect(wrote).toBe(true);
+  });
+
+  it("steady guarded reads never make an atomic write fail", async () => {
+    const dir = temp();
+    const file = path.join(dir, "record.json");
+    await writeFileAtomic(file, "0");
+    let stop = false;
+    const readers = Array.from({ length: 4 }, async () => {
+      while (!stop) {
+        await readFileGuarded(file);
+      }
+    });
+    // No retries: without the gate, Windows fails these renames under reads.
+    for (let i = 1; i <= 40; i++) await writeFileAtomic(file, String(i), { retryDelaysMs: [] });
+    stop = true;
+    await Promise.all(readers);
+    expect(readFileSync(file, "utf8")).toBe("40");
+    expect(pathGate.size).toBe(0);
   });
 });

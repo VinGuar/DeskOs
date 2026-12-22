@@ -181,6 +181,8 @@ export interface ClaudeCodeRunnerOptions {
   prefixArgs?: readonly string[];
   /** Environment the allowlist reads from. Default: this process's. */
   baseEnv?: Readonly<Record<string, string | undefined>>;
+  /** Variables every run gets on top of the allowlist (before the request's own). */
+  env?: Readonly<Record<string, string>>;
   clock?: Clock;
 }
 
@@ -189,12 +191,14 @@ export class ClaudeCodeRunner implements AgentRunner {
   readonly #command: string;
   readonly #prefix: readonly string[];
   readonly #baseEnv: Readonly<Record<string, string | undefined>>;
+  readonly #env: Readonly<Record<string, string>>;
   readonly #clock: Clock;
 
   constructor(opts: ClaudeCodeRunnerOptions = {}) {
     this.#command = opts.command ?? "claude";
     this.#prefix = opts.prefixArgs ?? [];
     this.#baseEnv = opts.baseEnv ?? process.env;
+    this.#env = opts.env ?? {};
     this.#clock = opts.clock ?? systemClock;
   }
 
@@ -220,7 +224,7 @@ export class ClaudeCodeRunner implements AgentRunner {
     try {
       child = spawn(this.#command, [...this.#prefix, ...claudeArgs(req)], {
         cwd: req.cwd,
-        env: agentEnv(this.#baseEnv, req.env),
+        env: agentEnv(this.#baseEnv, { ...this.#env, ...req.env }),
         shell: false,
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],

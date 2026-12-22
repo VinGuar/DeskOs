@@ -92,8 +92,10 @@ export {
 } from "./connectors/connector-host.ts";
 export {
   type CreateJobInput,
+  JOB_LIMITS,
   JOB_STATES,
   type Job,
+  type JobLimit,
   type JobPatch,
   JobRepository,
   type JobState,
@@ -140,6 +142,23 @@ export {
   type Topic,
   WorkspaceBus,
 } from "./events/bus.ts";
+export {
+  CONTINUE_PROMPT,
+  DEFAULT_JOB_CONCURRENCY,
+  type JobLogEntry,
+  JobManager,
+  type JobManagerOptions,
+  jobStateTopic,
+  MIN_RUN_BUDGET_USD,
+  raise as raiseJobLimit,
+} from "./jobs/job-manager.ts";
+export {
+  assertTransition,
+  canTransition,
+  FINAL_JOB_STATES,
+  IllegalTransitionError,
+  JOB_TRANSITIONS,
+} from "./jobs/job-states.ts";
 export {
   type Disposable,
   failed,

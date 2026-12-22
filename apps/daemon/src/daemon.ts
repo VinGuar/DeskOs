@@ -1,6 +1,7 @@
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import {
+  type AgentRunner,
   type Clock,
   EventBus,
   errorCode,
@@ -32,6 +33,8 @@ export interface DaemonOptions {
   clock?: Clock;
   /** Built web UI to serve at `/`. */
   staticDir?: string;
+  /** Runs agents for every workspace's jobs. Default: the Claude Code CLI on PATH. */
+  agentRunner?: AgentRunner;
   onError?: (err: unknown) => void;
 }
 
@@ -122,6 +125,7 @@ export class Daemon {
             bus,
             onError,
             ...(opts.clock ? { clock: opts.clock } : {}),
+            ...(opts.agentRunner ? { agentRunner: opts.agentRunner } : {}),
           }),
         );
       } catch (err) {

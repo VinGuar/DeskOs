@@ -19,6 +19,8 @@ export default defineConfig({
         "apps/daemon/src/main.ts",
         "apps/web/src/main.tsx",
         "packages/testkit/src/fake-claude/bin.mjs",
+        // Child processes for real-process tests; they run outside the coverage hook.
+        "**/*.fixture.ts",
       ],
       // SPEC 10.2 floors. CI runs coverage on ubuntu. Safety-critical modules
       // also get mutation testing (pnpm test:mutation, thresholds in TESTING.md).

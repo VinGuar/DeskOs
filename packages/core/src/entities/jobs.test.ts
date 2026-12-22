@@ -33,6 +33,8 @@ describe("JobRepository", () => {
       instructions: "Do it",
       state: "queued",
       budget: {},
+      cost_total_usd: 0,
+      tokens_total: 0,
     });
     const onDisk = JSON.parse(readFileSync(path.join(internalDir, "jobs", "job-1.json"), "utf8"));
     expect(onDisk).toEqual(job);
@@ -101,6 +103,15 @@ describe("JobRepository", () => {
     );
     await expect(jobs.get("job-9")).rejects.toBeInstanceOf(WorkspaceMismatchError);
     await expect(jobs.list()).rejects.toBeInstanceOf(WorkspaceMismatchError);
+    // With onInvalid the bad record is reported and the rest are listed.
+    const mine = await jobs.create({ title: "mine", instructions: "", source: "user" });
+    const skipped: string[] = [];
+    const listed = await jobs.list({}, (id, err) => {
+      expect(err).toBeInstanceOf(WorkspaceMismatchError);
+      skipped.push(id);
+    });
+    expect(listed.map((j) => j.id)).toEqual([mine.id]);
+    expect(skipped).toEqual(["job-9"]);
   });
 
   it("removes", async () => {
