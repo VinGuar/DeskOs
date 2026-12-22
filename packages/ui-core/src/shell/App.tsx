@@ -8,6 +8,7 @@ import {
   type JobAction,
   type JobLogEntryView,
   type JobView,
+  jobLogEntrySchema,
   type NewJobInput,
   type NoteView,
   type PanelView,
@@ -330,6 +331,19 @@ export function App(props: AppProps): ReactNode {
       if (event.topic.startsWith("approval.")) void loadPending(current);
       if (event.topic.startsWith("pack.")) void loadPanels(current);
       if (event.topic.startsWith("automation.")) void client.automation().then(setPaused, fail);
+      if (event.topic === "job.log") {
+        // The open job's transcript follows along; nothing else reloads per entry.
+        const p = event.payload as { job_id?: unknown; entry?: unknown } | undefined;
+        const entry = jobLogEntrySchema.safeParse(p?.entry);
+        if (!entry.success || openJob.current === null || p?.job_id !== openJob.current) return;
+        const id = p.job_id;
+        setReview((r) =>
+          r && r.job.id === id
+            ? { ...r, log: [...r.log, entry.data].slice(-LOG_LIMIT), logTotal: r.logTotal + 1 }
+            : r,
+        );
+        return;
+      }
       if (event.topic.startsWith("job.")) {
         void loadJobs(current);
         const id = (event.payload as { job_id?: unknown } | undefined)?.job_id;

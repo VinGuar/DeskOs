@@ -253,6 +253,7 @@ export {
   type JobLogEntry,
   JobManager,
   type JobManagerOptions,
+  jobLogTopic,
   jobStateTopic,
   jobUpdatedTopic,
   MIN_RUN_BUDGET_USD,

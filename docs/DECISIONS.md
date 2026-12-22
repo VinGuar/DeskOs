@@ -346,6 +346,14 @@
 - Delete asks once more inline ("Delete for good"). Conversation titles and source text are the owner's own data, rendered escaped.
 - Alternatives: separate state for view and panel (two copies drift); markdown rendering (needs a sanitizer and more surface; later if wanted); a modal panel (hides the view the spec says stays usable); a second WebSocket per feature (more sockets, same daemon rule).
 
+## 2026-12-22: Job chat (M2b-T05)
+- `JobManager` now publishes `job.log` (`{ job_id, entry }`) for every entry it appends to a job's log: agent events, runner errors, test steps. One private `#appendLog` does write then publish; a failed write is reported and not published. Dispatch is synchronous, so events keep log order. The entry is untrusted agent output, shown as text only.
+- `requestChanges` logs the owner's feedback as `{ kind: "feedback", text }` before the agent resumes, so the transcript shows the owner's turn and the log alone tells the whole conversation. Initial instructions come from the job record, not the log.
+- UI (`packages/ui-core/src/shell/job-chat.tsx`): a Transcript section on the review screen. `transcriptItems` maps the log to owner turns (instructions, feedback), agent messages (cut at 20 000 characters), steps (tool use, failed tools, denials as warnings, stderr muted, test results, unreadable output and runner errors as errors) and run markers (started, stopped with cost). Successful tool results and raw output are left out of the transcript; the Event log below still shows everything. The reply box (request changes, same label and button as before) and Stop (cancel, says it deletes the work) moved from the Actions card into the transcript; Actions keeps resume, discard, reject. Reply only in review, Stop only in queued, starting, running, needs input, same as the state table.
+- Live: the shell appends `job.log` entries to the open review without refetching; nothing else reloads per entry (`job.*` still reloads on `job.state` and `job.updated`). A full reload on those replaces the list, so an entry that races a reload is at worst shown once more or briefly missing until the next state change.
+- e2e: the harness agent pauses 3 s after its message, so a test sees the agent's message in the transcript while the job is still Running, then stops it.
+- Alternatives: a separate per-job WebSocket stream (more moving parts, same bus); polling the log (heavy for chatty agents and races the atomic rename on Windows); sending only a counter in the event (needs a refetch per entry).
+
 ## Spec deviations
 - 2026-12-22: F1 "approve (merge or open PR)": M2-T06 ships merge only. Open PR needs the GitHub connector's act tier, so it lands with M4-T01 and M4-T06 as a second delivery mode. See "Approve and delivery (M2-T06)".
 - 2026-12-22: SPEC 1.5 non-goal narrowed to allow Ask (F13), the owner's own-work chat. See the entry above.

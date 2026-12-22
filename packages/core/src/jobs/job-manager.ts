@@ -68,6 +68,16 @@ export const jobStateTopic = defineTopic(
 const logEntrySchema = z.looseObject({ kind: z.string(), at: z.string() });
 export type JobLogEntry = z.output<typeof logEntrySchema>;
 
+/**
+ * An entry was added to a job's log: an agent event, a test step, or the
+ * owner's feedback (`kind: "feedback"`). Carries the entry so a transcript
+ * can follow the job live (F13 job chat). Agent output in it is untrusted.
+ */
+export const jobLogTopic = defineTopic(
+  "job.log",
+  z.object({ job_id: z.string(), entry: logEntrySchema }),
+);
+
 export interface JobManagerOptions {
   workspaceId: string;
   /** The workspace's `.deskos` folder. Sandboxes and job logs go under it. */
@@ -505,6 +515,12 @@ export class JobManager {
       by,
       ["review"],
     );
+    // The owner's turn in the job's transcript, before the agent's answer to it.
+    await this.#appendLog(id, this.#logFor(id), {
+      kind: "feedback",
+      at: iso(this.#clock.now()),
+      text: feedback,
+    });
     // The work is about to change: an approve request for it no longer applies.
     await this.#withdraw(before?.delivery?.pending_approval, by);
     this.#kick();
@@ -728,7 +744,7 @@ export class JobManager {
         active.controller.signal,
       );
       for await (const event of events) {
-        await log.append(event).catch((err: unknown) => this.#report(err));
+        await this.#appendLog(id, log, event);
         if (event.kind === "started" && event.session_id) {
           await this.#o.jobs.update(id, { session_id: event.session_id });
         }
@@ -737,9 +753,11 @@ export class JobManager {
     } catch (err) {
       // The runner contract says it never throws; if one does, the job fails with the reason logged.
       runnerError = `agent runner failed: ${errorMessage(err)}`;
-      await log
-        .append({ kind: "runner_error", at: iso(this.#clock.now()), message: runnerError })
-        .catch((e: unknown) => this.#report(e));
+      await this.#appendLog(id, log, {
+        kind: "runner_error",
+        at: iso(this.#clock.now()),
+        message: runnerError,
+      });
     }
     const finished = end as Finished | null;
     const current = (await this.#o.jobs.get(id)) as Job;
@@ -866,9 +884,11 @@ export class JobManager {
   ): Promise<NonNullable<Job["test_run"]> | null> {
     const command = job.test_command ?? this.#o.testCommand;
     if (!command || command.length === 0 || active.stop) return null;
-    await log
-      .append({ kind: "test_started", at: iso(this.#clock.now()), command: [...command] })
-      .catch((err: unknown) => this.#report(err));
+    await this.#appendLog(id, log, {
+      kind: "test_started",
+      at: iso(this.#clock.now()),
+      command: [...command],
+    });
     const result: TestRunResult = await runTests(command, {
       cwd: sandbox.path,
       env: sandboxEnv(this.#o.testEnv ?? process.env),
@@ -878,17 +898,15 @@ export class JobManager {
     });
     const { aborted, stdout, stderr, truncated, ...summary } = result;
     const record = { ...summary, finished_at: iso(this.#clock.now()) };
-    await log
-      .append({
-        kind: "test_finished",
-        at: record.finished_at,
-        ...summary,
-        aborted,
-        stdout,
-        stderr,
-        truncated,
-      })
-      .catch((err: unknown) => this.#report(err));
+    await this.#appendLog(id, log, {
+      kind: "test_finished",
+      at: record.finished_at,
+      ...summary,
+      aborted,
+      stdout,
+      stderr,
+      truncated,
+    });
     await this.#o.audit.record({
       actor: SYSTEM,
       action: "sandbox.tests",
@@ -1090,6 +1108,24 @@ export class JobManager {
     } catch (err) {
       this.#report(err);
     }
+  }
+
+  /** Appends to the job's log and tells listeners. A failed write is reported, never thrown. */
+  async #appendLog(
+    id: string,
+    log: JsonlLog<typeof logEntrySchema>,
+    entry: z.input<typeof logEntrySchema>,
+  ): Promise<void> {
+    let saved: JobLogEntry;
+    try {
+      saved = await log.append(entry);
+    } catch (err) {
+      this.#report(err);
+      return;
+    }
+    this.#bus
+      ?.publish(jobLogTopic, { job_id: id, entry: saved })
+      .catch((e: unknown) => this.#report(e));
   }
 
   #logFor(id: string): JsonlLog<typeof logEntrySchema> {

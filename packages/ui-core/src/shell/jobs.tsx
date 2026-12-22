@@ -9,6 +9,7 @@ import type {
   SandboxProviderView,
   Vocabulary,
 } from "../api/client.ts";
+import { JobTranscript } from "./job-chat.tsx";
 import { formatTime } from "./views.tsx";
 
 /** Words for jobs and sandboxes, from the workspace's packs. */
@@ -581,12 +582,16 @@ export function JobReview(props: {
         onApprove={props.onApprove ?? (() => {})}
         onOpenApprovals={props.onOpenApprovals}
       />
-      <JobActions
-        actions={actions}
+      <JobTranscript
+        job={job}
+        log={props.log}
+        logTotal={props.logTotal}
+        labels={labels}
         busy={props.busy}
-        onAction={props.onAction}
         onRequestChanges={props.onRequestChanges}
+        onStop={() => props.onAction("cancel")}
       />
+      <JobActions actions={actions} busy={props.busy} onAction={props.onAction} />
       <DiffSection diff={props.diff} />
       <section aria-label="Event log">
         <h3>Event log</h3>
@@ -760,14 +765,16 @@ function Fact(props: { name: string; value: string }): ReactNode {
   );
 }
 
+/** Everything but reply and stop, which the transcript holds. */
 function JobActions(props: {
   actions: readonly (JobAction | "request-changes")[];
   busy: boolean;
   onAction: (action: JobAction) => void;
-  onRequestChanges: (feedback: string) => void;
 }): ReactNode {
-  const [feedback, setFeedback] = useState("");
-  if (props.actions.length === 0) return null;
+  const shown = props.actions.filter(
+    (a): a is JobAction => a !== "request-changes" && a !== "cancel",
+  );
+  if (shown.length === 0) return null;
   const labels: Record<JobAction, string> = {
     cancel: "Cancel",
     resume: "Resume",
@@ -776,51 +783,18 @@ function JobActions(props: {
   };
   return (
     <section aria-label="Actions" className="dk-card">
-      {props.actions.includes("request-changes") ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (feedback.trim().length === 0) return;
-            props.onRequestChanges(feedback.trim());
-            setFeedback("");
-          }}
-        >
-          <label htmlFor="job-feedback">
-            Request changes (the agent continues in the same session)
-          </label>
-          <textarea
-            id="job-feedback"
-            className="dk-input dk-textarea"
-            rows={3}
-            maxLength={20_000}
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-          />
-          <div className="dk-actions">
-            <button
-              type="submit"
-              className="dk-button dk-primary"
-              disabled={props.busy || feedback.trim().length === 0}
-            >
-              Send changes
-            </button>
-          </div>
-        </form>
-      ) : null}
       <div className="dk-actions">
-        {props.actions
-          .filter((a): a is JobAction => a !== "request-changes")
-          .map((a) => (
-            <button
-              key={a}
-              type="button"
-              className={a === "reject" || a === "discard" ? "dk-button dk-danger" : "dk-button"}
-              disabled={props.busy}
-              onClick={() => props.onAction(a)}
-            >
-              {labels[a]}
-            </button>
-          ))}
+        {shown.map((a) => (
+          <button
+            key={a}
+            type="button"
+            className={a === "reject" || a === "discard" ? "dk-button dk-danger" : "dk-button"}
+            disabled={props.busy}
+            onClick={() => props.onAction(a)}
+          >
+            {labels[a]}
+          </button>
+        ))}
       </div>
     </section>
   );

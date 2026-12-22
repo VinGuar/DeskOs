@@ -105,7 +105,10 @@ const fakeAgent = prepareFakeClaude(
     steps: [
       ...done.steps.slice(0, 1),
       { writeFile: { path: "harvest.md", content: "Tomatoes: 12\nBeans: 30\n" } },
-      ...done.steps.slice(1),
+      // The agent's message, then a pause: the job chat can be watched while it runs.
+      ...done.steps.slice(1, 2),
+      { sleep: 3000 },
+      ...done.steps.slice(2),
     ],
   },
   root,

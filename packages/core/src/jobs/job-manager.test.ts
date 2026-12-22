@@ -132,6 +132,10 @@ async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
     states.push(p.to);
     latest.set(p.job_id, p.to);
   });
+  const logged: { job_id: string; entry: { kind: string; [k: string]: unknown } }[] = [];
+  bus.subscribe("job.log", (e: BusEvent) => {
+    logged.push(e.payload as (typeof logged)[number]);
+  });
   const onAudit = opts.onAudit;
   class HookedAudit extends AuditLog {
     override async record(input: Parameters<AuditLog["record"]>[0]) {
@@ -207,6 +211,7 @@ async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
     internalDir,
     workspaceRoot,
     states,
+    logged,
     errors,
     create,
     waitFor,
@@ -745,6 +750,35 @@ describe("JobManager", () => {
       IllegalTransitionError,
     );
     await expect(s.manager.requestChanges(job.id, "  ")).rejects.toThrow(/feedback/);
+  });
+
+  it("tells listeners about every log entry in order, with the owner's feedback as its own turn", async () => {
+    const runner = new ScriptedRunner(ok, ok);
+    const s = await setup(runner, { testCommand: [process.execPath, "-e", "process.exit(0)"] });
+    const job = await s.create();
+    await s.waitFor(job.id, "review");
+    await s.manager.idle();
+    await s.manager.requestChanges(job.id, "Also update the index.", owner);
+    await s.waitFor(job.id, "review");
+    await s.manager.idle();
+    const kinds = s.logged.map((l) => l.entry.kind);
+    expect(kinds).toEqual([
+      "started",
+      "text",
+      "finished",
+      "test_started",
+      "test_finished",
+      "feedback",
+      "started",
+      "text",
+      "finished",
+      "test_started",
+      "test_finished",
+    ]);
+    expect(s.logged.every((l) => l.job_id === job.id)).toBe(true);
+    expect(s.logged[5]?.entry).toMatchObject({ kind: "feedback", text: "Also update the index." });
+    // The events carry exactly what the log holds.
+    expect(s.logged.map((l) => l.entry)).toEqual(await s.manager.log(job.id));
   });
 
   it("the kill switch interrupts running agents and starts nothing new until unpaused", async () => {

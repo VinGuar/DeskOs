@@ -758,3 +758,44 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Job chat (F13): a job's log as a transcript on the review screen. */
+.dk-transcript {
+  display: grid;
+  gap: 8px;
+}
+
+.dk-msg-meta {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--dk-muted);
+}
+
+.dk-marker {
+  font-size: 0.9em;
+  color: var(--dk-muted);
+  border-top: 1px dashed var(--dk-border);
+  padding-top: 4px;
+}
+
+.dk-step {
+  font-family: var(--dk-mono);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+  padding-left: 8px;
+  border-left: 2px solid var(--dk-border);
+}
+
+.dk-step-muted {
+  color: var(--dk-muted);
+}
+
+.dk-step-warn {
+  border-left-color: var(--dk-danger);
+  background: var(--dk-warn-bg);
+}
+
+.dk-step-error {
+  border-left-color: var(--dk-danger);
+  color: var(--dk-danger);
+}

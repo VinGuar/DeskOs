@@ -263,7 +263,7 @@ describe("queue and review rendering", () => {
     expectNoInlineStyles(html);
   });
 
-  it("shows a running job with cancel and no changes yet", () => {
+  it("shows a running job with Stop in the transcript and no changes yet", () => {
     const html = renderToString(
       <JobReview
         job={job({ state: "running", last_run: undefined, changes: undefined })}
@@ -279,7 +279,10 @@ describe("queue and review rendering", () => {
       />,
     );
     expect(html).toContain("Changes show here once the agent stops.");
-    expect(html).toContain(">Cancel<");
+    expect(html).toContain(">Stop<");
+    expect(html).toContain("Cancels the job and deletes its work so far.");
+    expect(html).toContain("The agent is working. Cost so far $0.25.");
+    expect(html).not.toContain(">Cancel<");
     expect(html).toContain("Nothing logged yet.");
     expect(html).not.toContain("Send changes");
   });
@@ -311,7 +314,8 @@ describe("queue and review rendering", () => {
     expect(html).toContain("$2.00 of $2.00");
     expect(html).toContain("something odd");
     expect(html).toContain("could not be read");
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>Cancel/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Stop/);
+    expect(html).toContain("Paused at a limit: decide in Approvals.");
   });
 
   it("shows other limits and states in plain words", () => {
