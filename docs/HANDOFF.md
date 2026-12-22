@@ -1,16 +1,15 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 5, after: M2-T03 pushed, CI pending.
+Last updated: 2026-12-22, Claude Code session 5, after: M2-T03 race fix and M2-T04 API pushed, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0 and M1 complete (run 46742527891). SPEC 10.2 coverage floors and mutation testing (`8fab176`).
-- M2-T01 (`3c0d09f`), M2-T02 (`e2f0408`), M2-T03 (`5818ba1`) pushed, all `[~] local` in TASKS.md. Run 51132820746 on `e2f0408`: ubuntu, Windows, e2e, gitleaks green; macOS cancelled by GitHub; audit failed on a new critical vite advisory, fixed in `d607a31` (vite 8.4.5). Watch the run on `5818ba1`: when ubuntu, macOS, Windows, e2e, gitleaks, audit are all green, flip M2-T01 to T03 to `[x]` with the run id.
-- M2-T03 summary: `packages/core/src/jobs/` (`JobManager`, `job-states.ts`), `WorkspaceRuntime.jobQueue`, kill switch stops agents, `PathGate` in `storage/atomic.ts`. Design: DECISIONS.md "Job state machine, limits, and recovery (M2-T03)". Green locally: `pnpm check` (751 tests), coverage floors, e2e 7/7, audit.
-- Risks for the new CI run: the real kill test spawns Node with `--experimental-strip-types` (CI Node 22 must be >= 22.6; setup-node `22` is the latest 22.x), and macOS `/private/var` paths in the daemon worktree test.
-- Next: M2-T04 queue UI and review screen (daemon routes over `jobQueue`: list, get, log, diff, cancel, resume, discard, request changes, reject; ui-core views; e2e). Approve (merge or PR) is M2-T06, behind the gate.
+- M2-T01 (`3c0d09f`), M2-T02 (`e2f0408`), M2-T03 (`5818ba1`, race fix in `319a3ab`) pushed, all `[~] local` in TASKS.md. Run 51138028746 on `5818ba1`: ubuntu, audit, gitleaks green; Windows failed on a real race (approval denied as the kill switch lifted), fixed in `319a3ab` with a deterministic test. Watch the run on `319a3ab`: when ubuntu, macOS, Windows, e2e, gitleaks, audit are all green, flip M2-T01 to T03 to `[x]` with the run id.
+- Active task: M2-T04 queue UI and review screen. Done and pushed in `319a3ab`: daemon API (`apps/daemon/src/job-routes.ts`, tests in `job-routes.test.ts`), `JobManager.diff`. Design: DECISIONS.md "Queue and review API (M2-T04)". Remaining: ui-core client methods and schemas, Queue view (list, new job form), Review view (facts, agent summary, diff with file list, event log, actions by state), live updates on `job.*`, palette commands, e2e in `apps/web/e2e` with the harness running fake claude.
+- Then: M2-T05 post-run test command, M2-T06 approve path behind the gate.
 - Owner must run the three real-CLI checks in TESTING.md before M2 exit.
-- macOS runners on GitHub are often capacity-limited: a cancelled macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
+- macOS runners on GitHub are often capacity-limited: a cancelled or long-queued macOS job is infrastructure. Push the next commit to get a fresh run; never mark done without a macOS pass.
 - Uncommitted work: none.
 
 ## Where things are (packages/core/src)
