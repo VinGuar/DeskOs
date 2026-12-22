@@ -1,9 +1,9 @@
-# Progress (last updated: 2026-12-22 by Claude Code session 5)
+# Progress (last updated: 2026-12-22 by Claude Code session 6)
 
 ## Status
-- Current milestone: M2. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05 and M2-T06 pushed, CI pending. Next: the owner's M2 exit demo, then M2b.
+- Current milestone: M2 (code complete, waiting on CI and the owner's exit demo) and M2b. M2-T01 to M2-T03 done (CI run 51139642322), M2-T04 done (CI run 51144118727). M2-T05, M2-T06, M2b-T01 pushed, CI pending.
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 832 passed and 2 opt-in skipped locally on Windows (CI pending); Playwright e2e 11/11. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.1% statements, 89.0% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
+- Test summary: vitest 899 passed and 2 opt-in skipped locally on Windows (CI pending); Playwright e2e 11/11. Lint, typecheck, boundary, em dash, secret scan, gitleaks, audit clean. Coverage floors (85%) enforced in CI on ubuntu; whole repo 93.5% lines, 87.4% branches. Mutation score 88.3% on the safety-critical modules (break at 85%). Earlier per-module numbers: approval-gate 98.5% statements / 96.3% branches, audit-log 100% / 95.7%, pack-host about 96% / 90%, connector host 97.5% / 94%, secret store 96.6% / 93.8%.
 
 ## What works (verified)
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -37,10 +37,12 @@
 - Queue and review UI (M2-T04): `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, Playwright `apps/web/e2e/queue.spec.ts`.
 - Post-run tests (M2-T05): `packages/core/src/jobs/test-run.test.ts`, the "post-run tests" suite in `job-manager.test.ts` (cwd, env allowlist, pass, fail, timeout, cannot start, cancel and kill switch mid-test, owner-only command), `packages/core/src/util/resolve-command.test.ts` (Windows lookup rules on every OS, a real `.cmd` on Windows), daemon routes and config, UI, e2e (default command passes, typed command fails with output).
 - Approve and delivery (M2-T06): `packages/pack-swe/src/delivery.test.ts` (real repos: fast-forward, target moved, conflict, work changed after approval, branch not checked out, owner's uncommitted edits, no hooks, no identity), the "approve and delivery" suite in `job-manager.test.ts` (asks first, binds prepared params, reject, failure, withdraw, kill switch, restart, lookalike request), `apps/daemon/src/jobs.test.ts` (three parallel jobs on one repository approved through the HTTP inbox all land on main: the M2 exit flow), UI and e2e.
+- Ask chat engine (M2b-T01): `packages/core/src/chat/*.test.ts` (CLI flags with every tool off, streaming, fallback without partial messages, fail closed on offered tools, MCP servers, or tool blocks, errors, timeout, abort, size cap, scratch folder removed, env allowlist; conversation files, workspace stamp, delete, caps; engine AI switch with zero model calls, history budget, one answer at a time, cancel, delete mid-answer, audit before send), `apps/daemon/src/chat.test.ts` (employer default off, AI on with its own model, streaming to the asking workspace only, isolation, delete survives restart, shutdown saves a running answer as cancelled).
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M2-T05 and M2-T06: CI for the latest commit. See `docs/HANDOFF.md`.
+- M2-T05, M2-T06, M2b-T01: CI for the latest commit. See `docs/HANDOFF.md`.
+- Job queue does not check the workspace AI switch yet: an employer workspace with AI off can still start agent jobs (SPEC 9.8). Next step.
 
 ## Blockers
 - None.
@@ -76,9 +78,10 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Confirm CI green on the latest commit (all six jobs), flip M2-T05 and M2-T06 to `[x]`.
-2. Owner: M2 exit demo and the real-machine checks in TESTING.md. M2 is complete only after that.
-3. M2b Ask chat basics (SPEC F13, owner request), starting with M2b-T01.
+1. Confirm CI green on the latest commit (all six jobs), flip M2-T05, M2-T06, M2b-T01 to `[x]`.
+2. Job queue honors the AI switch.
+3. M2b-T02 context sources, then T03 to T06.
+4. Owner: M2 exit demo and the real-machine checks in TESTING.md (M2 and the new Ask CLI checks).
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -86,6 +89,11 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+### 2026-12-22 session 6
+- Did: M2-T06 run 51150884043 green except macOS (cancelled by GitHub in the queue). Built M2b-T01: chat model contract, Claude CLI chat model with every tool off (flags verified from the docs, fail closed when the CLI offers a tool), conversation store, engine with the AI switch, testkit `FakeChatModel`, workspace `ai` config, runtime wiring, chat routes. Moved the line reader and event queue from the agent runner to `util/`.
+- Verified by: `pnpm check` (899 tests), `pnpm test:coverage` (floors met), on Windows.
+- Decisions: DECISIONS.md "Ask chat engine (M2b-T01)" and new verified CLI facts. No new dependencies.
+
 ### 2026-12-22 session 5
 - Did: pushed M2-T02. Reviewed the uncommitted M2-T03 work from session 4 and fixed: a lost queue wakeup, a runner or diff error leaving a job stuck in `running`, cancel racing a finishing run, cancel leaving its approval in the inbox, an approval granted during the kill switch leaving the job stuck, a crash between parking and asking, the cost limit applied per run instead of per job, `max_tokens` never enforced, approve after a pre-run limit skipping the run. Wired `JobManager` into `WorkspaceRuntime` (`jobQueue`) and the kill switch. Added `PathGate` after tests showed Windows renames failing for 3 s under polling reads. Bumped vite for a critical advisory that failed CI audit.
 - Verified by: `pnpm check` (751 tests), `pnpm test:coverage` (floors met; job manager 92% statements, 87% branches), `pnpm test:e2e` 7/7, `pnpm audit --audit-level high`, job suites run 10 times without a flake, the PathGate stress test failing without the gate on Windows. CI run 51132820746 on `e2f0408`: ubuntu, Windows, e2e, gitleaks green, macOS cancelled, audit failed (fixed).

@@ -48,11 +48,16 @@ async function main() {
 
   const recordPath = process.env.FAKE_CLAUDE_RECORD;
   if (recordPath) {
+    const argv = process.argv.slice(2);
+    const fileFlag = argv.indexOf("--system-prompt-file");
+    const systemFile = fileFlag >= 0 ? argv[fileFlag + 1] : undefined;
     const record = {
-      argv: process.argv.slice(2),
+      argv,
       cwd: process.cwd(),
       stdin,
       envKeys: Object.keys(process.env).sort(),
+      // The file is gone once the run ends, so keep what it said.
+      systemPromptFile: systemFile ? readFileSync(systemFile, "utf8") : null,
     };
     writeFileSync(recordPath, JSON.stringify(record, null, 2));
   }

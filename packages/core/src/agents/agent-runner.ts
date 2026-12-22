@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { type Clock, systemClock } from "../clock.ts";
+import { EventQueue } from "../util/event-queue.ts";
+import { readLines } from "../util/read-lines.ts";
 
 /**
  * Runs an AI agent in a sandbox and streams normalized events (SPEC 4.5, F1).
@@ -193,7 +195,7 @@ const resultLine = z.looseObject({
     .optional(),
 });
 
-export const MAX_LINE_BYTES = 1024 * 1024;
+export { MAX_LINE_BYTES } from "../util/read-lines.ts";
 
 export interface ClaudeCodeRunnerOptions {
   /** Executable. Default `claude`. Tests pass node plus the fake binary. */
@@ -432,87 +434,4 @@ function finished(
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Splits a stream into lines without holding more than one line (capped) in memory. */
-function readLines(
-  stream: NodeJS.ReadableStream | null,
-  onLine: (line: string, truncated: boolean) => void,
-): Promise<void> {
-  return new Promise((resolve) => {
-    if (!stream) {
-      resolve();
-      return;
-    }
-    let pending: Buffer[] = [];
-    let size = 0;
-    let truncated = false;
-    const flush = () => {
-      onLine(Buffer.concat(pending).toString("utf8").replace(/\r$/, ""), truncated);
-      pending = [];
-      size = 0;
-      truncated = false;
-    };
-    stream.on("data", (chunk: Buffer) => {
-      let start = 0;
-      for (let i = 0; i < chunk.length; i++) {
-        if (chunk[i] !== 10) continue;
-        add(chunk.subarray(start, i));
-        flush();
-        start = i + 1;
-      }
-      add(chunk.subarray(start));
-    });
-    const add = (piece: Buffer) => {
-      if (piece.length === 0) return;
-      const room = MAX_LINE_BYTES - size;
-      if (room <= 0) {
-        truncated = true;
-        return;
-      }
-      if (piece.length > room) {
-        truncated = true;
-        pending.push(piece.subarray(0, room));
-        size = MAX_LINE_BYTES;
-        return;
-      }
-      pending.push(piece);
-      size += piece.length;
-    };
-    const end = () => {
-      if (size > 0 || truncated) flush();
-      resolve();
-    };
-    stream.on("end", end);
-    stream.on("error", end);
-  });
-}
-
-/** A push-based async iterable. */
-class EventQueue<T> implements AsyncIterable<T> {
-  readonly #items: T[] = [];
-  readonly #waiters: ((r: IteratorResult<T>) => void)[] = [];
-  #ended = false;
-
-  push(item: T): void {
-    const waiter = this.#waiters.shift();
-    if (waiter) waiter({ value: item, done: false });
-    else this.#items.push(item);
-  }
-
-  end(): void {
-    this.#ended = true;
-    for (const w of this.#waiters.splice(0)) w({ value: undefined, done: true });
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: () => {
-        const item = this.#items.shift();
-        if (item !== undefined) return Promise.resolve({ value: item, done: false });
-        if (this.#ended) return Promise.resolve({ value: undefined, done: true });
-        return new Promise((resolve) => this.#waiters.push(resolve));
-      },
-    };
-  }
 }

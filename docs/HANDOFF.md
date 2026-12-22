@@ -1,11 +1,13 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 5, after: M2-T06 approve and delivery pushed on top of M2-T05, CI pending.
+Last updated: 2026-12-22, Claude Code session 6, after: M2b-T01 chat engine pushed on top of M2-T05/T06, CI pending.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. Keep it under about 100 lines: history goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Done so far: M0, M1 (run 46742527891), SPEC 10.2 coverage and mutation testing, M2-T01 to M2-T03 (run 51139642322 on `319a3ab`, all six jobs green incl. macOS).
-- Active task: M2-T05 and M2-T06, all code pushed (see `git log`). Green locally on Windows: `pnpm check` (832 tests), coverage floors, e2e 11/11, audit. Next step: check the CI run for the newest commit; when all six jobs are green, flip both to `[x]` with the run id. M2-T05's own run 51147801307 was green except macOS, which never left GitHub's queue. Commit `1f3844f` holds half of M2-T05 from a parallel session; its red run is expected.
+- Active: CI for the newest commit covers M2-T05, M2-T06, and M2b-T01. Run 51150884043 (M2-T06 commit `4f9910c`) was green on ubuntu, Windows, e2e, gitleaks, audit; GitHub cancelled macOS in the queue. When all six jobs are green on the newest commit, flip M2-T05, M2-T06, M2b-T01 to `[x]` with the run id.
+- M2b-T01 (Ask chat engine): `packages/core/src/chat/` (`ChatModel`, `ClaudeCodeChatModel` with every tool off and fail-closed tool check, `ConversationStore` in `.deskos/chats/`, `ChatEngine`, prompt flattening with a random boundary). `FakeChatModel` in testkit. Workspace config `ai` (`enabled`, unset = off for employer; `chat_model`; `chat_timeout_ms`). `WorkspaceRuntime.chat`, routes in `apps/daemon/src/chat-routes.ts`, tests in `apps/daemon/src/chat.test.ts`. DECISIONS.md "Ask chat engine (M2b-T01)".
+- Next: make the job queue honor the AI switch (an employer workspace with AI off must not start agents, SPEC 9.8), then M2b-T02 context sources.
 - M2-T04 done: run 51144118727 on `d6e43cd`.
 - M2-T05 (post-run tests): `jobs/test-run.ts`, `util/resolve-command.ts` (Windows `.cmd` through `cmd.exe`, PATH only, metacharacters refused), workspace config `jobs.test_command`, job `test_command` (owner-only) and `test_run`, Tests section on review. DECISIONS.md "Post-run tests (M2-T05)".
 - M2-T06 (approve): provider contract `deliveryModes` / `prepare` / `deliver` in `sandbox/sandbox.ts`; `JobManager.approve` submits `job.deliver`, delivery runs only inside `ApprovalGate.execute` from the approved params; pack-swe `merge` mode (fast-forward only). Routes `GET jobs/:id/delivery-modes`, `POST jobs/:id/approve` (202). Approval section on review. Open PR is deferred to M4 (spec deviation). DECISIONS.md "Approve and delivery (M2-T06)".
@@ -43,6 +45,8 @@ Short "resume here" file. Rewrite it after every finished step (code pushed, CI 
 - `packages/ui-core/src/shell/jobs.tsx`: queue and review views (incl. Tests section). `apps/daemon/src/job-routes.ts`: job API.
 - `packages/core/src/jobs/test-run.ts` and `util/resolve-command.ts`: post-run tests and safe program lookup (Windows `.cmd`).
 - `packages/pack-swe/src/worktree-provider.ts`: worktree create, diff, destroy, and delivery (`prepare`, `deliver`, `MERGE_MODE`).
+- `packages/core/src/chat/`: Ask (F13). `apps/daemon/src/chat-routes.ts`: chat API. `packages/testkit/src/fake-chat-model.ts`: `FakeChatModel`.
+- `packages/core/src/util/read-lines.ts`, `util/event-queue.ts`: shared by the agent runner and the chat model.
 - `packages/core/src/jobs/`: `JobManager` (queue, limits, approvals to continue, restart recovery, kill switch), `job-states.ts` (transition table), `crash-child.fixture.ts` (child process for the kill test). `packages/core/src/agents/agent-runner.ts`: `ClaudeCodeRunner`.
 - `packages/core/src/sandbox/sandbox.ts` and `util/run-process.ts`: sandbox contract and spawn helper. `packages/pack-swe`: git worktree provider (`deskos/<id>` branches under `<workspace>/.deskos/sandboxes/`).
 - `apps/daemon`: `security.ts` (host, origin, bearer, subprotocol token, CSP), `server.ts` (`DaemonServer`: node:http + Hono + ws, routes under `/api`, `/ws`), `workspace-runtime.ts` (one workspace's core parts; holds the approval inbox), `daemon.ts` (config, token in keychain, runtimes, kill switch), `main.ts` (entry, user config dir). Design: DECISIONS.md "Daemon HTTP and WebSocket (M1-T07)".

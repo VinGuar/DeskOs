@@ -56,6 +56,54 @@ export {
   capabilitySchema,
   connectorKindSchema,
 } from "./capabilities.ts";
+export {
+  AiDisabledError,
+  type AskHandle,
+  type AskInput,
+  ChatBusyError,
+  ChatEngine,
+  type ChatEngineOptions,
+  type ChatStatus,
+  chatDeletedTopic,
+  chatDeltaTopic,
+  chatMessageTopic,
+  DEFAULT_HISTORY_CHARS,
+  InvalidQuestionError,
+} from "./chat/chat-engine.ts";
+export {
+  type ChatFailure,
+  type ChatModel,
+  type ChatModelEvent,
+  type ChatModelMessage,
+  type ChatModelRequest,
+  type ChatRole,
+  MAX_ANSWER_CHARS,
+} from "./chat/chat-model.ts";
+export {
+  ClaudeCodeChatModel,
+  type ClaudeCodeChatModelOptions,
+  chatArgs,
+  DEFAULT_CHAT_MODEL,
+  DEFAULT_CHAT_TIMEOUT_MS,
+} from "./chat/claude-chat-model.ts";
+export {
+  type ChatMessage,
+  type ChatMessageInput,
+  type ChatSourceRef,
+  type Conversation,
+  ConversationFullError,
+  ConversationStore,
+  type ConversationSummary,
+  chatMessageSchema,
+  chatSourceRefSchema,
+  conversationSchema,
+  MAX_CONVERSATION_MESSAGES,
+  MAX_QUESTION_CHARS,
+  MAX_TITLE_CHARS,
+  NoSuchConversationError,
+  titleFrom,
+} from "./chat/conversation-store.ts";
+export { CHAT_SYSTEM_PROMPT, flattenConversation, newBoundary } from "./chat/prompt.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export {
   type ActRequest,

@@ -7,9 +7,14 @@ import {
   type ApprovalInbox,
   type AuditActor,
   AuditLog,
+  ChatEngine,
+  type ChatModel,
+  ClaudeCodeChatModel,
   ClaudeCodeRunner,
   type Clock,
   ConnectorHost,
+  ConversationStore,
+  DEFAULT_CHAT_MODEL,
   type EventBus,
   JobManager,
   JobRepository,
@@ -68,6 +73,24 @@ export const workspaceConfigSchema = z.object({
     })
     .strict()
     .default({}),
+  ai: z
+    .object({
+      /**
+       * Whether this workspace's content may be sent to a model (SPEC 9.8).
+       * Unset: off for employer workspaces, on for the rest (SPEC 12).
+       */
+      enabled: z.boolean().optional(),
+      /** Model name or alias for Ask. Default: the fast, cheaper one. */
+      chat_model: z.string().trim().min(1).max(100).optional(),
+      chat_timeout_ms: z
+        .number()
+        .int()
+        .positive()
+        .max(30 * 60 * 1000)
+        .optional(),
+    })
+    .strict()
+    .default({}),
 });
 export type WorkspaceConfig = z.output<typeof workspaceConfigSchema>;
 export type WorkspaceConfigInput = z.input<typeof workspaceConfigSchema>;
@@ -86,6 +109,8 @@ export interface WorkspaceRuntimeOptions {
   clock?: Clock;
   /** Runs agents for jobs. Default: the Claude Code CLI on PATH. */
   agentRunner?: AgentRunner;
+  /** Answers Ask questions. Default: the Claude Code CLI on PATH, no tools. */
+  chatModel?: ChatModel;
   /** Open with the kill switch on: no job starts until resume. */
   paused?: boolean;
   onError?: (err: unknown) => void;
@@ -111,6 +136,8 @@ export class WorkspaceRuntime {
   readonly jobs: JobRepository;
   /** Runs this workspace's jobs (F1): queue, sandboxes, agents, limits, recovery. */
   readonly jobQueue: JobManager;
+  /** Ask (F13): this workspace's conversations, read and draft only. */
+  readonly chat: ChatEngine;
   readonly #inbox: ApprovalInbox;
   readonly #scratch: ScratchSandboxProvider;
   readonly #onError: (err: unknown) => void;
@@ -130,6 +157,7 @@ export class WorkspaceRuntime {
     index: NoteIndex;
     jobs: JobRepository;
     jobQueue: JobManager;
+    chat: ChatEngine;
     scratch: ScratchSandboxProvider;
     onError: (err: unknown) => void;
   }) {
@@ -146,6 +174,7 @@ export class WorkspaceRuntime {
     this.index = parts.index;
     this.jobs = parts.jobs;
     this.jobQueue = parts.jobQueue;
+    this.chat = parts.chat;
     this.#scratch = parts.scratch;
     this.#onError = parts.onError;
   }
@@ -236,6 +265,18 @@ export class WorkspaceRuntime {
       ...(config.jobs.test_timeout_ms ? { testTimeoutMs: config.jobs.test_timeout_ms } : {}),
       ...withClock,
     });
+    const chat = new ChatEngine({
+      workspaceId,
+      store: new ConversationStore({ internalDir, workspaceId, ...withClock }),
+      model: opts.chatModel ?? new ClaudeCodeChatModel(withClock),
+      audit,
+      bus: opts.bus,
+      aiEnabled: () => aiEnabled(config),
+      modelName: config.ai.chat_model ?? DEFAULT_CHAT_MODEL,
+      ...(config.ai.chat_timeout_ms ? { timeoutMs: config.ai.chat_timeout_ms } : {}),
+      onError,
+      ...withClock,
+    });
     runtime = new WorkspaceRuntime({
       config,
       audit,
@@ -250,6 +291,7 @@ export class WorkspaceRuntime {
       index,
       jobs,
       jobQueue,
+      chat,
       scratch,
       onError,
     });
@@ -264,6 +306,11 @@ export class WorkspaceRuntime {
     // After the packs, so jobs that need a pack's sandbox provider find it.
     await jobQueue.start({ paused: opts.paused ?? false });
     return runtime;
+  }
+
+  /** Whether this workspace's content may be sent to a model (SPEC 9.8). */
+  get aiEnabled(): boolean {
+    return aiEnabled(this.config);
   }
 
   /** Sandbox providers a job here can name: core's scratch folder and any from enabled packs. */
@@ -313,6 +360,7 @@ export class WorkspaceRuntime {
 
   async close(graceMs = 5000): Promise<void> {
     await this.#reevaluating;
+    await this.chat.close().catch((err: unknown) => this.#onError(err));
     // Running agents stop first and their jobs become interrupted (F1 AC2).
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
     await this.packs.close();
@@ -326,4 +374,9 @@ export class WorkspaceRuntime {
       .then(() => this.packs.reevaluate())
       .catch((err: unknown) => this.#onError(err));
   }
+}
+
+/** SPEC 9.8 and 12: AI is off for employer workspaces until the owner turns it on. */
+export function aiEnabled(config: Pick<WorkspaceConfig, "type" | "ai">): boolean {
+  return config.ai.enabled ?? config.type !== "employer";
 }

@@ -40,6 +40,8 @@ export const fakeClaudeRecordSchema = z.object({
   cwd: z.string(),
   stdin: z.string().nullable(),
   envKeys: z.array(z.string()),
+  /** Contents of the `--system-prompt-file` argument, when one was passed. */
+  systemPromptFile: z.string().nullable().default(null),
 });
 export type FakeClaudeRecord = z.infer<typeof fakeClaudeRecordSchema>;
 

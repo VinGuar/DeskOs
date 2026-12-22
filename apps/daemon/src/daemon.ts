@@ -2,6 +2,7 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   type AgentRunner,
+  type ChatModel,
   type Clock,
   EventBus,
   errorCode,
@@ -35,6 +36,8 @@ export interface DaemonOptions {
   staticDir?: string;
   /** Runs agents for every workspace's jobs. Default: the Claude Code CLI on PATH. */
   agentRunner?: AgentRunner;
+  /** Answers Ask questions in every workspace. Default: the Claude Code CLI on PATH, no tools. */
+  chatModel?: ChatModel;
   onError?: (err: unknown) => void;
 }
 
@@ -126,6 +129,7 @@ export class Daemon {
             onError,
             ...(opts.clock ? { clock: opts.clock } : {}),
             ...(opts.agentRunner ? { agentRunner: opts.agentRunner } : {}),
+            ...(opts.chatModel ? { chatModel: opts.chatModel } : {}),
           }),
         );
       } catch (err) {

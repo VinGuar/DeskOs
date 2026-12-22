@@ -13,6 +13,7 @@ import { getRequestListener } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
+import { registerChatRoutes } from "./chat-routes.ts";
 import { registerJobRoutes } from "./job-routes.ts";
 import {
   bearerToken,
@@ -284,6 +285,7 @@ export class DaemonServer {
       ),
     );
     registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
+    registerChatRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));
     api.post("/automation/pause", async (c) => {
       await this.#opts.automation.pause();

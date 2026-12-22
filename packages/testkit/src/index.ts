@@ -1,3 +1,4 @@
+export { FakeChatModel, type FakeChatResponder, type FakeChatScript } from "./fake-chat-model.ts";
 export {
   FAKE_CLAUDE_BIN,
   type FakeClaudeHandle,
