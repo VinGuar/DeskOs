@@ -59,7 +59,7 @@ This also sets `core.hooksPath` to `.githooks`, which turns on the pre-commit se
   2. Add to the workspace's `connectors`: `{ "id": "cal", "kind": "calendar", "provider": "ics", "capabilities": ["read"] }`. The address does not go here; an entry with one is refused. One connector per calendar. Restart DeskOS.
   3. `pnpm --filter @deskos/daemon connect -- <workspace id> cal`: paste the address when asked (not shown). It ends with "Connector status: ok". `--remove` deletes it. If the address leaks, reset it at the calendar service and connect again.
   - The address must be `https://` or `webcal://` and on the internet: a calendar server on this machine or the home network is refused. The service decides how fresh the feed is; some take hours to show a change.
-  - A file instead: add `"file": "<full path of the .ics file>"` to the entry (in JSON on Windows, `/` or `\\\\` between folders). There is nothing to paste; `connect` just prints the status.
+  - A file instead: add `"file": "<full path of the .ics file>"` to the entry (in JSON on Windows, `/` or `\\` between folders). There is nothing to paste; `connect` just prints the status.
 - Start: `pnpm --filter @deskos/daemon start` (optionally `-- --port 0` for a free port). Listens on `127.0.0.1:47821` by default.
 - In an interactive terminal it prints `Open: http://127.0.0.1:<port>/#token=...`. Open that link in a browser: it is the web UI. The token never goes to logs.
 - API: every `/api/*` call needs `Authorization: Bearer <token>`. Example: `curl -H "Authorization: Bearer <token>" http://127.0.0.1:47821/api/workspaces`.

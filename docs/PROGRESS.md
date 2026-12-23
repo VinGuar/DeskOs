@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 9)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 10)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done, its daemon wiring next, then mail and docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, mail next, then docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1777 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 9; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1786 passed and 36 skipped locally on Windows (overnight pass 10; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Calendar feeds and files (M4-T02 part 2b): `packages/connectors/ics/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). By hand: a file and a public Google holiday feed through the real daemon and `connect`. No secret address, Outlook, or iCloud feed tried.
 - Reading Google Calendar events (M4-T02 part 2a): `packages/connectors/google/src/calendar.test.ts` (see TESTING.md). Against scripted calendars, not the real Google.
 - Google sign-in in the daemon (M4-T02 part 1b): `apps/daemon/src/sign-ins.test.ts`, `packages/connectors/google/src/client.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
 - OAuth sign-in package (M4-T02 part 1a): `packages/connectors/oauth/src/*.test.ts`, against a scripted service over real HTTP on this machine: PKCE (RFC 7636 example), forged and repeated redirects ignored, declined and partial consent, timeout and abort, refresh once for many callers, replaced refresh tokens, outages, ended sign-ins, sign-out during a refresh, no token or service text in errors. Not tried against Google.
@@ -56,7 +57,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T01: part 1 (client) is in; part 2 (the connector itself) and part 3 (config and token) are left (HANDOFF.md "Next, in order").
+- M4-T02: Gmail (part 3), then Drive and Docs (part 4) are left (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -110,6 +111,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 10
+- Did: M4-T02 part 2b-2b (`0d723b4`): the calendar feed and file connector can be configured (provider `ics`). The feed's address is stored sealed like a token, a file needs nothing; new route that checks any connector's health; `connect` asks for an address or checks the file; RUNBOOK steps for Google, Outlook, and iCloud addresses (menu names from memory, not checked on the live sites).
+- Verified by: lint, typecheck, boundary, em dash, and secret checks; `pnpm test:coverage` 1786 passed, 36 skipped, floors met; e2e 20/20. By hand with the real daemon and command in a scratch install: file ok, Google's public holiday feed ok, localhost refused, address removed. CI run 51272557978 on `0d723b4`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS still queued for a runner after 10 minutes, so not confirmed there. macOS has not run since `aa44265`: read the macOS job of the newest run.
+- Left off at: M4-T02 part 3 (Gmail).
+- Decisions: DECISIONS.md "Calendar feed and file in the daemon (M4-T02, part 2b-2b)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 9
 - Did: M4-T02 part 2b-2a (`14f479a`): `IcsConnector`, which reads a calendar feed (https only, no private addresses, size and redirect limits) or file and works out new, changed, and deleted events from a snapshot on disk that the cursor names. Part 2b-2 was split; the daemon wiring is 2b-2b. `readIcs` now limits text lengths and names the events it is unsure about.
