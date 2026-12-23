@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 25)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 26)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, under way: sign-in, read-only client, and the mail and calendar connectors done, config and connecting next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2115 passed and 37 skipped locally on Windows (overnight pass 25; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 19). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2124 passed and 37 skipped locally on Windows (overnight pass 26; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 26). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Outlook in the daemon (M4-T04 part 4): `apps/daemon/src/sign-ins.test.ts`, "Microsoft" (see TESTING.md), on a scripted Microsoft. Not tried with an account.
 - Outlook calendar connector (M4-T04 part 3): `packages/connectors/msgraph/src/{outlook-calendar,outlook-event}.test.ts` (see TESTING.md), on a scripted calendar. Not tried with an account.
 - Outlook mail connector (M4-T04 part 2): `packages/connectors/msgraph/src/{outlook,outlook-message}.test.ts` (see TESTING.md), on a scripted mailbox. Not tried with an account.
 - Slack in the daemon (M4-T03 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md), on a scripted Slack. Not tried with a token.
@@ -66,7 +67,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T04: part 3, the Outlook calendar connector (HANDOFF.md "Next, in order").
+- Nothing half done. Next: M4-T05, the MCP bridge connector (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -110,7 +111,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T04 part 4, then T05 (HANDOFF.md).
+1. M4-T05, then T06 (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -120,6 +121,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 26
+- Did: M4-T04 part 4 (`3ef5384`): provider `microsoft` in the daemon for Outlook mail and calendar, `connect` without asking for a client secret, a sign-out message that fits a service without revoking, RUNBOOK steps. T04 done. Then fixed a test race (`32afe91`): the fake agent's record file could be read half written after a kill.
+- Verified by: `pnpm check` and `pnpm test:coverage` (2124 passed, 37 skipped, floors met), `pnpm test:e2e` 23/23, `pnpm audit` (clean at high); after the fix lint, typecheck, and the full suite again, the affected tests five more times. CI run 51324302672 on `3ef5384`: Windows failed on the race, the other five green. CI run 51325300932 on `32afe91`: green on all six jobs including macOS.
+- Left off at: M4-T05, the MCP bridge connector.
+- Decisions: DECISIONS.md "Outlook in the daemon (M4-T04, part 4)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 25
 - Did: M4-T04 part 3 (`a6d7bd3`): the Outlook calendar connector on a scripted calendar (main calendar, 30 days back and 180 ahead). Graph's list of changes only says whether anything is new; then the window is listed and compared with what was handed over, because Microsoft does not document what that list holds of repeating events. Not used by the daemon yet.
