@@ -35,7 +35,8 @@ const RULES: readonly Rule[] = [
   },
   {
     name: "url-credentials",
-    pattern: /\b([a-z][a-z0-9+.-]*:\/\/)([^\s:/@]+):([^\s@/]+)@/gi,
+    // The lookbehind starts it only where a run of such characters starts: linear time.
+    pattern: /(?<![a-z0-9+.-])\b([a-z][a-z0-9+.-]*:\/\/)([^\s:/@]+):([^\s@/]+)@/gi,
     replace: (_m, scheme, user) => `${scheme}${user}:${SECRET_MARK}@`,
   },
   {
@@ -66,7 +67,8 @@ const RULES: readonly Rule[] = [
     name: "key-value",
     // password=..., "api_key": "...", DB_PASSWORD: ..., Password=...; in connection strings.
     pattern: new RegExp(
-      `([A-Za-z0-9_.-]*(?:${KEY_WORDS})[A-Za-z0-9_.-]*["']?\\s*[:=]\\s*)(["']?)(?!\\[redacted\\])([^\\s"'\`,;]{6,})\\2`,
+      // The lookbehind starts it only where a run of name characters starts: linear time.
+      `(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:${KEY_WORDS})[A-Za-z0-9_.-]*["']?\\s*[:=]\\s*)(["']?)(?!\\[redacted\\])([^\\s"'\`,;]{6,})\\2`,
       "gi",
     ),
     replace: (_m, prefix, quote) => `${prefix}${quote}${SECRET_MARK}${quote}`,

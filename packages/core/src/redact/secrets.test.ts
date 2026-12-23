@@ -112,6 +112,18 @@ describe("redactSecrets (SPEC 9.6)", () => {
     expect(redactSecrets(text)).toEqual({ text, count: 0 });
   });
 
+  it("takes time in step with the text, also for one long word", () => {
+    // A base64 blob in a mail or a long agent summary must not stall the daemon.
+    for (const piece of ["b", "a-", "a.", "x:", "a@", "x/"]) {
+      const word = piece.repeat(100_000);
+      const started = performance.now();
+      redactSecrets(word);
+      expect(performance.now() - started, piece).toBeLessThan(1_000);
+    }
+    const word = "b".repeat(100_000);
+    expect(redactSecrets(`${word} password=${word}`).text).toBe(`${word} password=[redacted]`);
+  });
+
   it("names its rules", () => {
     expect(SECRET_RULES).toEqual([
       "private-key",
