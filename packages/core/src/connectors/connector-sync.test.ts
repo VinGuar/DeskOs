@@ -3,7 +3,7 @@ import path from "node:path";
 import { FakeClock, FakeConnector, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuditLog } from "../audit/audit-log.ts";
-import type { FetchPage, RawItem } from "./connector.ts";
+import { ConnectorFailure, type FetchPage, type RawItem } from "./connector.ts";
 import { ConnectorHost } from "./connector-host.ts";
 import { ConnectorSync, type ConnectorSyncOptions } from "./connector-sync.ts";
 import { isRemoval, SyncedItemStore } from "./synced-items.ts";
@@ -183,9 +183,11 @@ describe("ConnectorSync", () => {
 
   it("still waits when not even the failure can be saved", async () => {
     const s = await setup();
-    // A file where the folder should be.
-    writeFileSync(path.join(s.internalDir, "sync"), "");
-    s.mail.failNext("read", "error");
+    s.mail.fetchSince = async () => {
+      // A file where the folder should be. Only now: systems differ on reading below a file.
+      writeFileSync(path.join(s.internalDir, "sync"), "");
+      throw new ConnectorFailure("error", "source is down");
+    };
     expect(await s.sync.sync("mail")).toMatchObject({ outcome: "failed" });
     expect(s.errors).toHaveLength(1);
     expect(await s.sync.sync("mail")).toMatchObject({ outcome: "waiting" });
