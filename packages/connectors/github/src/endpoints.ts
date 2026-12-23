@@ -1,11 +1,15 @@
 import { z } from "zod";
 import {
+  type BranchHead,
+  branchHeadSchema,
   type CombinedStatus,
   type Commit,
   type CreatedComment,
+  type CreatedPull,
   combinedStatusSchema,
   commitSchema,
   createdCommentSchema,
+  createdPullSchema,
   type Deployment,
   type DeploymentStatus,
   deploymentSchema,
@@ -37,6 +41,8 @@ export interface Write<T> {
   readonly body: Readonly<Record<string, unknown>>;
   /** The status that says it was done. */
   readonly created: number;
+  /** Likely reasons when GitHub does not accept the content. */
+  readonly refused?: string;
   readonly schema: z.ZodType<T>;
 }
 
@@ -45,6 +51,8 @@ const PER_PAGE = "100";
 // Managed accounts have an underscore in their login.
 const REPO = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** Stricter than Git: no part starts with a dot, and only characters that are safe to show and send. */
+const BRANCH = /^(?!-)(?:[\w+@#=,-][\w.+@#=,-]*\/)*[\w+@#=,-][\w.+@#=,-]*$/;
 
 type StateFilter = "open" | "closed" | "all";
 
@@ -95,6 +103,16 @@ export const endpoints = {
         ...since(opts.since),
       },
       schema: z.array(issueSchema),
+    };
+  },
+
+  /** Where a branch is now. */
+  branchHead(repo: string, name: string): Endpoint<BranchHead> {
+    const parts = branch(name).split("/").map(encodeURIComponent);
+    return {
+      path: `${repoPath(repo)}/git/ref/heads/${parts.join("/")}`,
+      query: {},
+      schema: branchHeadSchema,
     };
   },
 
@@ -162,6 +180,26 @@ export const writes = {
       schema: createdCommentSchema,
     };
   },
+
+  /** A pull request between two branches of the same repository. */
+  pull(
+    repo: string,
+    pull: { title: string; text: string; head: string; base: string },
+  ): Write<CreatedPull> {
+    return {
+      path: `${repoPath(repo)}/pulls`,
+      body: {
+        title: pull.title,
+        body: pull.text,
+        head: branch(pull.head),
+        base: branch(pull.base),
+      },
+      created: 201,
+      schema: createdPullSchema,
+      refused:
+        "the branch may already have an open pull request, have nothing new, or the target branch may not exist",
+    };
+  },
 };
 
 /** Values that end up in a path are checked, so none can point the request somewhere else. */
@@ -170,8 +208,27 @@ function repoPath(repo: string): string {
   return `/repos/${repo}`;
 }
 
+export function isCommitId(value: string): boolean {
+  return SHA.test(value);
+}
+
+export function isBranchName(value: string): boolean {
+  return (
+    value.length <= 200 &&
+    BRANCH.test(value) &&
+    !value.includes("..") &&
+    !value.endsWith(".") &&
+    !value.split("/").some((part) => part.endsWith(".lock"))
+  );
+}
+
+function branch(value: string): string {
+  if (!isBranchName(value)) throw new Error(`not a branch name: ${JSON.stringify(value)}`);
+  return value;
+}
+
 function sha(value: string): string {
-  if (!SHA.test(value)) throw new Error(`not a full commit id: ${JSON.stringify(value)}`);
+  if (!isCommitId(value)) throw new Error(`not a full commit id: ${JSON.stringify(value)}`);
   return value;
 }
 

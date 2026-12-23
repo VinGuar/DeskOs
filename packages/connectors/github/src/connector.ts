@@ -12,7 +12,7 @@ import {
   systemClock,
 } from "@deskos/core";
 import { type GitHubClient, GitHubFailure } from "./client.ts";
-import { type Comment, commentTarget, readComment } from "./comment.ts";
+import { COMMENT, commentTarget, readComment } from "./comment.ts";
 import {
   type Cursor,
   decodeCursor,
@@ -27,7 +27,12 @@ import {
   writeSeen,
 } from "./cursor.ts";
 import { type Endpoint, endpoints, writes } from "./endpoints.ts";
+import { OPEN_PULL, type PullToOpen, pullPreview, readPullToOpen } from "./pull-request.ts";
+import { refuse } from "./request.ts";
 import { type ReadResult, readers } from "./resources.ts";
+
+/** What this connector can do once the owner turns it on, for `act_types` in the config. */
+export const GITHUB_ACT_TYPES = [COMMENT, OPEN_PULL] as const;
 
 /** A call takes on no further listing once it has done this much. The host allows 60 s. */
 const ENOUGH_REQUESTS = 20;
@@ -52,7 +57,8 @@ interface Stop {
  * Reads the configured repositories in rounds: every resource of every
  * repository once, spread over as many calls as it takes (`more` is true until
  * the round ends). Design: DECISIONS.md "GitHub sync (M4-T01, part 2)".
- * Comments: "Drafts and acts, GitHub comments (M4-T06, part 1)".
+ * Acts: "Drafts and acts, GitHub comments (M4-T06, part 1)" and "Opening a
+ * pull request (M4-T06, part 3a)".
  */
 export class GitHubConnector implements Connector {
   readonly id: string;
@@ -143,25 +149,60 @@ export class GitHubConnector implements Connector {
 
   /** Made here, from the request alone: nothing is sent to GitHub or stored there. */
   async draft(req: DraftRequest): Promise<Draft> {
-    const comment = this.#comment(req);
-    const target = commentTarget(comment);
-    return {
-      type: req.type,
-      target,
-      preview: `Comment on ${target}:\n\n${comment.text}`,
-      params: { text: comment.text },
-    };
+    switch (req.type) {
+      case COMMENT: {
+        const comment = readComment(req, this.#repositories);
+        const target = commentTarget(comment);
+        return {
+          type: req.type,
+          target,
+          preview: `Comment on ${target}:\n\n${comment.text}`,
+          params: { text: comment.text },
+        };
+      }
+      case OPEN_PULL: {
+        const pull = readPullToOpen(req, this.#repositories);
+        const { repository: target, ...params } = pull;
+        return { type: req.type, target, preview: pullPreview(pull), params };
+      }
+      default:
+        throw unknownType(req.type);
+    }
   }
 
   /** Checks the request again: an approval says what the owner saw, not that it fits this connector. */
   async act(req: ActRequest, _approval: Approval, signal: AbortSignal): Promise<ActResult> {
-    const { repository, number, text } = this.#comment(req);
-    const made = await this.#client.post(writes.comment(repository, number, text), { signal });
-    return made === null ? {} : { ref: `comment:${made.id}`, data: { url: made.html_url } };
+    switch (req.type) {
+      case COMMENT: {
+        const { repository, number, text } = readComment(req, this.#repositories);
+        const made = await this.#client.post(writes.comment(repository, number, text), { signal });
+        return made === null ? {} : { ref: `comment:${made.id}`, data: { url: made.html_url } };
+      }
+      case OPEN_PULL:
+        return this.#openPull(readPullToOpen(req, this.#repositories), signal);
+      default:
+        throw unknownType(req.type);
+    }
   }
 
-  #comment(req: ActRequest): Comment {
-    return readComment(req, this.#repositories);
+  /** A pull request shows whatever its branch holds, so the branch must be at the approved commit. */
+  async #openPull(pull: PullToOpen, signal: AbortSignal): Promise<ActResult> {
+    const { repository, head, commit } = pull;
+    const found = await this.#client
+      .get(endpoints.branchHead(repository, head), { signal })
+      .catch((err: unknown) => {
+        if (!(err instanceof GitHubFailure) || err.httpStatus !== 404) throw err;
+        throw refuse(
+          `nothing was sent: ${head} is not in ${repository} on GitHub, or the token cannot see it`,
+        );
+      });
+    if (!found.changed || found.data.object.sha !== commit) {
+      throw refuse(`nothing was sent: ${head} on GitHub is not at the approved commit`);
+    }
+    const made = await this.#client.post(writes.pull(repository, pull), { signal });
+    return made === null
+      ? {}
+      : { ref: `${repository}#${made.number}`, data: { url: made.html_url } };
   }
 
   /** Forgets repositories that are no longer configured. */
@@ -215,6 +256,11 @@ export class GitHubConnector implements Connector {
     writeSeen(cursor, stop.key, stop.resource, { mark, digest });
     return digest !== undefined && digest === seen.digest ? { ...result, items: [] } : result;
   }
+}
+
+function unknownType(type: string) {
+  const known = GITHUB_ACT_TYPES.join(" or ");
+  return refuse(`GitHub drafts can only be of type ${known}, not ${JSON.stringify(type)}`);
 }
 
 /**

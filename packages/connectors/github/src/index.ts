@@ -8,14 +8,15 @@ export {
   GitHubFailure,
   type HttpFetch,
 } from "./client.ts";
-export { GITHUB_ACT_TYPES } from "./comment.ts";
-export { GitHubConnector, type GitHubConnectorOptions } from "./connector.ts";
+export { GITHUB_ACT_TYPES, GitHubConnector, type GitHubConnectorOptions } from "./connector.ts";
 export { MAX_REPOSITORIES } from "./cursor.ts";
 export { type Endpoint, endpoints, type Write, writes } from "./endpoints.ts";
 export type {
+  BranchHead,
   CombinedStatus,
   Commit,
   CreatedComment,
+  CreatedPull,
   Deployment,
   DeploymentStatus,
   Issue,

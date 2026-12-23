@@ -814,6 +814,16 @@
 - No "send again" button: the approval is spent, and after an uncertain send a second one could post twice. The text can be copied.
 - No new outside dependencies.
 
+## 2026-12-23: Opening a pull request (M4-T06, part 3a)
+- Act type `pull_request.open` in the GitHub connector, target `owner/name`, params `title`, `text`, `head`, `commit`, `base`, and nothing else. Off by default like comments, turned on by its own name in `act_types`.
+- It only opens the pull request. The branch must already be on GitHub, in the same repository. Pushing is a separate write and is not built yet (part 3b); this connector has no way to push.
+- The approval names the full commit id. Before opening, `act` reads where the branch is on GitHub and refuses when it is somewhere else, because a pull request shows whatever its branch holds. Somebody can still push between that check and the opening, or after it: GitHub has no way to bind a pull request to a commit.
+- Branch names are checked more strictly than Git does (ASCII letters, digits, and `_ . + @ # = , - /`). `user:branch` is refused, so a pull request never comes from a fork.
+- No draft pull requests (not available in every repository) and no reviewers or labels yet.
+- A 422 names the likely reasons (one is already open, nothing new, no such target branch), without quoting GitHub.
+- The checks shared with comments (repository, hidden characters, length) are in `request.ts`.
+- No new outside dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".
@@ -922,6 +932,7 @@
   - `body.data` is base64url; with `attachmentId` the contents need a request of their own.
   - Quota units: profile 1, history 2, list 5, get 20 (60 with `full` or `raw`), `threads.get` 40 (120). 6,000 a minute per user, 1,200,000 per project. Limits answer 403 (`rateLimitExceeded`, `userRateLimitExceeded`, `dailyLimitExceeded`) or 429.
   - Not documented there: how long page tokens live, the character set of `data`, whether headers come decoded, the `CHAT` label (from memory).
+- GitHub opening a pull request (read 2026-12-23 from docs.github.com `/en/rest/pulls/pulls`, `/en/rest/git/refs`, and the fine-grained permissions page; nothing opened): `POST /repos/{owner}/{repo}/pulls` with `title`, `head`, `base`, `body`, 201 when made, else 403 or 422; "Pull requests" (write); it notifies people. `GET /repos/{owner}/{repo}/git/ref/heads/<branch>` gives `object.sha`, 404 when there is none; "Contents" (read). The 256 character title limit is from memory, not on the page.
 - GitHub issue comments (read 2026-12-23 from docs.github.com `/en/rest/issues/comments`, version 2026-03-10, and the best practices page; nothing posted): `POST /repos/{owner}/{repo}/issues/{issue_number}/comments` with `body`, 201 when made, else 403, 404, 410, 422. Works for pull requests too. Fine-grained tokens: "Issues" or "Pull requests" (write). It notifies people. Redirects can be 301, 302, or 307. At least a second between many writes. The 65,536 character limit is from memory, not on the page.
 - GitHub REST API (read 2026-12-22 from docs.github.com, the pages under /en/rest; schemas then checked against live answers for the public repository `cli/cli` without a token; nothing tried with a token yet):
   - Versions `2026-03-10` (used here) and `2022-11-28` (until March 10, 2028; the default without `X-GitHub-Api-Version`). A retired version answers 410. `User-Agent` is required.

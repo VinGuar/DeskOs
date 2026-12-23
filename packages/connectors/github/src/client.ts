@@ -148,9 +148,12 @@ export class GitHubClient {
     }
     if (res.status === 422) {
       await discard(res);
-      throw new GitHubFailure("error", `GitHub did not accept the content for ${write.path}`, {
-        httpStatus: res.status,
-      });
+      const why = write.refused === undefined ? "" : `: ${write.refused}`;
+      throw new GitHubFailure(
+        "error",
+        `GitHub did not accept the content for ${write.path}${why}`,
+        { httpStatus: res.status },
+      );
     }
     const failure = await this.#failure(res, write.path, opts.signal, "write to");
     throw res.status >= 500 || res.status < 300 ? unsure(failure.message, res.status) : failure;

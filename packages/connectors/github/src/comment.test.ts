@@ -8,8 +8,8 @@ import {
 import { FakeClock, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { GitHubClient } from "./client.ts";
-import { MAX_COMMENT_CHARS } from "./comment.ts";
 import { GitHubConnector } from "./connector.ts";
+import { MAX_TEXT_CHARS } from "./request.ts";
 
 const API = "https://api.example.test";
 const signal = new AbortController().signal;
@@ -65,7 +65,7 @@ describe("drafting a comment", () => {
     ["no text", { params: {} }, /a text and nothing else/],
     ["something extra", { params: { text: "a", state: "closed" } }, /a text and nothing else/],
     ["blank text", { params: { text: " \n" } }, /empty/],
-    ["a text too long", { params: { text: "a".repeat(MAX_COMMENT_CHARS + 1) } }, /longer than/],
+    ["a text too long", { params: { text: "a".repeat(MAX_TEXT_CHARS + 1) } }, /longer than/],
     ["a direction override", { params: { text: "a\u202eb" } }, /hidden characters/],
     ["a control character", { params: { text: "a\u0008b" } }, /hidden characters/],
     ["tag characters", { params: { text: "a\u{e0041}b" } }, /hidden characters/],

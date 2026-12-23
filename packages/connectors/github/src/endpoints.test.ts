@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Endpoint, endpoints } from "./endpoints.ts";
+import { type Endpoint, endpoints, isBranchName } from "./endpoints.ts";
 
 // Hand-written from GitHub's documented response schemas, not recorded.
 const at = "2026-01-02T03:04:05Z";
@@ -202,5 +202,39 @@ describe("response schemas", () => {
     expect(schema.safeParse([untitled]).success).toBe(false);
     expect(schema.safeParse([{ ...pull, updated_at: "yesterday" }]).success).toBe(false);
     expect(schema.safeParse({ pulls: [pull] }).success).toBe(false);
+  });
+});
+
+describe("branch names", () => {
+  it.each(["main", "deskos/job-1", "feature/a.b", "fix_#12", "v1.0+x"])("takes %s", (name) => {
+    expect(isBranchName(name)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "/a",
+    "a/",
+    "a//b",
+    ".a",
+    "a/.b",
+    "a..b",
+    "a.",
+    "a.lock",
+    "a.lock/b",
+    "-a",
+    "a b",
+    "a:b",
+    "a%2fb",
+    "a?b",
+    "a".repeat(201),
+  ])("refuses %j", (name) => {
+    expect(isBranchName(name)).toBe(false);
+    expect(() => endpoints.branchHead("octo/app", name)).toThrow(/not a branch name/);
+  });
+
+  it("encodes a name for the path", () => {
+    expect(endpoints.branchHead("octo/app", "fix/#12").path).toBe(
+      "/repos/octo/app/git/ref/heads/fix/%2312",
+    );
   });
 });

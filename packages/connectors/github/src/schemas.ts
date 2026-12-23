@@ -130,6 +130,14 @@ export type CombinedStatus = z.output<typeof combinedStatusSchema>;
 export const createdCommentSchema = z.object({ id, html_url: z.string() });
 export type CreatedComment = z.output<typeof createdCommentSchema>;
 
+/** The answer to a new pull request. */
+export const createdPullSchema = z.object({ number: id, html_url: z.string() });
+export type CreatedPull = z.output<typeof createdPullSchema>;
+
+/** What a branch points at. */
+export const branchHeadSchema = z.object({ object: z.object({ sha: z.string() }) });
+export type BranchHead = z.output<typeof branchHeadSchema>;
+
 export const deploymentSchema = z.object({
   id,
   sha: z.string(),
