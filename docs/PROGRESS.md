@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 20)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 21)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, under way: the client is done). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, under way: the client and the connector are done, the daemon does not use them yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1976 passed and 37 skipped locally on Windows (overnight pass 20; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 19). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2012 passed and 37 skipped locally on Windows (overnight pass 21; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 19). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Slack connector (M4-T03 part 2): `packages/connectors/slack/src/{connector,message}.test.ts` (see TESTING.md), on a scripted workspace. Not tried with a token; nothing uses it yet.
 - Slack client (M4-T03 part 1): `packages/connectors/slack/src/client.test.ts` (see TESTING.md), on scripted answers. Not tried with a token; nothing uses it yet.
 - Paste-in for email and chat (M4-T02 part 5b-3a): `packages/connectors/paste/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). UI (part 5b-3b): `packages/ui-core/src/shell/pastes.test.tsx`, Playwright `apps/web/e2e/pastes.spec.ts`; screenshots in light and dark checked.
 - Mail from an import folder (M4-T02 parts 5b-1 and 5b-2): `packages/connectors/mail/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md), on hand-written files in real temp folders. No real export tried.
@@ -116,6 +117,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 21
+- Did: M4-T03 part 2 (`698d1ce`): the Slack connector (direct and group messages, selected channels, threads, edits, mentions), its cursor, message text, and a scripted Slack for tests. The shape of a chat message moved to core, shared with pastes.
+- Verified by: lint, typecheck, boundary, em dash, and secret checks, `pnpm audit`, `pnpm test:coverage` (2012 passed, 37 skipped, floors met; the first full run lost `apps/daemon/src/connectors.test.ts` to the known 0xC0000409 worker crash, it passed alone and in the second full run). No e2e run locally: no UI or daemon change. CI run 51309316555 on `698d1ce`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS never got a runner (queued for over 10 minutes, then cancelled by the docs push), so the connector is not proven on macOS yet: check the macOS job of the docs push after it.
+- Left off at: M4-T03 part 3, config and connecting.
+- Decisions: DECISIONS.md "Slack connector (M4-T03, part 2)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 20
 - Did: M4-T03 part 1 (`de06c81`): read Slack's current docs and logged them, chose the scopes and how to connect, built the read-only client. T03 is split in three; it stays open.
