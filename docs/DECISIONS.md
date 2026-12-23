@@ -437,6 +437,12 @@
 - Not in v1: virtual desktops (the documented API cannot create or switch desktops; the capability is false, so extra layout screens share real ones and the result says so); DeskOS views as mode targets (a new browser window would need the daemon token on its command line; waits for one-time sign-in links; answers "not supported"); PowerToys FancyZones integration (windows are placed by coordinates, and the re-check after placing undoes a move FancyZones or the app makes during start); toasts appear under "Windows PowerShell" (WinRT through PowerShell's app id, because DeskOS has no app identity of its own until it has an installer).
 - Tests: the contract suite runs against the real adapter on Windows (`os-system`, CI windows-latest and this machine), a read-only real-helper suite, and an opt-in real-desk suite (`DESKOS_DESK_TESTS=1`) that opens, places, finds, moves, and closes a folder window of its own. TESTING.md D1 to D11 has the results from this machine.
 
+## 2026-12-22: Shared helper package (`@deskos/os-helper`)
+- Decision: the parts of a helper-driven desk adapter that do not depend on the OS live in `packages/adapters/os-helper`: the JSON-lines protocol (`protocol.ts`), the helper process client (`helper-client.ts`: requests by id, timeouts, start failures), and `HelperSession` (start on first use, restart with backoff when hotkeys need it, bind hotkeys again after a restart, debounce display changes, run modes one at a time). A platform gives the session its `SpawnHelper`, a `HotkeyCodec` (key codes, labels, refusal messages), and its start-failure wording. `@deskos/os-helper/testing` has `ScriptedHelperProcess` for tests. The Windows adapter moved onto it unchanged in behavior; the mac adapter (M3-T02) uses it too.
+- Protocol change: an error reply's OS error number is `native` (was `win32`).
+- Why: the Windows adapter had all of it inline; a second copy for the mac would drift. Inheritance was the other option; composition keeps each adapter a plain class with its own decisions.
+- No new external dependencies.
+
 ## Spec deviations
 - 2026-12-22: `OsAdapter.registerHotkey` is async and `OsAdapter` has an optional `close()` (SPEC 4.5 sketch: sync, no close). Windows reports `virtualDesktops: false`, so on one screen a multi-screen mode shares that screen instead of using virtual desktops (F2 allows it: "where the adapter supports it"). See "Windows adapter (M3-T03)".
 - 2026-12-22: No separate Chat view; Home is the full-page Ask placement and the panel opens over every view. See "UI redesign".

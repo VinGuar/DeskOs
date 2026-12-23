@@ -139,6 +139,19 @@ importers:
         specifier: workspace:*
         version: link:../os-contract
 
+  packages/adapters/os-helper:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@deskos/testkit':
+        specifier: workspace:*
+        version: link:../../testkit
+
   packages/adapters/os-system:
     dependencies:
       '@deskos/core':
@@ -157,6 +170,9 @@ importers:
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
+      '@deskos/os-helper':
+        specifier: workspace:*
+        version: link:../os-helper
       zod:
         specifier: ^4.6.7
         version: 4.6.7

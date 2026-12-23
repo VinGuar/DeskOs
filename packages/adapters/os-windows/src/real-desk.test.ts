@@ -2,8 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { monitorSchema, systemClock, windowInfoSchema } from "@deskos/core";
+import { HelperClient } from "@deskos/os-helper";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HelperClient, spawnPowerShellHelper } from "./helper-client.ts";
+import { spawnPowerShellHelper, windowsStartFailure } from "./powershell.ts";
 import { WindowsOsAdapter } from "./windows-os-adapter.ts";
 
 /**
@@ -74,7 +75,9 @@ describe.runIf(onWindows)("the Windows helper on this machine", () => {
     "finds programs on the owner's PATH and nowhere else",
     async () => {
       const helper = new HelperClient({
+        name: "Windows helper",
         spawn: spawnPowerShellHelper,
+        startFailure: windowsStartFailure,
         clock: systemClock,
         readyTimeoutMs: SLOW,
         onEvent: () => {},
@@ -105,7 +108,9 @@ describe.runIf(deskTests)("the real desk (DESKOS_DESK_TESTS=1)", () => {
       // The helper swaps its environment for the owner's normal one when it starts.
       process.env.DESKOS_LEAK_PROBE = "leaked";
       const helper = new HelperClient({
+        name: "Windows helper",
         spawn: spawnPowerShellHelper,
+        startFailure: windowsStartFailure,
         clock: systemClock,
         readyTimeoutMs: SLOW,
         onEvent: () => {},
@@ -141,7 +146,9 @@ describe.runIf(deskTests)("the real desk (DESKOS_DESK_TESTS=1)", () => {
       const folder = mkdtempSync(path.join(tmpdir(), "deskos placement "));
       const os = new WindowsOsAdapter({ configDir: folder });
       const helper = new HelperClient({
+        name: "Windows helper",
         spawn: spawnPowerShellHelper,
+        startFailure: windowsStartFailure,
         clock: systemClock,
         readyTimeoutMs: SLOW,
         onEvent: () => {},

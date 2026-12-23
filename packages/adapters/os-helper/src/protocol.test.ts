@@ -15,13 +15,13 @@ describe("parseMessage", () => {
       ok: true,
       value: [1],
     });
-    expect(parseMessage('{"id":2,"ok":false,"error":"no","code":"gone","win32":5}')).toEqual({
+    expect(parseMessage('{"id":2,"ok":false,"error":"no","code":"gone","native":5}')).toEqual({
       type: "reply",
       id: 2,
       ok: false,
       error: "no",
       code: "gone",
-      win32: 5,
+      native: 5,
     });
     expect(parseMessage('{"id":2,"ok":false,"error":"no"}')).toEqual({
       type: "reply",
@@ -33,7 +33,7 @@ describe("parseMessage", () => {
 
   it("ignores anything else instead of throwing", () => {
     for (const line of [
-      "WARNING: something PowerShell said",
+      "WARNING: something a runtime said",
       "[1,2]",
       "null",
       '"text"',
@@ -48,7 +48,7 @@ describe("parseMessage", () => {
 });
 
 describe("encodeRequest", () => {
-  it("writes one ASCII line, so the console code page cannot change it", () => {
+  it("writes one ASCII line, so the helper's input encoding cannot change it", () => {
     const line = encodeRequest(4, "launch", {
       file: "C:\\Dossiers\\caf\u00e9 \u{1F600}",
       id: 99,

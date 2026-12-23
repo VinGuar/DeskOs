@@ -478,7 +478,7 @@ describe("WindowsOsAdapter: opening a mode", () => {
     desk.apps = [code];
     const elevated = rawWindow({ process: "Code" });
     desk.windows = [elevated];
-    desk.failNext("place", { error: "Access is denied.", win32: 5 });
+    desk.failNext("place", { error: "Access is denied.", native: 5 });
     const r = await settle(
       os.openMode(
         mode(
@@ -527,7 +527,7 @@ describe("WindowsOsAdapter: opening a mode", () => {
   it("reports a launch Windows refused", async () => {
     const { os, desk, settle } = setup();
     desk.apps = [code];
-    desk.failNext("launch", { error: "The system cannot find the file specified.", win32: 2 });
+    desk.failNext("launch", { error: "The system cannot find the file specified.", native: 2 });
     const r = await settle(
       os.openMode(
         mode({ monitorId: MONITOR_1.id, rect: HALF_LEFT, open: { kind: "app", app: "code" } }),

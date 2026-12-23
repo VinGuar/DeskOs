@@ -14,15 +14,21 @@ import {
   ok,
   type Placement,
   type PlacementReport,
-  parseHotkey,
   type ResolvedMode,
   resolvedModeSchema,
   systemClock,
-  type TimerHandle,
   unsupported,
   type WindowInfo,
   type WindowRef,
 } from "@deskos/core";
+import {
+  codeOf,
+  HelperSession,
+  type HotkeyCodec,
+  messageOf,
+  nativeOf,
+  type SpawnHelper,
+} from "@deskos/os-helper";
 import { z } from "zod";
 import {
   isAppWindow,
@@ -37,13 +43,6 @@ import {
   type Remembered,
   toWindowInfo,
 } from "./desk.ts";
-import {
-  HelperClient,
-  HelperError,
-  type HelperEvent,
-  type SpawnHelper,
-  spawnPowerShellHelper,
-} from "./helper-client.ts";
 import { hotkeyCode } from "./keys.ts";
 import {
   joinArgs,
@@ -54,6 +53,7 @@ import {
   planTerminal,
   planUrl,
 } from "./launch.ts";
+import { spawnPowerShellHelper, windowsStartFailure } from "./powershell.ts";
 import {
   type DefaultBrowser,
   defaultBrowserSchema,
@@ -128,32 +128,12 @@ export interface WindowsOsAdapterOptions {
   onError?: (err: unknown) => void;
 }
 
-interface Binding {
-  readonly id: number;
-  readonly combo: string;
-  readonly modifiers: number;
-  readonly vk: number;
-  readonly callback: () => void;
-}
-
 const placedSchema = z.object({
   x: z.number(),
   y: z.number(),
   width: z.number(),
   height: z.number(),
 });
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function win32Of(err: unknown): number | undefined {
-  return err instanceof HelperError ? err.win32 : undefined;
-}
-
-function codeOf(err: unknown): string | undefined {
-  return err instanceof HelperError ? err.code : undefined;
-}
 
 function toMonitor(m: RawMonitor): Monitor {
   return {
@@ -170,13 +150,22 @@ export function windowsLabel(combo: string): string {
   return combo.replace(/\bMeta\b/, "Win");
 }
 
+const WINDOWS_HOTKEYS: HotkeyCodec = {
+  args: (hotkey) => hotkeyCode(hotkey),
+  label: windowsLabel,
+  failure: (err, label) =>
+    codeOf(err) === "taken"
+      ? `${label} is already used by Windows or another app.`
+      : `Could not register ${label}: ${messageOf(err)}`,
+};
+
 /** Windows keeps toast tags short; the same tag still replaces the same toast. */
 export function toastTag(tag: string): string {
   return createHash("sha256").update(tag).digest("hex").slice(0, 16);
 }
 
 function launchFailure(plan: LaunchPlan, err: unknown): string {
-  switch (win32Of(err)) {
+  switch (nativeOf(err)) {
     case 2:
     case 3:
       return `Could not start ${plan.file}: it was not found.`;
@@ -188,7 +177,7 @@ function launchFailure(plan: LaunchPlan, err: unknown): string {
 }
 
 function placeFailure(err: unknown): string {
-  if (win32Of(err) === 5) {
+  if (nativeOf(err) === 5) {
     return "Windows did not let DeskOS move this window. It may be running as administrator.";
   }
   if (codeOf(err) === "gone") return "The window closed before it could be placed.";
@@ -200,34 +189,29 @@ export class WindowsOsAdapter implements OsAdapter {
   readonly #configDir: string;
   readonly #home: string;
   readonly #clock: Clock;
-  readonly #spawn: SpawnHelper;
   readonly #timing: WindowsTiming;
   readonly #onError: (err: unknown) => void;
-  #helper: HelperClient | null = null;
-  #closed = false;
-  #upSince = 0;
-  #restarts = 0;
-  #restartTimer: TimerHandle | null = null;
-  /** Live hotkeys by canonical combo. */
-  readonly #bindings = new Map<string, Binding>();
-  /** Combos whose registration is in flight. */
-  readonly #registering = new Set<string>();
-  #nextHotkey = 1;
-  readonly #monitorListeners = new Set<(monitors: Monitor[]) => void>();
-  #displaysTimer: TimerHandle | null = null;
+  readonly #session: HelperSession;
   #apps: { readonly list: RawApp[]; readonly at: number } | null = null;
   /** The window each placement put in place last time, for running a mode again (F2 AC4). */
   readonly #remembered = new Map<string, Remembered>();
-  /** One mode at a time: launches running side by side cannot tell their windows apart. */
-  #queue: Promise<unknown> = Promise.resolve();
 
   constructor(opts: WindowsOsAdapterOptions) {
     this.#configDir = opts.configDir;
     this.#home = opts.home ?? os.homedir();
     this.#clock = opts.clock ?? systemClock;
-    this.#spawn = opts.spawnHelper ?? spawnPowerShellHelper;
     this.#timing = { ...DEFAULT_TIMING, ...opts.timing };
     this.#onError = opts.onError ?? (() => {});
+    this.#session = new HelperSession({
+      name: "Windows helper",
+      spawn: opts.spawnHelper ?? spawnPowerShellHelper,
+      clock: this.#clock,
+      timing: this.#timing,
+      hotkeys: WINDOWS_HOTKEYS,
+      monitors: () => this.listMonitors(),
+      onError: this.#onError,
+      startFailure: windowsStartFailure,
+    });
   }
 
   capabilities(): OsCapabilities {
@@ -238,52 +222,12 @@ export class WindowsOsAdapter implements OsAdapter {
     return this.#configDir;
   }
 
-  async registerHotkey(combo: string, callback: () => void): Promise<OsResult<Disposable>> {
-    let canonical: string;
-    let code: { modifiers: number; vk: number };
-    try {
-      const hotkey = parseHotkey(combo);
-      canonical = hotkey.combo;
-      code = hotkeyCode(hotkey);
-    } catch (err) {
-      return failed(messageOf(err));
-    }
-    const label = windowsLabel(canonical);
-    if (this.#bindings.has(canonical) || this.#registering.has(canonical)) {
-      return failed(`${label} is already registered`);
-    }
-    const id = this.#nextHotkey++;
-    this.#registering.add(canonical);
-    try {
-      await this.#call("registerHotkey", { hotkey: id, ...code }, z.null());
-    } catch (err) {
-      return failed(
-        codeOf(err) === "taken"
-          ? `${label} is already used by Windows or another app.`
-          : `Could not register ${label}: ${messageOf(err)}`,
-      );
-    } finally {
-      this.#registering.delete(canonical);
-    }
-    const binding: Binding = { id, combo: canonical, ...code, callback };
-    this.#bindings.set(canonical, binding);
-    let disposed = false;
-    return ok({
-      dispose: () => {
-        if (disposed) return;
-        disposed = true;
-        if (this.#bindings.get(canonical) === binding) this.#bindings.delete(canonical);
-        // A helper that is gone took the hotkey with it.
-        const helper = this.#helper;
-        if (helper?.alive) helper.request("unregisterHotkey", { hotkey: id }).catch(() => {});
-      },
-    });
+  registerHotkey(combo: string, callback: () => void): Promise<OsResult<Disposable>> {
+    return this.#session.registerHotkey(combo, callback);
   }
 
   openMode(mode: ResolvedMode): Promise<OsResult<PlacementReport[]>> {
-    const run = this.#queue.then(() => this.#openMode(mode));
-    this.#queue = run.catch(() => {});
-    return run;
+    return this.#session.serialize(() => this.#openMode(mode));
   }
 
   async focusWindow(ref: WindowRef): Promise<OsResult> {
@@ -327,17 +271,7 @@ export class WindowsOsAdapter implements OsAdapter {
   }
 
   onMonitorsChanged(callback: (monitors: Monitor[]) => void): Disposable {
-    this.#monitorListeners.add(callback);
-    // Display changes arrive through the helper, so it has to run.
-    this.#start().ready.catch((err: unknown) => this.#onError(err));
-    let disposed = false;
-    return {
-      dispose: () => {
-        if (disposed) return;
-        disposed = true;
-        this.#monitorListeners.delete(callback);
-      },
-    };
+    return this.#session.onMonitorsChanged(callback);
   }
 
   async notify(notification: OsNotification): Promise<OsResult> {
@@ -362,121 +296,18 @@ export class WindowsOsAdapter implements OsAdapter {
 
   /** Stops the helper; hotkeys go with it. The adapter is done after this. */
   async close(): Promise<void> {
-    this.#closed = true;
-    this.#restartTimer?.cancel();
-    this.#restartTimer = null;
-    this.#displaysTimer?.cancel();
-    this.#displaysTimer = null;
-    this.#bindings.clear();
-    this.#monitorListeners.clear();
-    this.#helper?.close();
-    this.#helper = null;
+    this.#session.close();
   }
 
   // ---- The helper ------------------------------------------------------
 
-  #start(): HelperClient {
-    if (this.#helper?.alive) return this.#helper;
-    const helper = new HelperClient({
-      spawn: this.#spawn,
-      clock: this.#clock,
-      readyTimeoutMs: this.#timing.readyMs,
-      onEvent: (event) => this.#event(event),
-      onExit: () => this.#lost(helper),
-    });
-    this.#helper = helper;
-    helper.ready.then(
-      () => this.#rebind(helper),
-      () => {
-        if (this.#helper === helper) this.#helper = null;
-      },
-    );
-    return helper;
-  }
-
-  async #ready(): Promise<HelperClient> {
-    if (this.#closed) throw new HelperError("DeskOS stopped using this desk.", "closed");
-    const helper = this.#start();
-    await helper.ready;
-    return helper;
-  }
-
-  async #call<T>(
+  #call<T>(
     op: string,
     args: Readonly<Record<string, unknown>>,
     schema: z.ZodType<T>,
     timeoutMs = this.#timing.requestMs,
   ): Promise<T> {
-    const helper = await this.#ready();
-    const value = await helper.request(op, args, timeoutMs);
-    const parsed = schema.safeParse(value);
-    if (!parsed.success) {
-      throw new HelperError(`The Windows helper gave an unexpected answer (${op}).`, "bad_reply");
-    }
-    return parsed.data;
-  }
-
-  /** After a restart: the hotkeys the last helper held. */
-  async #rebind(helper: HelperClient): Promise<void> {
-    this.#upSince = this.#clock.now();
-    for (const b of this.#bindings.values()) {
-      try {
-        await helper.request("registerHotkey", { hotkey: b.id, modifiers: b.modifiers, vk: b.vk });
-      } catch (err) {
-        this.#onError(
-          new Error(
-            `Hotkey ${b.combo} was lost when the Windows helper restarted: ${messageOf(err)}`,
-          ),
-        );
-      }
-    }
-  }
-
-  #lost(helper: HelperClient): void {
-    if (this.#helper === helper) this.#helper = null;
-    if (this.#closed || this.#bindings.size === 0) return;
-    // Hotkeys need a helper even when nothing calls: start another, backing off if it keeps dying.
-    if (this.#clock.now() - this.#upSince > 60_000) this.#restarts = 0;
-    const delay = Math.min(60_000, 1000 * 2 ** this.#restarts);
-    this.#restarts += 1;
-    this.#onError(new Error("The Windows helper stopped; starting it again for the hotkeys."));
-    this.#restartTimer?.cancel();
-    this.#restartTimer = this.#clock.setTimeout(() => {
-      this.#restartTimer = null;
-      if (!this.#closed) this.#start().ready.catch((err: unknown) => this.#onError(err));
-    }, delay);
-  }
-
-  #event(event: HelperEvent): void {
-    if (event.type === "hotkey") {
-      for (const b of this.#bindings.values()) {
-        if (b.id !== event.hotkey) continue;
-        try {
-          b.callback();
-        } catch (err) {
-          this.#onError(err);
-        }
-      }
-      return;
-    }
-    this.#displaysTimer?.cancel();
-    this.#displaysTimer = this.#clock.setTimeout(() => {
-      this.#displaysTimer = null;
-      this.#announceMonitors().catch((err: unknown) => this.#onError(err));
-    }, this.#timing.displaysDebounceMs);
-  }
-
-  async #announceMonitors(): Promise<void> {
-    if (this.#monitorListeners.size === 0) return;
-    const monitors = await this.listMonitors();
-    if (!monitors.ok) return;
-    for (const listener of [...this.#monitorListeners]) {
-      try {
-        listener(monitors.value);
-      } catch (err) {
-        this.#onError(err);
-      }
-    }
+    return this.#session.call(op, args, schema, timeoutMs);
   }
 
   #monitors(): Promise<RawMonitor[]> {
@@ -518,7 +349,7 @@ export class WindowsOsAdapter implements OsAdapter {
   }
 
   #sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => this.#clock.setTimeout(resolve, ms));
+    return this.#session.sleep(ms);
   }
 
   // ---- Modes -----------------------------------------------------------

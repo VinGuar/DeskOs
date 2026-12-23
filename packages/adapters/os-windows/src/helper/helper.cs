@@ -99,7 +99,7 @@ namespace DeskOs
                 var helperError = e as HelperError;
                 if (helperError != null) reply["code"] = helperError.Code;
                 var win32 = e as Win32Exception;
-                if (win32 != null) reply["win32"] = win32.NativeErrorCode;
+                if (win32 != null) reply["native"] = win32.NativeErrorCode;
                 Emit(reply);
             }
         }

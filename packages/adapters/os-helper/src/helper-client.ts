@@ -1,15 +1,13 @@
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import type { Clock, TimerHandle } from "@deskos/core";
 import { encodeRequest, LineSplitter, parseMessage } from "./protocol.ts";
 
 /**
- * One helper process (helper.ps1 and helper.cs) and the requests in flight
- * to it. The adapter starts one on first use and another if it dies.
+ * One helper process and the requests in flight to it. A session starts one
+ * on first use and another if it dies. How the process starts is the
+ * platform's business (SpawnHelper); everything after that is the same.
  */
 
-/** The process as the client uses it. Tests script one; spawnPowerShellHelper starts the real one. */
+/** The process as the client uses it. Tests script one; each platform starts the real one. */
 export interface HelperProcess {
   write(text: string): void;
   onOutput(cb: (chunk: string) => void): void;
@@ -27,86 +25,19 @@ export type HelperEvent =
 
 export class HelperError extends Error {
   readonly code: string | undefined;
-  readonly win32: number | undefined;
+  /** The OS's error number, when the helper had one. */
+  readonly native: number | undefined;
 
-  constructor(message: string, code?: string, win32?: number) {
+  constructor(message: string, code?: string, native?: number) {
     super(message);
     this.name = "HelperError";
     this.code = code;
-    this.win32 = win32;
+    this.native = native;
   }
 }
 
-/** The bootstrap's exit code when PowerShell runs in Constrained Language mode. */
-export const CONSTRAINED_EXIT = 3;
-
-/**
- * Reads helper.ps1 from line 1 of stdin and runs it with the same reader,
- * which reads helper.cs from line 2. Passed with -Command, which execution
- * policy does not govern; no script file is ever written.
- */
-export const BOOTSTRAP = [
-  "$ErrorActionPreference='Stop'",
-  "if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){exit 3}",
-  "$r=New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false))",
-  "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.ReadLine())))) $r",
-].join(";");
-
-/** Windows PowerShell 5.1 from the Windows folder, never whatever PATH finds first. */
-export function powershellPath(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): string {
-  const root = env.SystemRoot ?? env.windir ?? "C:\\Windows";
-  return path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-}
-
-function sourceLine(file: string): string {
-  const text = readFileSync(new URL(`./helper/${file}`, import.meta.url), "utf8").replace(
-    /^\uFEFF/,
-    "",
-  );
-  return Buffer.from(text, "utf8").toString("base64");
-}
-
-export function spawnPowerShellHelper(): HelperProcess {
-  const child = spawn(
-    powershellPath(),
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", BOOTSTRAP],
-    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-  );
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  // A helper that died mid-write must not take the daemon down with EPIPE.
-  child.stdin.on("error", () => {});
-  // The daemon's own work keeps Node running; the helper alone never does.
-  child.unref();
-  for (const stream of [child.stdin, child.stdout, child.stderr]) {
-    (stream as unknown as { unref?: () => void }).unref?.();
-  }
-  child.stdin.write(`${sourceLine("helper.ps1")}\n${sourceLine("helper.cs")}\n`);
-  let exited = false;
-  return {
-    write: (text) => {
-      if (child.stdin.writable) child.stdin.write(text);
-    },
-    onOutput: (cb) => child.stdout.on("data", cb),
-    onErrorOutput: (cb) => child.stderr.on("data", cb),
-    onExit: (cb) => {
-      const once = (code: number | null, error?: Error) => {
-        if (exited) return;
-        exited = true;
-        cb(code, error);
-      };
-      child.once("exit", (code) => once(code));
-      child.once("error", (err) => once(null, err));
-    },
-    kill: () => {
-      child.kill();
-    },
-  };
-}
-
-function firstLine(text: string): string {
+/** The first non-blank line of a process's output, cut to a readable length. */
+export function firstLine(text: string): string {
   const line = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -114,17 +45,16 @@ function firstLine(text: string): string {
   return (line ?? "").slice(0, 300);
 }
 
-export function startFailure(code: number | null, stderr: string, error?: Error): string {
-  if (error && (error as NodeJS.ErrnoException).code === "ENOENT") {
-    return "Windows PowerShell was not found, so DeskOS cannot control windows on this computer.";
-  }
-  if (code === CONSTRAINED_EXIT) {
-    return "PowerShell is locked to Constrained Language mode on this computer (an IT policy), so DeskOS cannot control windows here.";
-  }
-  const detail = firstLine(stderr) || (error ? error.message : "");
-  return detail
-    ? `The Windows helper stopped while starting: ${detail}`
-    : "The Windows helper stopped while starting.";
+/** Why a helper that never got ready stopped, in the words the owner sees. */
+export type StartFailure = (code: number | null, stderr: string, error?: Error) => string;
+
+export function defaultStartFailure(name: string): StartFailure {
+  return (_code, stderr, error) => {
+    const detail = firstLine(stderr) || (error ? error.message : "");
+    return detail
+      ? `The ${name} stopped while starting: ${detail}`
+      : `The ${name} stopped while starting.`;
+  };
 }
 
 interface Pending {
@@ -135,12 +65,16 @@ interface Pending {
 }
 
 export interface HelperClientOptions {
+  /** How messages name the helper: "Windows helper", "mac helper". */
+  name: string;
   spawn: SpawnHelper;
   clock: Clock;
   readyTimeoutMs: number;
   onEvent: (event: HelperEvent) => void;
   /** After a helper that had started stops, for any reason. */
   onExit: () => void;
+  /** Default: the first line the helper printed. */
+  startFailure?: StartFailure;
 }
 
 export class HelperClient {
@@ -148,6 +82,7 @@ export class HelperClient {
   readonly ready: Promise<void>;
   readonly #clock: Clock;
   readonly #opts: HelperClientOptions;
+  readonly #startFailure: StartFailure;
   readonly #pending = new Map<number, Pending>();
   readonly #lines = new LineSplitter();
   #process: HelperProcess | null = null;
@@ -162,6 +97,7 @@ export class HelperClient {
   constructor(opts: HelperClientOptions) {
     this.#opts = opts;
     this.#clock = opts.clock;
+    this.#startFailure = opts.startFailure ?? defaultStartFailure(opts.name);
     this.ready = new Promise<void>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
@@ -172,7 +108,7 @@ export class HelperClient {
       this.#readyTimer = null;
       const seconds = Math.round(opts.readyTimeoutMs / 1000);
       this.#rejectReady(
-        new HelperError(`The Windows helper did not start within ${seconds} seconds.`, "start"),
+        new HelperError(`The ${opts.name} did not start within ${seconds} seconds.`, "start"),
       );
       this.close();
     }, opts.readyTimeoutMs);
@@ -204,15 +140,16 @@ export class HelperClient {
     timeoutMs = 15_000,
   ): Promise<unknown> {
     const proc = this.#process;
+    const name = this.#opts.name;
     if (!this.#alive || !this.#started || proc === null) {
-      return Promise.reject(new HelperError("The Windows helper is not running.", "stopped"));
+      return Promise.reject(new HelperError(`The ${name} is not running.`, "stopped"));
     }
     const id = this.#nextId++;
     return new Promise<unknown>((resolve, reject) => {
       const timer = this.#clock.setTimeout(() => {
         this.#pending.delete(id);
-        reject(new HelperError(`The Windows helper did not answer in time (${op}).`, "timeout"));
-        // Stuck on something (a hung window, a busy shell): the next call starts a fresh one.
+        reject(new HelperError(`The ${name} did not answer in time (${op}).`, "timeout"));
+        // Stuck on something (a hung window, a busy app): the next call starts a fresh one.
         this.close();
       }, timeoutMs);
       this.#pending.set(id, { op, resolve, reject, timer });
@@ -249,7 +186,7 @@ export class HelperClient {
         this.#pending.delete(message.id);
         pending.timer.cancel();
         if (message.ok) pending.resolve(message.value);
-        else pending.reject(new HelperError(message.error, message.code, message.win32));
+        else pending.reject(new HelperError(message.error, message.code, message.native));
         return;
       }
     }
@@ -262,11 +199,11 @@ export class HelperClient {
     this.#readyTimer = null;
     for (const p of this.#pending.values()) {
       p.timer.cancel();
-      p.reject(new HelperError(`The Windows helper stopped (${p.op}).`, "stopped"));
+      p.reject(new HelperError(`The ${this.#opts.name} stopped (${p.op}).`, "stopped"));
     }
     this.#pending.clear();
     if (!this.#started) {
-      this.#rejectReady(new HelperError(startFailure(code, this.#stderr, error), "start"));
+      this.#rejectReady(new HelperError(this.#startFailure(code, this.#stderr, error), "start"));
       return;
     }
     this.#opts.onExit();

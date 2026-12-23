@@ -1,4 +1,9 @@
-import type { HelperProcess } from "./helper-client.ts";
+import type { HelperProcess } from "@deskos/os-helper";
+import {
+  type ScriptedAnswer,
+  ScriptedHelperProcess,
+  type ScriptedStart,
+} from "@deskos/os-helper/testing";
 import type { DefaultBrowser, RawApp, RawMonitor, RawRect, RawWindow } from "./protocol.ts";
 
 /**
@@ -16,7 +21,7 @@ export interface FakeLaunch {
 export interface FakeFailure {
   readonly error: string;
   readonly code?: string;
-  readonly win32?: number;
+  readonly native?: number;
 }
 
 export type StartMode = "ready" | "constrained" | "crash" | "silent";
@@ -59,75 +64,18 @@ export const MONITOR_2: RawMonitor = {
   dpi: 144,
 };
 
-class FakeHelperProcess implements HelperProcess {
-  readonly #desk: FakeWindowsDesk;
-  #out: (chunk: string) => void = () => {};
-  #err: (chunk: string) => void = () => {};
-  #exit: (code: number | null, error?: Error) => void = () => {};
-  #alive = true;
-
-  constructor(desk: FakeWindowsDesk, mode: StartMode) {
-    this.#desk = desk;
-    queueMicrotask(() => {
-      if (mode === "ready")
-        this.#out(`${JSON.stringify({ event: "ready", protocol: 1, pid: 42 })}\n`);
-      else if (mode === "constrained") this.exit(3);
-      else if (mode === "crash") {
-        this.#err(
-          "Add-Type : Cannot add type. Compilation errors occurred.\r\nAt line:9 char:1\r\n",
-        );
-        this.exit(1);
-      }
-    });
-  }
-
-  get alive(): boolean {
-    return this.#alive;
-  }
-
-  write(text: string): void {
-    if (!this.#alive) return;
-    for (const line of text.split("\n")) {
-      if (line.trim() === "") continue;
-      const request = JSON.parse(line) as { id: number; op: string } & Record<string, unknown>;
-      const { id, op, ...args } = request;
-      const reply = this.#desk.answer(op, args);
-      queueMicrotask(() => {
-        if (!this.#alive || reply === "hang") return;
-        this.#out(
-          `${JSON.stringify("error" in reply ? { id, ok: false, ...reply } : { id, ok: true, value: reply.value })}\n`,
-        );
-      });
-    }
-  }
-
-  onOutput(cb: (chunk: string) => void): void {
-    this.#out = cb;
-  }
-
-  onErrorOutput(cb: (chunk: string) => void): void {
-    this.#err = cb;
-  }
-
-  onExit(cb: (code: number | null, error?: Error) => void): void {
-    this.#exit = cb;
-  }
-
-  kill(): void {
-    this.exit(1);
-  }
-
-  /** Lines the helper writes on its own: noise, events. */
-  emit(line: string): void {
-    if (this.#alive) this.#out(`${line}\n`);
-  }
-
-  exit(code: number | null): void {
-    if (!this.#alive) return;
-    this.#alive = false;
-    // Windows frees a process's hotkeys when it ends.
-    this.#desk.hotkeys.clear();
-    queueMicrotask(() => this.#exit(code));
+/** How the fake helper starts, in the ways the real one fails. */
+function startOf(mode: StartMode): ScriptedStart {
+  switch (mode) {
+    case "constrained":
+      return { exitCode: 3 };
+    case "crash":
+      return {
+        stderr: "Add-Type : Cannot add type. Compilation errors occurred.\r\nAt line:9 char:1\r\n",
+        exitCode: 1,
+      };
+    default:
+      return mode;
   }
 }
 
@@ -150,18 +98,23 @@ export class FakeWindowsDesk {
     null;
   /** Runs after each placement: an app that resizes itself, say. */
   afterPlace: (w: RawWindow) => void = () => {};
-  readonly processes: FakeHelperProcess[] = [];
+  readonly processes: ScriptedHelperProcess[] = [];
   startMode: StartMode = "ready";
   readonly #failNext = new Map<string, FakeFailure | "hang">();
   #arriving: { window: RawWindow; listings: number }[] = [];
 
   readonly spawn = (): HelperProcess => {
-    const p = new FakeHelperProcess(this, this.startMode);
+    // Windows frees a process's hotkeys when it ends.
+    const p = new ScriptedHelperProcess(
+      (op, args) => this.answer(op, args),
+      startOf(this.startMode),
+      () => this.hotkeys.clear(),
+    );
     this.processes.push(p);
     return p;
   };
 
-  get helper(): FakeHelperProcess {
+  get helper(): ScriptedHelperProcess {
     const p = this.processes.at(-1);
     if (!p) throw new Error("no helper started");
     return p;
@@ -180,7 +133,7 @@ export class FakeWindowsDesk {
     return this.windows.find((w) => w.hwnd === hwnd);
   }
 
-  answer(op: string, args: Record<string, unknown>): { value: unknown } | FakeFailure | "hang" {
+  answer(op: string, args: Record<string, unknown>): ScriptedAnswer {
     this.requests.push({ op, args });
     const failure = this.#failNext.get(op);
     if (failure !== undefined) {
