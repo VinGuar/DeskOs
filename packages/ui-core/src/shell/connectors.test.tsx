@@ -4,6 +4,7 @@ import {
   type ConnectorView,
   DaemonClient,
   DaemonError,
+  type SignInStatusView,
   type SyncStatusView,
 } from "../api/client.ts";
 import { PanelRegistry } from "../panels/registry.ts";
@@ -16,7 +17,9 @@ import {
   disconnectQuestion,
   factsOf,
   needsConnecting,
+  signInNotice,
   standing,
+  wayOf,
 } from "./connectors.tsx";
 
 const NOW = Date.parse("2026-01-02T10:00:00.000Z");
@@ -32,6 +35,8 @@ const connector = (
   label: "Post office",
   auth: "token",
   has_secret: true,
+  has_client_secret: null,
+  values: null,
   effective: ["read"],
   health: { status: "ok" },
   config: { enabled: true },
@@ -58,12 +63,24 @@ const failed = (
 const render = (p: Partial<ConnectorsState>, paused = false): string =>
   renderToString(
     <ConnectorsView
-      state={{ connectors: [], problems: [], busy: null, error: null, notice: null, ...p }}
-      workspaceId="w"
+      state={{
+        connectors: [],
+        problems: [],
+        busy: null,
+        error: null,
+        notice: null,
+        signingIn: {},
+        ...p,
+      }}
       paused={paused}
-      onSync={() => {}}
-      onConnect={async () => true}
-      onDisconnect={() => {}}
+      actions={{
+        sync: async () => {},
+        connect: async () => true,
+        setValues: async () => true,
+        signIn: async () => {},
+        stopWaiting: () => {},
+        disconnect: async () => {},
+      }}
     />,
   );
 
@@ -131,12 +148,43 @@ describe("connecting", () => {
   });
 
   it("says what disconnecting deletes", () => {
-    expect(disconnectQuestion("token", 0)).toBe(
-      "Delete the stored token? Nothing changes at the service.",
-    );
-    expect(disconnectQuestion("address", 1)).toBe(
+    const question = (more: Partial<ConnectorView>, items: number) => {
+      const way = wayOf(connector({}, more));
+      return way && disconnectQuestion(way, items);
+    };
+    expect(question({}, 0)).toBe("Delete the stored token? Nothing changes at the service.");
+    expect(question({ auth: "address" }, 1)).toBe(
       "Delete the stored address and the 1 item kept from it? Nothing changes at the service.",
     );
+    expect(question({ auth: "sign_in", has_client_secret: true }, 2)).toBe(
+      "Delete the stored sign-in and client secret and the 2 items kept from it? DeskOS also ends the sign-in at the service, where that is possible.",
+    );
+    expect(question({ auth: "none" }, 0)).toBeNull();
+  });
+
+  it("one with nothing stored counts as not connected before anything asked it", () => {
+    const fresh = { has_secret: false, health: { status: "unknown" } };
+    const never = { last_ok_at: null, items: 0 };
+    expect(needsConnecting(connector(never, fresh))).toBe(true);
+    expect(needsConnecting(connector(never, { ...fresh, auth: "none" }))).toBe(false);
+    expect(needsConnecting(connector(never, { ...fresh, has_secret: true }))).toBe(false);
+  });
+
+  it("says how a sign-in ended, and nothing while it is open", () => {
+    const status = (state: SignInStatusView["sign_in"]["state"], detail: string | null = null) => ({
+      sign_in: { attempt: 3, state, detail },
+      connector: { id: "mail", health: { status: "ok" }, config: { enabled: true } },
+    });
+    expect(signInNotice(status("waiting"), 3, false)).toBeNull();
+    expect(signInNotice(status("done"), 3, false)).toMatchObject({
+      tone: "ok",
+      text: "Connected.",
+    });
+    expect(signInNotice(status("failed", "it was declined"), 3, false)).toMatchObject({
+      tone: "danger",
+      text: "Not signed in: it was declined",
+    });
+    expect(signInNotice(status("done"), 2, false)).toMatchObject({ tone: "warn" });
   });
 });
 
@@ -163,7 +211,6 @@ describe("ConnectorsView", () => {
     expect(fresh).toMatch(/<input[^>]*type="password"/);
     expect(fresh).toContain("Token</span>");
     expect(fresh).not.toContain("Disconnect");
-    expect(fresh).not.toContain("connect --");
     const address = connector(failed("unauthorized"), { ...none, auth: "address" });
     expect(render({ connectors: [address] })).toContain("Secret address</span>");
     const good = render({ connectors: [connector()] });
@@ -185,16 +232,54 @@ describe("ConnectorsView", () => {
     );
   });
 
-  it("shows a message as plain text, and the command for one that signs in", () => {
+  it("asks for a client secret only where one is taken, and needs none", () => {
+    const signsIn = (has_client_secret: boolean | null) =>
+      render({
+        connectors: [connector(failed("unauthorized"), { auth: "sign_in", has_client_secret })],
+      });
+    expect(signsIn(null)).toContain("Sign in</button>");
+    expect(signsIn(null)).not.toContain("<input");
+    expect(signsIn(false)).toContain("Client secret</span>");
+    expect(signsIn(false)).not.toContain("required");
+    expect(signsIn(true)).toContain("Client secret (stored)</span>");
+    const good = connector({}, { auth: "sign_in", has_client_secret: true });
+    expect(render({ connectors: [good] })).toContain("Sign in again</button>");
+  });
+
+  it("while a sign-in is open, shows its page again and no form", () => {
+    const html = render({
+      connectors: [connector(failed("unauthorized"), { auth: "sign_in" })],
+      signingIn: { mail: { attempt: 1, url: "https://example.com/sign-in" } },
+    });
+    expect(html).toContain('href="https://example.com/sign-in"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain("Start over");
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("Disconnect");
+  });
+
+  it("asks for each value a server needs, and requires only the missing ones", () => {
+    const values = [
+      { name: "WIKI_KEY", is_set: true },
+      { name: "WIKI_SITE", is_set: false },
+    ];
+    const html = render({
+      connectors: [connector(failed("unauthorized"), { auth: "env", values })],
+    });
+    expect(html).toContain("WIKI_KEY (stored)</span>");
+    expect(html).toContain("WIKI_SITE</span>");
+    expect(html.match(/<input/g)).toHaveLength(2);
+    expect(html.match(/<input[^>]*required=""/g)).toHaveLength(1);
+  });
+
+  it("shows a message as plain text", () => {
     const html = render({
       connectors: [connector(failed("unauthorized", "<b>Expired</b>"), { auth: "sign_in" })],
     });
     expect(html).toContain("&lt;b&gt;Expired&lt;/b&gt;");
-    expect(html).toContain("connect -- w mail");
     expect(html).not.toMatch(/\sstyle="/);
     const other = render({ connectors: [connector(failed("error", "It broke"))] });
     expect(other).toContain("It broke");
-    expect(other).not.toContain("connect --");
   });
 
   it("offers a sync only when one would ask the source", () => {
@@ -287,4 +372,40 @@ it("sends a token once, and removes it", async () => {
     ["PUT", path, JSON.stringify({ token: "abc" })],
     ["DELETE", path, undefined],
   ]);
+});
+
+it("signs in, out, and stores values for a server", async () => {
+  const seen: unknown[] = [];
+  let url = "https://example.com/sign-in";
+  const client = new DaemonClient({
+    baseUrl: "",
+    token: "t",
+    fetch: (async (href: string, init: RequestInit) => {
+      seen.push([init.method, href.replace("/api/workspaces/w/connectors/mail", ""), init.body]);
+      return Response.json({
+        attempt: 1,
+        url,
+        detail: "Signed out.",
+        sign_in: { attempt: 1, state: "waiting", detail: null },
+        connector: connector(),
+      });
+    }) as typeof fetch,
+  });
+  await client.setClientSecret("w", "mail", "abc");
+  expect(await client.startSignIn("w", "mail")).toEqual({ attempt: 1, url });
+  expect((await client.signInStatus("w", "mail")).sign_in.state).toBe("waiting");
+  expect(await client.signOutConnector("w", "mail")).toBe("Signed out.");
+  await client.setServerValues("w", "mail", { KEY: "a b" });
+  await client.setServerValues("w", "mail", null);
+  expect(seen).toEqual([
+    ["PUT", "/client-secret", JSON.stringify({ client_secret: "abc" })],
+    ["POST", "/sign-in", "{}"],
+    ["GET", "/sign-in", undefined],
+    ["DELETE", "/sign-in", undefined],
+    ["PUT", "/env", JSON.stringify({ env: { KEY: "a b" } })],
+    ["DELETE", "/env", undefined],
+  ]);
+  // Only a web page is ever opened: a script address would run as DeskOS.
+  url = "javascript:alert(1)";
+  await expect(client.startSignIn("w", "mail")).rejects.toMatchObject({ code: "malformed" });
 });

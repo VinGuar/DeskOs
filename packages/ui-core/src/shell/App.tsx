@@ -779,16 +779,7 @@ export function App(props: AppProps): ReactNode {
       />
     );
   } else if (view === "connectors") {
-    content = (
-      <ConnectorsView
-        state={connectors.state}
-        workspaceId={currentWorkspace.id}
-        paused={paused}
-        onSync={(id) => void connectors.sync(id)}
-        onConnect={connectors.connect}
-        onDisconnect={(id) => void connectors.disconnect(id)}
-      />
-    );
+    content = <ConnectorsView state={connectors.state} paused={paused} actions={connectors} />;
   } else if (view === "approvals") {
     content = (
       <ApprovalsList

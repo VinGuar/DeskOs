@@ -79,6 +79,69 @@ test("one that is not connected is connected and disconnected in place", async (
   expect(violations).toEqual([]);
 });
 
+test("signing in happens in a tab of its own", async ({ page, context }) => {
+  // Google's page: one link to allow it, one to decline.
+  await context.route("https://accounts.google.com/**", (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    const back = (params: Record<string, string>) => {
+      const to = new URL(q.get("redirect_uri") ?? "");
+      to.search = String(new URLSearchParams({ state: q.get("state") ?? "", ...params }));
+      return to.href.replaceAll("&", "&amp;");
+    };
+    const body = `<a href="${back({ code: q.get("scope") ?? "" })}">Allow</a> <a href="${back({ error: "access_denied" })}">Decline</a>`;
+    return route.fulfill({ contentType: "text/html", body });
+  });
+  const violations = await open(page, "Garden club");
+  const row = view(page).getByRole("listitem").filter({ hasText: "club-cal" });
+  await expect(row).toContainText("Not connected");
+  const secret = row.getByLabel("Client secret", { exact: true });
+  const signIn = row.getByRole("button", { name: "Sign in", exact: true });
+
+  await secret.fill("club-client");
+  const [first] = await Promise.all([page.waitForEvent("popup"), signIn.click()]);
+  await expect(row).toContainText("Finish signing in in the other tab");
+  await first.getByRole("link", { name: "Decline" }).click();
+  await expect(row).toContainText("Not signed in:");
+  expect(await first.evaluate(() => window.opener)).toBeNull();
+  await first.close();
+
+  // The secret is kept, and the page can be opened again when its tab is gone.
+  await expect(row.getByLabel("Client secret (stored)")).toHaveValue("");
+  const [second] = await Promise.all([page.waitForEvent("popup"), signIn.click()]);
+  await second.close();
+  const link = row.getByRole("link", { name: "Open the sign-in page" });
+  const [third] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await third.getByRole("link", { name: "Allow" }).click();
+  await expect(third.getByText("DeskOS has the answer")).toBeVisible();
+  await expect(row).toContainText("Connected.");
+  await expect(row).toContainText("Up to date");
+
+  await row.getByRole("button", { name: "Disconnect: Google Calendar (club-cal)" }).click();
+  await expect(row).toContainText("Delete the stored sign-in and client secret");
+  await row.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(row).toContainText("Signed out.");
+  await expect(secret).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("a server gets the values it needs", async ({ page }) => {
+  const violations = await open(page, "Garden club");
+  const row = view(page).getByRole("listitem").filter({ hasText: "club-wiki" });
+  await expect(row).toContainText("Not connected");
+  await row.getByLabel("WIKI_KEY", { exact: true }).fill("two words");
+  await row.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(row).toContainText("Connected.");
+  await expect(row).toContainText("1 item kept.");
+  await row.getByRole("button", { name: /^Change values/ }).click();
+  await expect(row.getByLabel("WIKI_KEY (stored)")).toHaveValue("");
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await row.getByRole("button", { name: /^Disconnect/ }).click();
+  await row.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(row).toContainText("Disconnected.");
+  await expect(row).toContainText("Not connected");
+  expect(violations).toEqual([]);
+});
+
 test("the audit log leaves regular syncs out until they are asked for", async ({ page }) => {
   await open(page, "Home projects");
   await expect(view(page).getByRole("listitem")).toContainText("Up to date");

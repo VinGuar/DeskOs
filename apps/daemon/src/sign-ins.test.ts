@@ -173,7 +173,10 @@ describe("signing a connector in", () => {
   it("goes through the browser, stores the sign-in sealed, and shows no token anywhere", async () => {
     const { t, google, errors, stop, call, start, ended, names } = await setup({ side: [gcal] });
     google.secret = SECRET;
+    const listed = async () => (await call("GET", "side/connectors")).json.connectors[0];
+    expect(await listed()).toMatchObject({ has_secret: false, has_client_secret: false });
     const put = await call("PUT", "side/connectors/gcal/client-secret", { client_secret: SECRET });
+    expect(await listed()).toMatchObject({ has_secret: true, has_client_secret: true });
     expect(put.json.sign_in).toEqual({
       attempt: 0,
       state: "none",

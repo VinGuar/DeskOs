@@ -922,6 +922,16 @@
 - Disconnect confirms inline, naming how many items go. Nothing is revoked at the service: these are secrets DeskOS did not make.
 - No new dependencies.
 
+## 2026-12-23: Signing in and server values in the Connectors view (M4-T07, part 3b-2)
+- Every kind of connector now connects in the view, so it no longer shows the `connect` command. The command stays.
+- Sign in: the tab opens empty in the click itself, because browsers block tabs opened after an answer came. Its `opener` is cut before the service's page loads. If it was blocked or closed, the row has a link to the same page. The client only accepts `https://` addresses from the daemon: a script address in that tab would run as DeskOS.
+- The view asks every second how the sign-in stands, only for one started in that tab of DeskOS. After a reload it does not know about an open one; signing in still works, and starting again ends the one before. "Start over" stops the waiting in the view only: the daemon's sign-in ends by itself after 5 minutes. Alternative: a route that cancels; not needed yet.
+- The client secret field is never required (whether Google wants one is not known, and the command does not insist either) and is there also when one is stored, so a wrong one can be replaced without disconnecting.
+- `GET connectors` has `has_client_secret` (null: takes none) and `values` (names and `is_set`; null: connects another way). For servers this opens the sealed secret, because which values are set is sealed too. One that does not open counts as not set. Alternative: a request per row; rejected, the state would have to be asked again after every step.
+- One with nothing stored that nobody asked yet (fresh, or automation paused) counts as "Not connected" and shows its form. Before, it said "Not synced yet" and could not be connected until a sync had failed.
+- A field takes up to 8192 characters, as server values may; the daemon refuses longer tokens. A lower limit in the field would have cut a long value without a word.
+- No new dependencies.
+
 ## 2026-12-23: Syncs on a schedule (M4-T07, part 2)
 - `SyncSchedule` in the daemon: one task in core's `Scheduler` per connector that may be read (kind `connector.sync`). So the kill switch stops syncs, and a restart neither repeats nor forgets one. Schedules of connectors that are gone from the config or turned off are dropped; what they had brought in stays until part 4.
 - Minutes between syncs: 5 for Google, Microsoft, folders, and mail files; 10 for GitHub and Slack (many requests a round); 30 for calendar addresses and files (the whole calendar is downloaded) and MCP servers (each sync runs somebody's program); 60 for pastes, which are synced when added or removed; 15 for any other. Not in the config until somebody needs it.

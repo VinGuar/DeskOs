@@ -61,7 +61,7 @@ export function registerConnectorRoutes(
             ...info,
             label: connectorLabel(info),
             auth: w.connectorAuth.get(info.id),
-            has_secret: await w.hasConnectorSecret(info.id),
+            ...(await w.connectorStored(info.id)),
             sync: await w.syncStatus(info.id),
           })),
         ),

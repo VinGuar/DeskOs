@@ -419,6 +419,10 @@ export const connectorViewSchema = z.looseObject({
   auth: z.string(),
   /** Something that connects it is stored: a token, an address, a sign-in, or values. */
   has_secret: z.boolean(),
+  /** For a browser sign-in: whether the client secret is stored. Null: it takes none. */
+  has_client_secret: z.boolean().nullable(),
+  /** What its server needs, and which of it is stored. Null: it connects another way. */
+  values: z.array(z.object({ name: z.string(), is_set: z.boolean() })).nullable(),
   /** What it can be used for now. */
   effective: z.array(z.string()),
   health: z.looseObject({
@@ -436,6 +440,23 @@ const checkedSchema = z.object({
   connector: connectorViewSchema.pick({ id: true, health: true, config: true }),
 });
 export type CheckedConnectorView = z.output<typeof checkedSchema>["connector"];
+
+/** A browser sign-in that was started. Only a web page: the shell opens the address in a tab. */
+const startedSignInSchema = z.object({
+  attempt: z.number(),
+  url: z.string().regex(/^https:\/\//),
+});
+export type StartedSignInView = z.output<typeof startedSignInSchema>;
+
+const signInStatusSchema = checkedSchema.extend({
+  sign_in: z.looseObject({
+    /** Another number than the one started: that one is over. */
+    attempt: z.number(),
+    state: z.enum(["none", "waiting", "done", "failed"]),
+    detail: z.string().nullable(),
+  }),
+});
+export type SignInStatusView = z.output<typeof signInStatusSchema>;
 
 /** A connector in the config that could not be used, and why. */
 export const connectorProblemSchema = z.looseObject({
@@ -936,6 +957,45 @@ export class DaemonClient {
         ? await this.#call("DELETE", path, checkedSchema)
         : await this.#call("PUT", path, checkedSchema, { token });
     return r.connector;
+  }
+
+  /**
+   * Stores values for the connector's server, only those given, or removes them all with null and
+   * with them what the connector brought in.
+   */
+  async setServerValues(
+    workspaceId: string,
+    connectorId: string,
+    env: Readonly<Record<string, string>> | null,
+  ): Promise<CheckedConnectorView> {
+    const path = `${connector(workspaceId, connectorId)}/env`;
+    const r =
+      env === null
+        ? await this.#call("DELETE", path, checkedSchema)
+        : await this.#call("PUT", path, checkedSchema, { env });
+    return r.connector;
+  }
+
+  async setClientSecret(workspaceId: string, connectorId: string, secret: string): Promise<void> {
+    const path = `${connector(workspaceId, connectorId)}/client-secret`;
+    await this.#call("PUT", path, z.unknown(), { client_secret: secret });
+  }
+
+  /** Starts a browser sign-in. It ends one that is still open. */
+  async startSignIn(workspaceId: string, connectorId: string): Promise<StartedSignInView> {
+    const path = `${connector(workspaceId, connectorId)}/sign-in`;
+    return this.#call("POST", path, startedSignInSchema, {});
+  }
+
+  async signInStatus(workspaceId: string, connectorId: string): Promise<SignInStatusView> {
+    const path = `${connector(workspaceId, connectorId)}/sign-in`;
+    return this.#call("GET", path, signInStatusSchema);
+  }
+
+  /** Deletes the sign-in, the client secret, and what came in. Answers a line for the owner. */
+  async signOutConnector(workspaceId: string, connectorId: string): Promise<string> {
+    const path = `${connector(workspaceId, connectorId)}/sign-in`;
+    return (await this.#call("DELETE", path, z.object({ detail: z.string() }))).detail;
   }
 
   /** What the owner pasted into this connector, the latest first. */

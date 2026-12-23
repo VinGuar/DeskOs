@@ -25,6 +25,8 @@ const place = (id: string, kind: string, enabled = true): ConnectorView => ({
   label: `Pasted ${kind}`,
   auth: "none",
   has_secret: false,
+  has_client_secret: null,
+  values: null,
   effective: ["read"],
   health: { status: "unknown" },
   config: { enabled },

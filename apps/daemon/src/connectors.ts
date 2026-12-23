@@ -510,13 +510,18 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
   ]);
 }
 
+/** The name one of a connector's sealed values is stored under. */
+export function secretKey(connectorId: string, name: ConnectorSecret): string {
+  return `connector/${connectorId}/${name}`;
+}
+
 /** One of a connector's sealed values. All are under `connector/<id>/`, so they can go together. */
 export function secretSlot(
   secrets: SecretStore,
   connectorId: string,
   name: ConnectorSecret,
 ): SecretSlot {
-  const key = `connector/${connectorId}/${name}`;
+  const key = secretKey(connectorId, name);
   return {
     get: () => secrets.get(key),
     set: (value) => secrets.set(key, value),

@@ -38,6 +38,28 @@ if (!Number.isInteger(port) || !token) throw new Error("set DESKOS_E2E_PORT and 
 const root = mkdtempSync(path.join(os.tmpdir(), "deskos-e2e-"));
 const configDir = path.join(root, "config");
 mkdirSync(configDir, { recursive: true });
+
+/** An MCP server with one page. */
+const wikiServer = path.join(root, "wiki-server.mjs");
+writeFileSync(
+  wikiServer,
+  `
+import { createInterface } from "node:readline";
+const results = {
+  initialize: { protocolVersion: "2025-11-25", capabilities: { resources: {} } },
+  "resources/list": { resources: [{ uri: "wiki:compost", name: "Compost" }] },
+  "resources/read": { contents: [{ uri: "wiki:compost", text: "Turn it weekly." }] },
+};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const result = results[method];
+  const answer = result ? { result } : { error: { code: -32601, message: "no" } };
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, ...answer }));
+});
+`,
+);
+
 writeFileSync(
   path.join(configDir, "config.json"),
   JSON.stringify({
@@ -99,6 +121,32 @@ writeFileSync(
             "const t = require('fs').readFileSync('harvest.md', 'utf8'); console.log('checked ' + t.trim().split(String.fromCharCode(10)).length + ' lines'); process.exit(t.includes('Tomatoes') ? 0 : 1);",
           ],
         },
+      },
+      {
+        id: "club",
+        name: "Garden club",
+        type: "side-project",
+        path: path.join(root, "club"),
+        connectors: [
+          // Signs in through the browser, on the scripted Google below.
+          {
+            id: "club-cal",
+            kind: "calendar",
+            provider: "google",
+            client_id: "1234-club.apps.googleusercontent.com",
+            capabilities: ["read"],
+          },
+          // Runs a small server that needs a value.
+          {
+            id: "club-wiki",
+            kind: "docs",
+            provider: "mcp",
+            command: process.execPath,
+            args: [wikiServer],
+            env: ["WIKI_KEY"],
+            capabilities: ["read"],
+          },
+        ],
       },
     ],
   }),
@@ -208,6 +256,34 @@ const github = async (href: string, init: RequestInit) => {
   return Response.json({ login: "octo", id: 1 });
 };
 
+/** Google's sign-in and an empty calendar. The sign-in page itself is played by the spec. */
+const google = async (url: URL, init: RequestInit) => {
+  if (url.pathname === "/revoke") return Response.json({});
+  if (url.pathname === "/token") {
+    const form = new URLSearchParams(String(init.body ?? ""));
+    // The spec's page hands the permissions back as the code.
+    return Response.json({
+      access_token: "club-access",
+      refresh_token: "club-refresh",
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: form.get("code") ?? "",
+    });
+  }
+  if (url.pathname.endsWith("/events")) {
+    return Response.json({ items: [], nextSyncToken: "s1", timeZone: "UTC" });
+  }
+  if (url.pathname.endsWith("/calendarList")) {
+    return Response.json({ items: [], nextSyncToken: "l1" });
+  }
+  return Response.json({ id: "me@example.com", summary: "Me", timeZone: "UTC" });
+};
+
+const internet = async (href: string, init: RequestInit) => {
+  const url = new URL(href);
+  return url.host.endsWith("googleapis.com") ? google(url, init) : github(href, init);
+};
+
 /** Its own pack: it adds a way to deliver, and nothing to see. */
 const shed = definePack({
   manifest: { id: "shed", version: "1.0.0", name: "Shed" },
@@ -304,7 +380,7 @@ const daemon = await Daemon.start({
   }),
   chatModel,
   os: desk,
-  connectorProviders: builtInConnectors({ fetch: github }),
+  connectorProviders: builtInConnectors({ fetch: internet }),
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });

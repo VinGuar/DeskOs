@@ -5,6 +5,8 @@ import {
   type ConnectorView,
   type DaemonClient,
   DaemonError,
+  type SignInStatusView,
+  type StartedSignInView,
 } from "../api/client.ts";
 import type { EventStream } from "../api/event-stream.ts";
 import { count, formatRelative, formatTime, formatUntil } from "./format.ts";
@@ -30,6 +32,8 @@ export interface ConnectorsState {
   error: string | null;
   /** What came of connecting or disconnecting one, shown at that connector. */
   notice: ConnectorNotice | null;
+  /** Sign-ins that wait for the owner in another tab, by connector. */
+  signingIn: Readonly<Record<string, StartedSignInView>>;
 }
 
 export interface ConnectorNotice {
@@ -44,16 +48,93 @@ const EMPTY: ConnectorsState = {
   busy: null,
   error: null,
   notice: null,
+  signingIn: {},
 };
 
-/** What the owner pastes to connect one, by its `auth`. The others connect in a terminal. */
-const PASTED: ReadonlyMap<string, { name: string; replacing: string }> = new Map([
-  ["token", { name: "token", replacing: "For another account, disconnect first." }],
-  [
-    "address",
-    { name: "address", replacing: "A different address deletes what the old one brought in." },
-  ],
-]);
+/** How often a sign-in in another tab is asked about. */
+const SIGN_IN_POLL_MS = 1000;
+
+/** What connects one, as the view needs it. */
+interface Way {
+  /** What is stored, in the owner's words. */
+  stored: string;
+  fields: SecretField[];
+  /** The button that sends the form. */
+  send: string;
+  /** The button that opens the form for one that is connected. */
+  change: string;
+  /** Said when something is stored already. */
+  replacing: string | null;
+  /** What disconnecting does at the service. */
+  service: string;
+  /** The form can be sent with nothing in it. */
+  canBeEmpty: boolean;
+}
+
+interface SecretField {
+  label: string;
+  isRequired: boolean;
+}
+
+const NOTHING_CHANGES = "Nothing changes at the service.";
+
+/** Null: there is nothing to connect. */
+export function wayOf(c: ConnectorView): Way | null {
+  const pasted = { service: NOTHING_CHANGES, send: "Connect", canBeEmpty: false };
+  switch (c.auth) {
+    case "token":
+      return {
+        ...pasted,
+        stored: "token",
+        fields: [{ label: "Token", isRequired: true }],
+        change: "Replace token",
+        replacing: "For another account, disconnect first.",
+      };
+    case "address":
+      return {
+        ...pasted,
+        stored: "address",
+        fields: [{ label: "Secret address", isRequired: true }],
+        change: "Replace address",
+        replacing: "A different address deletes what the old one brought in.",
+      };
+    case "env":
+      return {
+        ...pasted,
+        stored: "values",
+        fields: (c.values ?? []).map(({ name, is_set }) => ({
+          label: is_set ? `${name} (stored)` : name,
+          isRequired: !is_set,
+        })),
+        change: "Change values",
+        replacing: "Leave a stored one empty to keep it. For another account, disconnect first.",
+      };
+    case "sign_in":
+      return {
+        stored: c.has_client_secret ? "sign-in and client secret" : "sign-in",
+        // Not required: whether a service wants one depends on how the client id was made.
+        fields:
+          c.has_client_secret === null
+            ? []
+            : [
+                {
+                  label: c.has_client_secret ? "Client secret (stored)" : "Client secret",
+                  isRequired: false,
+                },
+              ],
+        send: "Sign in",
+        change: "Sign in again",
+        replacing:
+          c.has_client_secret === null
+            ? "Signing in again deletes what came in and reads it anew."
+            : "Leave a stored client secret empty to keep it. Signing in again deletes what came in and reads it anew.",
+        service: "DeskOS also ends the sign-in at the service, where that is possible.",
+        canBeEmpty: true,
+      };
+    default:
+      return null;
+  }
+}
 
 export function connectorErrorText(err: unknown): string {
   if (!(err instanceof DaemonError)) return "Request failed.";
@@ -67,7 +148,9 @@ export function connectorErrorText(err: unknown): string {
     case "unknown_connector":
       return "This connector is not set up any more. Reload the page.";
     case "bad_request":
-      return "That cannot be right: it must be one piece of plain text, without spaces.";
+      return "That cannot be right: it must be one line of plain text. Tokens, addresses, and client secrets are without spaces.";
+    case "sign_in_failed":
+      return `The sign-in could not start: ${err.detail ?? "no reason given"}`;
     case "secrets_unavailable":
       return err.detail ?? "The stored secrets cannot be opened.";
     default:
@@ -86,6 +169,9 @@ function problemOf(c: ConnectorView): { kind: string; message: string } | null {
     status === "ok" &&
     Date.parse(checked_at ?? "") > Date.parse(failed.at);
   if (failed && !isMended) return failed;
+  // Nobody has tried it yet, for example because automation is paused.
+  if (status === "unknown" && !c.has_secret && wayOf(c))
+    return { kind: "unauthorized", message: "" };
   if (status === "ok" || status === "unknown") return null;
   return { kind: status, message: message ?? "" };
 }
@@ -110,7 +196,7 @@ export function standing(c: ConnectorView): { tone: Tone; label: string } {
   return sync.more ? { tone: "info", label: "More to read" } : { tone: "ok", label: "Up to date" };
 }
 
-/** What to say once a token or an address is stored. The row shows what is wrong, if anything. */
+/** What to say once what connects it is stored. The row shows what is wrong, if anything. */
 export function connectedNotice(c: CheckedConnectorView, paused: boolean): ConnectorNotice {
   const { status } = c.health;
   if (!c.config.enabled) {
@@ -130,7 +216,16 @@ export interface ConnectorsController {
   sync: (id: string) => Promise<void>;
   /** Stores a token or an address. True: it is stored. */
   connect: (id: string, secret: string) => Promise<boolean>;
-  /** Deletes the stored one, and what the connector brought in. */
+  /** Stores values for its server, by name. True: they are stored. */
+  setValues: (id: string, values: Readonly<Record<string, string>>) => Promise<boolean>;
+  /**
+   * Opens the service's sign-in page in a new tab and waits for its end. Call it right in the
+   * owner's click: a browser blocks tabs opened later. An empty client secret is not sent.
+   */
+  signIn: (id: string, clientSecret: string) => Promise<void>;
+  /** Stops waiting for a sign-in here. */
+  stopWaiting: (id: string) => void;
+  /** Deletes what connects it, and what it brought in. */
   disconnect: (id: string) => Promise<void>;
 }
 
@@ -150,6 +245,8 @@ export function useConnectors(opts: {
   const shown = useRef(workspaceId);
   // The latest request. An older answer that comes in later is dropped.
   const latest = useRef(0);
+  /** The sign-ins waited for, by connector. A new map for every workspace shown. */
+  const waiting = useRef(new Map<string, number>());
 
   const patch = useCallback((p: Partial<ConnectorsState>) => setState((s) => ({ ...s, ...p })), []);
 
@@ -179,12 +276,20 @@ export function useConnectors(opts: {
   useEffect(() => {
     shown.current = workspaceId;
     latest.current += 1;
+    const waits = new Map<string, number>();
+    waiting.current = waits;
     setState({ ...EMPTY });
     refresh();
-    if (workspaceId === null || !stream) return;
-    return stream.subscribe(workspaceId, ["scheduler.run.*"], (event) => {
-      if ((event.payload as { kind?: unknown } | undefined)?.kind === SYNC_KIND) refresh();
-    });
+    const unsubscribe =
+      workspaceId === null || !stream
+        ? null
+        : stream.subscribe(workspaceId, ["scheduler.run.*"], (event) => {
+            if ((event.payload as { kind?: unknown } | undefined)?.kind === SYNC_KIND) refresh();
+          });
+    return () => {
+      waits.clear();
+      unsubscribe?.();
+    };
   }, [workspaceId, stream, refresh]);
 
   const sync = useCallback(
@@ -206,21 +311,17 @@ export function useConnectors(opts: {
     [client, patch, explain, refresh],
   );
 
-  /** Never puts the secret into the state: it is only passed on. */
-  const setToken = useCallback(
-    async (id: string, secret: string | null): Promise<boolean> => {
+  /** Asks for something about one connector and shows what came of it there. True: it was done. */
+  const run = useCallback(
+    async (id: string, ask: (ws: string) => Promise<ConnectorNotice | null>): Promise<boolean> => {
       const ws = shown.current;
       if (ws === null) return false;
       patch({ busy: id, notice: null });
-      let notice: ConnectorNotice;
+      let notice: ConnectorNotice | null;
       let isDone = false;
       try {
-        const checked = await client.setConnectorToken(ws, id, secret);
+        notice = await ask(ws);
         isDone = true;
-        notice =
-          secret === null
-            ? { id, tone: "ok", text: "Disconnected." }
-            : connectedNotice(checked, paused);
       } catch (err) {
         notice = { id, tone: "danger", text: explain(err) };
       }
@@ -229,28 +330,132 @@ export function useConnectors(opts: {
       refresh();
       return isDone;
     },
-    [client, paused, patch, explain, refresh],
-  );
-  const connect = useCallback((id: string, secret: string) => setToken(id, secret), [setToken]);
-  const disconnect = useCallback(
-    async (id: string) => {
-      await setToken(id, null);
-    },
-    [setToken],
+    [patch, explain, refresh],
   );
 
-  return { state, refresh, sync, connect, disconnect };
+  // What the owner typed is only passed on, never put into the state.
+  const connect = useCallback(
+    (id: string, secret: string) =>
+      run(id, async (ws) =>
+        connectedNotice(await client.setConnectorToken(ws, id, secret), paused),
+      ),
+    [client, paused, run],
+  );
+  const setValues = useCallback(
+    (id: string, values: Readonly<Record<string, string>>) =>
+      run(id, async (ws) => connectedNotice(await client.setServerValues(ws, id, values), paused)),
+    [client, paused, run],
+  );
+  const known = state.connectors;
+  const disconnect = useCallback(
+    async (id: string) => {
+      const auth = known?.find((c) => c.id === id)?.auth;
+      await run(id, async (ws) => {
+        let text = "Disconnected.";
+        if (auth === "sign_in") text = await client.signOutConnector(ws, id);
+        else if (auth === "env") await client.setServerValues(ws, id, null);
+        else await client.setConnectorToken(ws, id, null);
+        return { id, tone: "ok", text };
+      });
+    },
+    [client, known, run],
+  );
+
+  const stopWaiting = useCallback((id: string) => {
+    waiting.current.delete(id);
+    setState((s) => ({ ...s, signingIn: without(s.signingIn, id) }));
+  }, []);
+
+  /** Until the sign-in ends, the owner stops waiting, or another workspace is shown. */
+  const waitForSignIn = useCallback(
+    async (ws: string, id: string, attempt: number) => {
+      const waits = waiting.current;
+      let notice: ConnectorNotice | null = null;
+      while (notice === null) {
+        await new Promise((resolve) => setTimeout(resolve, SIGN_IN_POLL_MS));
+        if (waits.get(id) !== attempt) return;
+        try {
+          notice = signInNotice(await client.signInStatus(ws, id), attempt, paused);
+        } catch (err) {
+          notice = { id, tone: "danger", text: explain(err) };
+        }
+        if (waits.get(id) !== attempt) return;
+      }
+      stopWaiting(id);
+      patch({ notice });
+      refresh();
+    },
+    [client, paused, explain, stopWaiting, patch, refresh],
+  );
+
+  const signIn = useCallback(
+    async (id: string, clientSecret: string) => {
+      const tab = openTab();
+      const waits = waiting.current;
+      let started: StartedSignInView | null = null;
+      let startedIn = "";
+      await run(id, async (ws) => {
+        if (clientSecret !== "") await client.setClientSecret(ws, id, clientSecret);
+        started = await client.startSignIn(ws, id);
+        startedIn = ws;
+        return null;
+      });
+      const page = started as StartedSignInView | null;
+      // It did not start, or the owner went to another workspace meanwhile.
+      if (page === null || waiting.current !== waits) return tab?.close();
+      waits.set(id, page.attempt);
+      setState((s) => ({ ...s, signingIn: { ...s.signingIn, [id]: page } }));
+      tab?.show(page.url);
+      void waitForSignIn(startedIn, id, page.attempt);
+    },
+    [client, run, waitForSignIn],
+  );
+
+  return { state, refresh, sync, connect, setValues, signIn, stopWaiting, disconnect };
 }
+
+function without<T>(all: Readonly<Record<string, T>>, id: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
+}
+
+/** An empty tab, for a page whose address is not known yet. Null: the browser blocked it. */
+function openTab(): { show: (url: string) => void; close: () => void } | null {
+  const tab = window.open("", "_blank");
+  if (!tab) return null;
+  // The page that comes must not reach back into DeskOS.
+  tab.opener = null;
+  return {
+    show: (url) => tab.location.replace(url),
+    close: () => tab.close(),
+  };
+}
+
+/** What came of a sign-in. Null: it is still open. */
+export function signInNotice(
+  { sign_in, connector }: SignInStatusView,
+  attempt: number,
+  paused: boolean,
+): ConnectorNotice | null {
+  const { id } = connector;
+  if (sign_in.attempt !== attempt) {
+    const text = "This sign-in is over: a newer one took its place, or it was removed.";
+    return { id, tone: "warn", text };
+  }
+  if (sign_in.state === "waiting") return null;
+  if (sign_in.state === "done") return connectedNotice(connector, paused);
+  return { id, tone: "danger", text: `Not signed in: ${sign_in.detail ?? "no reason given"}` };
+}
+
+export type ConnectorActions = Pick<
+  ConnectorsController,
+  "sync" | "connect" | "setValues" | "signIn" | "stopWaiting" | "disconnect"
+>;
 
 export function ConnectorsView(props: {
   state: ConnectorsState;
-  workspaceId: string;
   /** The kill switch is on: nothing is synced. */
   paused: boolean;
-  onSync: (id: string) => void;
-  /** True: it is stored. */
-  onConnect: (id: string, secret: string) => Promise<boolean>;
-  onDisconnect: (id: string) => void;
+  actions: ConnectorActions;
 }): ReactNode {
   const { connectors, problems, busy, error, notice } = props.state;
   return (
@@ -283,13 +488,11 @@ export function ConnectorsView(props: {
               <ConnectorRow
                 key={c.id}
                 connector={c}
-                workspaceId={props.workspaceId}
                 paused={props.paused}
                 isBusy={busy === c.id}
                 notice={notice?.id === c.id ? notice : null}
-                onSync={props.onSync}
-                onConnect={props.onConnect}
-                onDisconnect={props.onDisconnect}
+                signingIn={props.state.signingIn[c.id] ?? null}
+                actions={props.actions}
               />
             ))}
           </ul>
@@ -308,18 +511,16 @@ export function ConnectorsView(props: {
 
 function ConnectorRow(props: {
   connector: ConnectorView;
-  workspaceId: string;
   paused: boolean;
   isBusy: boolean;
   notice: ConnectorNotice | null;
-  onSync: (id: string) => void;
-  onConnect: (id: string, secret: string) => Promise<boolean>;
-  onDisconnect: (id: string) => void;
+  signingIn: StartedSignInView | null;
+  actions: ConnectorActions;
 }): ReactNode {
-  const { connector: c, paused, isBusy, notice } = props;
+  const { connector: c, paused, isBusy, notice, signingIn, actions } = props;
   const { sync } = c;
-  const [open, setOpen] = useState<"replace" | "disconnect" | null>(null);
-  const pasted = PASTED.get(c.auth);
+  const [open, setOpen] = useState<"change" | "disconnect" | null>(null);
+  const way = wayOf(c);
   const mustConnect = needsConnecting(c);
   const name = `${c.label} (${c.id})`;
   const { tone, label } = standing(c);
@@ -337,14 +538,6 @@ function ConnectorRow(props: {
           <StatusDot tone={tone} label={label} />
         </div>
         {problem?.message ? <p className="dk-connector-problem">{problem.message}</p> : null}
-        {mustConnect && !pasted && c.auth !== "none" ? (
-          <>
-            <p className="dk-connector-problem">To connect it, run this in the DeskOS folder:</p>
-            <pre className="dk-pre">
-              {`pnpm --filter @deskos/daemon connect -- ${props.workspaceId} ${c.id}`}
-            </pre>
-          </>
-        ) : null}
         <p
           className="dk-connector-facts"
           title={sync.last_ok_at ? `Last synced ${formatTime(sync.last_ok_at)}` : undefined}
@@ -361,22 +554,46 @@ function ConnectorRow(props: {
             <span>{notice.text}</span>
           </p>
         ) : null}
-        {pasted && c.config.enabled && (mustConnect || open === "replace") ? (
+        {signingIn ? (
+          <>
+            <p className="dk-connector-problem" role="status">
+              Finish signing in in the other tab, within 5 minutes.
+            </p>
+            <div className="dk-connector-actions">
+              <a
+                className="dk-btn dk-btn-sm"
+                href={signingIn.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open the sign-in page
+              </a>
+              <button
+                type="button"
+                className="dk-btn dk-btn-ghost dk-btn-sm"
+                aria-label={`Start over: ${name}`}
+                onClick={() => actions.stopWaiting(c.id)}
+              >
+                Start over
+              </button>
+            </div>
+          </>
+        ) : way && c.config.enabled && (mustConnect || open === "change") ? (
           <ConnectForm
             name={name}
-            what={pasted.name}
-            hint={c.has_secret ? pasted.replacing : null}
+            way={way}
+            hint={c.has_secret ? way.replacing : null}
             isBusy={isBusy}
             onCancel={mustConnect ? null : () => setOpen(null)}
-            onSend={async (secret) => {
-              if (await props.onConnect(c.id, secret)) setOpen(null);
+            onSend={async (typed) => {
+              if (await send(c, typed, actions)) setOpen(null);
             }}
           />
         ) : null}
-        {pasted && c.has_secret ? (
+        {way && c.has_secret && !signingIn ? (
           open === "disconnect" ? (
             <div className="dk-connector-actions">
-              <span className="dk-confirm-text">{disconnectQuestion(pasted.name, sync.items)}</span>
+              <span className="dk-confirm-text">{disconnectQuestion(way, sync.items)}</span>
               <button type="button" className="dk-btn dk-btn-sm" onClick={() => setOpen(null)}>
                 Cancel
               </button>
@@ -385,7 +602,7 @@ function ConnectorRow(props: {
                 className="dk-btn dk-btn-sm dk-btn-danger-solid"
                 onClick={() => {
                   setOpen(null);
-                  props.onDisconnect(c.id);
+                  void actions.disconnect(c.id);
                 }}
               >
                 Disconnect
@@ -397,11 +614,11 @@ function ConnectorRow(props: {
                 <button
                   type="button"
                   className="dk-btn dk-btn-ghost dk-btn-sm"
-                  aria-label={`Replace ${pasted.name}: ${name}`}
+                  aria-label={`${way.change}: ${name}`}
                   disabled={isBusy}
-                  onClick={() => setOpen("replace")}
+                  onClick={() => setOpen("change")}
                 >
-                  {`Replace ${pasted.name}`}
+                  {way.change}
                 </button>
               ) : null}
               <button
@@ -423,7 +640,7 @@ function ConnectorRow(props: {
           className="dk-btn dk-btn-sm"
           aria-label={`Sync now: ${c.label} (${c.id})`}
           disabled={paused || isBusy || sync.running || mustWait}
-          onClick={() => props.onSync(c.id)}
+          onClick={() => void actions.sync(c.id)}
         >
           Sync now
         </button>
@@ -432,55 +649,83 @@ function ConnectorRow(props: {
   );
 }
 
-/** Says what goes: the stored secret, and with it what the connector brought in. */
-export function disconnectQuestion(what: string, items: number): string {
+/** Hands on what was typed, in the order of the form's fields. True: the form can close. */
+async function send(
+  c: ConnectorView,
+  typed: readonly string[],
+  actions: ConnectorActions,
+): Promise<boolean> {
+  if (c.auth === "sign_in") {
+    // Nothing may come before this: the tab has to open in the click.
+    await actions.signIn(c.id, typed[0] ?? "");
+    return true;
+  }
+  if (c.auth === "env") {
+    const given = (c.values ?? []).flatMap(({ name }, i) => (typed[i] ? [[name, typed[i]]] : []));
+    return actions.setValues(c.id, Object.fromEntries(given));
+  }
+  return actions.connect(c.id, typed[0] ?? "");
+}
+
+/** Says what goes: what is stored to connect it, and with it what the connector brought in. */
+export function disconnectQuestion(way: Pick<Way, "stored" | "service">, items: number): string {
   const kept = items > 0 ? ` and the ${count(items, "item")} kept from it` : "";
-  return `Delete the stored ${what}${kept}? Nothing changes at the service.`;
+  return `Delete the stored ${way.stored}${kept}? ${way.service}`;
 }
 
 /**
- * Takes a token or an address. The field is left to the browser (no React state) and emptied
- * the moment it is sent, so what was typed is held nowhere, also when it is refused.
+ * Takes what connects one. The fields are left to the browser (no React state) and emptied
+ * the moment they are sent, so what was typed is held nowhere, also when it is refused.
  */
 function ConnectForm(props: {
   name: string;
-  what: string;
+  way: Way;
   hint: string | null;
   isBusy: boolean;
   /** Null: there is nothing to go back to. */
   onCancel: (() => void) | null;
-  onSend: (secret: string) => Promise<void>;
+  /** Called right in the event that sent the form. */
+  onSend: (typed: string[]) => Promise<void>;
 }): ReactNode {
-  const { what, isBusy } = props;
-  const field = useRef<HTMLInputElement>(null);
+  const { way, isBusy } = props;
+  const about = [
+    ...(way.fields.length > 0 ? ["Stored encrypted on this computer and not shown again."] : []),
+    ...(way.send === "Sign in" ? ["The service's own page opens in a new tab."] : []),
+    way.fields.length > 0
+      ? "Where to get it: docs/RUNBOOK.md."
+      : "The steps are in docs/RUNBOOK.md.",
+    ...(props.hint ? [props.hint] : []),
+  ];
   return (
     <form
       className="dk-connect-form"
       aria-label={`Connect ${props.name}`}
       onSubmit={(e) => {
         e.preventDefault();
-        const input = field.current;
-        const secret = input?.value.trim() ?? "";
-        if (!input || isBusy || secret === "") return;
-        input.value = "";
-        void props.onSend(secret);
+        if (isBusy) return;
+        const inputs = [...e.currentTarget.querySelectorAll("input")];
+        const typed = inputs.map((input) => input.value.trim());
+        if (!way.canBeEmpty && typed.every((text) => text === "")) return;
+        for (const input of inputs) input.value = "";
+        void props.onSend(typed);
       }}
     >
-      <label className="dk-field">
-        <span className="dk-label">{what === "address" ? "Secret address" : "Token"}</span>
-        <input
-          ref={field}
-          className="dk-input"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={4096}
-          required
-          readOnly={isBusy}
-        />
-      </label>
+      {way.fields.map((field) => (
+        <label key={field.label} className="dk-field">
+          <span className="dk-label">{field.label}</span>
+          <input
+            className="dk-input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={8192}
+            required={field.isRequired}
+            readOnly={isBusy}
+          />
+        </label>
+      ))}
       <button type="submit" className="dk-btn dk-btn-sm dk-btn-primary" disabled={isBusy}>
-        {isBusy ? "Checking…" : "Connect"}
+        {isBusy ? "Checking…" : way.send}
       </button>
       {props.onCancel ? (
         <button
@@ -492,9 +737,7 @@ function ConnectForm(props: {
           Cancel
         </button>
       ) : null}
-      <p className="dk-connector-facts">
-        {`Stored encrypted on this computer and not shown again. Where to get it: docs/RUNBOOK.md.${props.hint ? ` ${props.hint}` : ""}`}
-      </p>
+      <p className="dk-connector-facts">{about.join(" ")}</p>
     </form>
   );
 }

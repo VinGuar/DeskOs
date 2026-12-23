@@ -374,7 +374,9 @@ describe("connector tokens", () => {
     expect((await call("PUT", "side/connectors/gh/token", body)).status).toBe(409);
     expect((await call("DELETE", "side/connectors/gh/token")).status).toBe(409);
     const list = await call("GET", "side/connectors");
-    expect(list.json.connectors).toMatchObject([{ id: "gh", has_secret: false }]);
+    expect(list.json.connectors).toMatchObject([
+      { id: "gh", has_secret: false, has_client_secret: null, values: null },
+    ]);
   });
 
   it("refuses bad bodies without quoting them, and unknown connectors", async () => {
@@ -1074,6 +1076,12 @@ describe("MCP servers", () => {
     );
     expect(wasStarted()).toBe(false);
     expect(await howToConnect(opts)).toEqual(env(true, false));
+    const listed = async () => (await s.call("GET", "side/connectors")).json.connectors[0];
+    expect(await listed()).toMatchObject({
+      has_secret: true,
+      has_client_secret: null,
+      values: env(true, false).env,
+    });
     expect(await setServerValues({ ...opts, values: { TEST_SITE: "a b" } })).toBe(
       "Values stored. Connector status: ok",
     );
@@ -1104,6 +1112,7 @@ describe("MCP servers", () => {
     for (const text of [...shown, ...files, ...s.errors]) expect(text).not.toContain(SECRET);
 
     expect(await setServerValues({ ...opts, values: null })).toBe("Values removed.");
+    expect(await listed()).toMatchObject({ has_secret: false, values: env(false, false).env });
     expect(await howToConnect(opts)).toEqual(env(false, false));
     expect(await checkConnector(opts)).toMatch(/unauthorized/);
     expect(await s.workspace("side").secrets.names()).toEqual([]);

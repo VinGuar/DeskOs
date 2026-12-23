@@ -44,6 +44,7 @@ import {
   Scheduler,
   ScratchSandboxProvider,
   SecretStore,
+  SecretsLockedError,
   SyncedItemStore,
   type SyncState,
   sandboxProviderPoint,
@@ -62,6 +63,7 @@ import {
   type ConnectorServer,
   connectorEntrySchema,
   grantOf,
+  secretKey,
   secretSlot,
   setUpConnector,
 } from "./connectors.ts";
@@ -161,6 +163,15 @@ export class ApprovalBlockedError extends Error {
     super(message);
     this.name = "ApprovalBlockedError";
   }
+}
+
+export interface ConnectorStored {
+  /** Something that connects it, or a part of that. */
+  readonly has_secret: boolean;
+  /** Null: it takes no client secret. */
+  readonly has_client_secret: boolean | null;
+  /** The values its server needs. Null: it connects another way. */
+  readonly values: readonly { name: string; is_set: boolean }[] | null;
 }
 
 export interface SyncStatus {
@@ -747,14 +758,37 @@ export class WorkspaceRuntime {
     return this.#schedule.soon(id);
   }
 
-  /** Whether anything the owner gave it is stored. Opens nothing. A store that cannot be read has none to show. */
-  async hasConnectorSecret(id: string): Promise<boolean> {
+  /** What the owner gave it, without showing any of it. A store that cannot be read has none to show. */
+  async connectorStored(id: string): Promise<ConnectorStored> {
+    const { signIns } = this;
+    const takesClientSecret = signIns.has(id) && signIns.takesClientSecret(id);
+    const values = this.connectorAuth.get(id) === "env" ? this.servers.get(id)?.values : undefined;
+    const none = {
+      has_secret: false,
+      has_client_secret: takesClientSecret ? false : null,
+      values: values?.names.map((name) => ({ name, is_set: false })) ?? null,
+    };
+    let names: string[];
     try {
-      return (await this.secrets.names(`connector/${id}`)).length > 0;
+      names = await this.secrets.names(`connector/${id}`);
     } catch (err) {
-      if (err instanceof CorruptSecretsError) return false;
+      if (err instanceof CorruptSecretsError) return none;
       throw err;
     }
+    if (names.length === 0) return none;
+    return {
+      has_secret: true,
+      has_client_secret: takesClientSecret ? names.includes(secretKey(id, "client-secret")) : null,
+      // Which ones are set is sealed too. One that does not open counts as not set.
+      values: values
+        ? await values.status().catch((err: unknown) => {
+            if (err instanceof CorruptSecretsError || err instanceof SecretsLockedError) {
+              return none.values;
+            }
+            throw err;
+          })
+        : null,
+    };
   }
 
   /** Asks a connector how it is, unless the config turns it off. */
