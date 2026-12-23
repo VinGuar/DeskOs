@@ -57,7 +57,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 
 ## M4: Connectors (read-only first, then drafts)
 - [x] M4-T01 (CI run 51255043347) GitHub connector: read-only client, `health` and `fetchSince`, config and token wiring. Not yet tried with a real token (owner).
-- [ ] M4-T02 Google connector (Calendar, Gmail, Drive/Docs read).
+- [ ] M4-T02 Google connector (Calendar, Gmail, Drive/Docs read). Part 1a done: sign-in package `packages/connectors/oauth`. Left: 1b daemon wiring, 2 Calendar, 3 Gmail, 4 Drive and Docs.
 - [ ] M4-T03 Slack connector.
 - [ ] M4-T04 Microsoft Graph connector (Outlook mail and calendar read).
 - [ ] M4-T05 MCP bridge connector.

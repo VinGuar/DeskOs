@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 4)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 5)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; next T02, Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in package done, not wired in yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1558 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 4, clean on the first run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1600 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 5, clean on the first run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- OAuth sign-in package (M4-T02 part 1a): `packages/connectors/oauth/src/*.test.ts`, against a scripted service over real HTTP on this machine: PKCE (RFC 7636 example), forged and repeated redirects ignored, declined and partial consent, timeout and abort, refresh once for many callers, replaced refresh tokens, outages, ended sign-ins, sign-out during a refresh, no token or service text in errors. Not wired into the daemon, not tried against Google.
 - Connector config and tokens (M4-T01 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md). Nothing syncs on a schedule yet (M4-T07).
 - GitHub sync (M4-T01 part 2): `packages/connectors/github/src/connector.test.ts`, on a scripted repository: every kind of item once and a quiet repository gives nothing, items that change between pages are not lost, many issues in one second, late pushes, unfinished runs and deployments asked again, first sync limits, refused listings skipped and caught up later, token, rate limit, and 5xx failures resumed, unreadable cursors, cursor size at the most repositories. Not tried with a token.
 - GitHub client (M4-T01 part 1): `packages/connectors/github/src/*.test.ts`: headers, etags, page links, redirects and links to other origins refused, every failure kind, rate limit waits on a fake clock, size cap, abort, no token or response text in errors, one test over real HTTP on this machine; schemas on hand-written fixtures. Not tried with a token.
@@ -107,6 +108,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 5
+- Did: M4-T02 part 1a (`08d2f58`): `packages/connectors/oauth`, the browser sign-in shared by later connectors. Part 1 was split; 1b wires it into the daemon.
+- Verified by: `pnpm check` clean on the first run (1600 passed, 36 skipped), `pnpm audit --audit-level high` clean. CI run 51257692545 on `08d2f58`: all six jobs green, macOS included. `pnpm test:e2e` not run locally (no UI or route change).
+- Left off at: M4-T02 part 1b.
+- Decisions: DECISIONS.md "OAuth sign-in package (M4-T02, part 1a)" and "Verified external facts". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 4
 - Did: M4-T01 part 3 (`444450a`, `58c5737`): `connectors` in the workspace config, provider factories, connector and token routes, the `connect` command.
