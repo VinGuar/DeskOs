@@ -1,13 +1,14 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 5)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 6)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in package done, not wired in yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in done through the daemon, reading events next; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1600 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 5, clean on the first run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1634 passed and 36 skipped locally on Windows (coverage run, overnight pass 6; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- OAuth sign-in package (M4-T02 part 1a): `packages/connectors/oauth/src/*.test.ts`, against a scripted service over real HTTP on this machine: PKCE (RFC 7636 example), forged and repeated redirects ignored, declined and partial consent, timeout and abort, refresh once for many callers, replaced refresh tokens, outages, ended sign-ins, sign-out during a refresh, no token or service text in errors. Not wired into the daemon, not tried against Google.
+- Google sign-in in the daemon (M4-T02 part 1b): `apps/daemon/src/sign-ins.test.ts`, `packages/connectors/google/src/client.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
+- OAuth sign-in package (M4-T02 part 1a): `packages/connectors/oauth/src/*.test.ts`, against a scripted service over real HTTP on this machine: PKCE (RFC 7636 example), forged and repeated redirects ignored, declined and partial consent, timeout and abort, refresh once for many callers, replaced refresh tokens, outages, ended sign-ins, sign-out during a refresh, no token or service text in errors. Not tried against Google.
 - Connector config and tokens (M4-T01 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md). Nothing syncs on a schedule yet (M4-T07).
 - GitHub sync (M4-T01 part 2): `packages/connectors/github/src/connector.test.ts`, on a scripted repository: every kind of item once and a quiet repository gives nothing, items that change between pages are not lost, many issues in one second, late pushes, unfinished runs and deployments asked again, first sync limits, refused listings skipped and caught up later, token, rate limit, and 5xx failures resumed, unreadable cursors, cursor size at the most repositories. Not tried with a token.
 - GitHub client (M4-T01 part 1): `packages/connectors/github/src/*.test.ts`: headers, etags, page links, redirects and links to other origins refused, every failure kind, rate limit waits on a fake clock, size cap, abort, no token or response text in errors, one test over real HTTP on this machine; schemas on hand-written fixtures. Not tried with a token.
@@ -98,7 +99,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T01 GitHub connector, part 2: `GitHubConnector` with `health` and `fetchSince` (HANDOFF.md).
+1. M4-T02 part 2: Google Calendar `fetchSince` (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -108,6 +109,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 6
+- Did: M4-T02 part 1b (`6f630f5`): `packages/connectors/google` (client, calendar `health`), browser sign-ins in the daemon (routes, one at a time, sign-out that revokes only when no other connector shares the Google project), client secret storage, the `connect` command for both kinds of connector, the owner's steps for a Google client id in RUNBOOK.
+- Verified by: lint, typecheck, boundary, em dash, and secret checks clean; `pnpm test:coverage` 1634 passed, 36 skipped, floors met; `pnpm test:e2e` 20/20; audit clean. The command by hand on Windows with a scratch daemon and the real keychain (entries removed after): it printed Google's sign-in address (not opened), and `--remove` worked. That run showed Node crashing at the command's `process.exit`; fixed. CI run 51260352926 on `6f630f5`: ubuntu, Windows, e2e, gitleaks, and audit green; macOS was still queued after 13 minutes (no runner), so the docs push after it replaced that run. Check the macOS job of the latest run before calling part 1b green everywhere.
+- Left off at: M4-T02 part 2 (Calendar `fetchSince`).
+- Decisions: DECISIONS.md "Sign-in wired into the daemon (M4-T02, part 1b)" and "Verified external facts". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 5
 - Did: M4-T02 part 1a (`08d2f58`): `packages/connectors/oauth`, the browser sign-in shared by later connectors. Part 1 was split; 1b wires it into the daemon.
