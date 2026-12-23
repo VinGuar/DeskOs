@@ -90,25 +90,33 @@ function splitHeaders(raw: string): { headers: Headers; rest: string } {
 
 function splitParts(body: string, boundary: string): string[] {
   if (boundary === "" || boundary.length > MAX_BOUNDARY) return [];
-  const text = `\n${body}`;
-  const mark = `\n--${boundary}`;
+  // Searched in place: a copy with a line break in front would be kept alive by
+  // every part sliced from it, at every level of nesting.
+  const dash = `--${boundary}`;
   const parts: string[] = [];
   let from = -1;
   const end = (to: number) => {
-    if (from !== -1) parts.push(text.slice(from, Math.max(from, to)).replace(/\r$/, ""));
+    if (from !== -1) parts.push(body.slice(from, Math.max(from, to)).replace(/\r$/, ""));
   };
-  for (let at = text.indexOf(mark); at !== -1; at = text.indexOf(mark, at + mark.length)) {
-    const after = at + mark.length;
-    const lineEnd = text.indexOf("\n", after);
-    const tail = text.slice(after, lineEnd === -1 ? text.length : lineEnd);
+  /** Where the next boundary line begins: at the start, or after a line break. */
+  const find = (after: number): number => {
+    if (after === 0 && body.startsWith(dash)) return 0;
+    const at = body.indexOf(`\n${dash}`, Math.max(0, after - 1));
+    return at === -1 ? -1 : at + 1;
+  };
+  for (let at = find(0); at !== -1; at = find(at + dash.length)) {
+    const after = at + dash.length;
+    const lineEnd = body.indexOf("\n", after);
+    const tail = body.slice(after, lineEnd === -1 ? body.length : lineEnd);
     // A longer boundary of an inner part may begin the same way.
     const [, closing] = /^(--)?[ \t\r]{0,100}$/.exec(tail) ?? [null];
     if (closing === null) continue;
-    end(at);
+    // The line break before the boundary belongs to it.
+    end(at - 1);
     from = lineEnd === -1 || closing !== undefined ? -1 : lineEnd + 1;
     if (from === -1 || parts.length >= MAX_PARTS) return parts;
   }
-  end(text.length);
+  end(body.length);
   return parts;
 }
 
