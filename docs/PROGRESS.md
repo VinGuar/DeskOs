@@ -1,7 +1,7 @@
-# Progress (last updated: 2026-12-22 by Claude Code session 8)
+# Progress (last updated: 2026-12-22 by Claude Code session 9)
 
 ## Status
-- Current milestone: M3 (T01, T03 Windows adapter, T06 Modes UI, T07 checklist done: CI run 51211260072 green on all six jobs; T02 mac adapter built and pushed, waiting on its first macOS CI run (run 51219107547 got no macOS runner); T04 Linux adapter package built and unit tested, not wired yet; T05 waits on mac and Linux). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M3 (T01, T03 Windows adapter, T06 Modes UI, T07 checklist done: CI run 51211260072 green on all six jobs; T02 mac adapter built and pushed, waiting on its first macOS CI run (run 51219107547 got no macOS runner); T04 Linux adapter built, wired in, and green against a real X server (Xvfb) on ubuntu CI in run for `e7c6371`, flips with a fully green run; T05 waits on mac). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 1494 passed and 10 skipped locally on Windows (`pnpm check`, session 8, with the mac adapter's 95 and the Linux adapter's 98 tests; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
@@ -9,7 +9,7 @@
 ## What works (verified)
 - Windows desk adapter (M3-T03): monitors with work area and DPI, open apps (Start menu name, exe, packaged apps), web pages (new browser window), folders, terminals, then place them to the pixel (DPI aware, border compensated, maximize for full), reuse open windows (AC4), global hotkeys, window list for Save current layout, display-change events, toasts. One PowerShell helper per daemon, restarted on loss. Unit tests on a scripted desk on every OS (`packages/adapters/os-windows/src/*.test.ts`), the contract suite against the real adapter (`os-system`), real-helper tests on Windows, opt-in real windows (`DESKOS_DESK_TESTS=1`), and TESTING.md D1 to D11 on this machine.
 - mac desk adapter (M3-T02, built, CI pending, never run on a real Mac): the same features as Windows through an Objective-C helper built with the Command Line Tools on first use; Accessibility for moving windows (macOS's prompt once, then a failed result naming the setting); Carbon hotkeys that follow the keyboard layout; no Spaces. Decisions tested on a scripted Mac desk on every OS (`packages/adapters/os-mac/src/*.test.ts`); the real helper and the contract suite run on the macOS CI job.
-- Linux desk adapter (M3-T04 part 1, not wired into the app yet, never run against an X server): X11 through a python3 helper (`helper.py`, Xlib and XRandR through ctypes): RandR monitors with per-monitor work areas, EWMH windows, placing with frame and shadow compensation, maximize for full, virtual desktops, `XGrabKey` hotkeys; apps from desktop entries, folders and pages from the mimeapps.list defaults, 15 known terminals; Wayland and no session answer "not supported" per capability. Tested on a scripted desk on every OS (`packages/adapters/os-linux/src/*.test.ts`, 98 tests).
+- Linux desk adapter (M3-T04, wired into `createSystemOsAdapter`; run against a real X server only in CI, on a bare Xvfb display with no window manager, never on a Linux desktop): X11 through a python3 helper (`helper.py`, Xlib and XRandR through ctypes): RandR monitors with per-monitor work areas, EWMH windows, placing with frame and shadow compensation, maximize for full, virtual desktops, `XGrabKey` hotkeys; apps from desktop entries, folders and pages from the mimeapps.list defaults, 15 known terminals; Wayland and no session answer "not supported" per capability. Tested on a scripted desk on every OS (`packages/adapters/os-linux/src/*.test.ts`), and on ubuntu CI against Xvfb (`real-desk.test.ts`: the real helper, a mode run twice, hotkeys with a real XTest key press, and the contract suite).
 - Modes UI (M3-T06): Modes view, editor, hotkey recorder, Save current layout, results per window, palette `Mode: <name>`, a bar for hotkey and palette runs over other views: `packages/ui-core/src/shell/modes.test.tsx`, Playwright `apps/web/e2e/modes.spec.ts` on a fake two-screen desk. macOS and Linux desks say "not supported" until their adapters land.
 - UI redesign (owner's request): sidebar shell, Home as the full-page chat with an Agent switch, safe markdown (`packages/ui-core/src/shell/markdown.test.tsx`), tool steps as sentences (`steps.test.ts`), job page with status card and tabs (`jobs.test.tsx`, `job-chat.test.tsx`), sidebar and views (`render.test.tsx`, `chat.test.tsx`, `home.test.tsx`), Playwright `apps/web/e2e/*.spec.ts` 16/16. Screenshots of every view in light and dark checked by hand.
 - Home assistant (owner's request): "Make this a job" checkbox, one-click Start of a fully written job card, job chat that takes messages while the agent works, Queue form removed: `packages/core/src/chat/chat-proposals.test.ts` ("Make this a job"), `packages/core/src/jobs/job-manager.test.ts` (talk while it works), `apps/daemon/src/chat-safety.test.ts`, `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/home.test.tsx`, Playwright `apps/web/e2e/home.spec.ts`. Local: vitest 1136 passed, 2 skipped; e2e 16/16.
@@ -51,7 +51,7 @@
 
 ## In progress
 - M3-T02 `os-mac`: built and pushed; waiting for the macOS CI job to compile and run `helper.m` for the first time (run 51219107547 got no runner). See `docs/HANDOFF.md`.
-- M3-T04 `os-linux`: package built and unit tested; next a real X run (Docker or Xvfb on CI), wiring into `createSystemOsAdapter`, the contract on ubuntu. Steps in `docs/HANDOFF.md` "M3 plan".
+- M3-T04 `os-linux`: built, wired, ubuntu green against Xvfb; flips with the next fully green run. Docs (RUNBOOK, TESTING) written in session 9.
 
 ## Blockers
 - None.
@@ -95,7 +95,7 @@
 
 ## Next actions (do these in order)
 1. M3-T02 `os-mac`: read the CI run of the Linux package push; fix `helper.m` if clang or the real-helper tests fail; flip on all six green. The owner's mac runs TESTING.md D1 to D12 for the M3 exit.
-2. M3-T04 `os-linux`: run the helper against a real X server, add the Xvfb test, wire it into `createSystemOsAdapter`, docs, flip on green (HANDOFF.md "M3 plan"). With mac and Linux in, M3-T05 is done.
+2. M3-T04 `os-linux`: flip on a fully green run. With mac and Linux in, M3-T05 is done. Later: the EWMH paths under a real window manager and a real Linux desktop run of TESTING D1 to D14.
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
 ## Open questions for the owner
@@ -104,6 +104,11 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-22 session 9 (Linux adapter, part 2)
+- Did: `packages/adapters/os-linux/src/real-desk.test.ts` and `helper/window.fixture.py`: the real `helper.py` and `LinuxOsAdapter` on a private Xvfb display, plus the shared contract suite there. CI's ubuntu job apt-installs `xvfb libxtst6 libxrandr2` and sets `DESKOS_REQUIRE_X=1` so a missing piece fails instead of skipping. `createSystemOsAdapter` returns `LinuxOsAdapter` on Linux. RUNBOOK (Linux modes, troubleshooting) and TESTING (the automated list) updated.
+- Verified by: run for `e7c6371`: ubuntu check green, so `helper.py` passed every Xvfb test on its first run against a real X server (monitors, bare window list, placing, focus, close, a mode run twice, hotkey grabs and BadAccess, an XTest key press, the contract). Windows check failed once in `apps/daemon/src/job-routes.test.ts:172` (the diff route gave no diff), which this push did not touch; it passed five times in a row locally. Watch for it again before calling it a flake. `pnpm check` green on Windows apart from the known agent-runner timing flake, which passed alone.
+- Then: the same suite under openbox on a second Xvfb display (EWMH: frames, focus, `_NET_CLOSE_WINDOW`, a second desktop); CI installs openbox. Docker was not used (the owner asked why; CI covers it). Not covered: GNOME and KDE, which only a real Linux desktop shows.
 
 ### 2026-12-22 session 8 (Linux adapter, part 1)
 - Did: M3-T04 part 1, `packages/adapters/os-linux`: a python3 helper for X11 (`helper.py`: RandR, EWMH, `_NET_MOVERESIZE_WINDOW`, desktops, `XGrabKey` with detectable auto-repeat), Desktop Entry and mimeapps.list parsing, launch planning (folders, 15 terminals, browsers with new-window flags, apps by menu name, id, program, or path), window rules, the adapter with per-session capabilities (X11, Wayland, none), a scripted desk. Not wired into `os-system` yet. The mac adapter's CI run (51219107547) got no macOS runner; the push of this work runs it again.

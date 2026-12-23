@@ -830,8 +830,20 @@ def op_unregister_hotkey(args):
 
 # ---- Requests and events ---------------------------------------------------
 
+def wm_name():
+    """The running window manager's name (EWMH), or None without one."""
+    check = prop_one(root, "_NET_SUPPORTING_WM_CHECK", "WINDOW")
+    if not check:
+        return None
+    del errors[:]
+    raw = prop(check, "_NET_WM_NAME", "UTF8_STRING")
+    if errors or not isinstance(raw, bytes):
+        return None
+    return raw.decode("utf-8", "replace")
+
+
 OPS = {
-    "ping": lambda _a: {"pid": os.getpid()},
+    "ping": lambda _a: {"pid": os.getpid(), "wm": wm_name()},
     "monitors": op_monitors,
     "windows": op_windows,
     "place": op_place,
@@ -921,13 +933,7 @@ def main():
             # Screen, CRTC, and output changes.
             xrandr.XRRSelectInput(dpy, root, 1 | 2 | 4)
     watched = work_area_atoms()
-    wm = None
-    check = prop_one(root, "_NET_SUPPORTING_WM_CHECK", "WINDOW")
-    if check:
-        raw = prop(check, "_NET_WM_NAME", "UTF8_STRING")
-        if isinstance(raw, bytes):
-            wm = raw.decode("utf-8", "replace")
-    write({"event": "ready", "protocol": 1, "pid": os.getpid(), "wm": wm, "randr": xrandr is not None})
+    write({"event": "ready", "protocol": 1, "pid": os.getpid(), "wm": wm_name(), "randr": xrandr is not None})
     xfd = x.XConnectionNumber(dpy)
     event = XEvent()
     pending = b""

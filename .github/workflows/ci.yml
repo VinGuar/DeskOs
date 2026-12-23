@@ -38,7 +38,7 @@ jobs:
       - run: pnpm test
         if: matrix.os != 'ubuntu-latest'
       # The Linux desk tests (os-linux real-desk.test.ts) run on a private Xvfb display.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libxtst6 libxrandr2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb openbox libxtst6 libxrandr2
         if: matrix.os == 'ubuntu-latest'
       # Coverage floors (SPEC 10.2) are enforced once, on ubuntu.
       - run: pnpm test:coverage
