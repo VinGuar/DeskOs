@@ -47,9 +47,9 @@ Exit: F13 AC met for notes, work items, and jobs. Met: AC1 to AC7 tests (TESTING
 
 ## M3: Modes (F2), OS adapters, hotkeys
 - [x] M3-T01 (CI run 51188170916) Layout resolver (pure), monitor degradation, property tests.
-- [~] M3-T02 `os-mac` adapter. Built (`packages/adapters/os-mac`, DECISIONS.md "mac adapter (M3-T02)"); waits on the macOS CI job, which compiles and runs the helper for the first time.
+- [~] M3-T02 `os-mac` adapter. Built (`packages/adapters/os-mac`, DECISIONS.md "mac adapter (M3-T02)"); waits on the macOS CI job, which compiles and runs the helper for the first time (run 51219107547 got no macOS runner).
 - [x] M3-T03 (CI run 51211260072) `os-windows` adapter. Checked on a real Windows 11 desk (TESTING.md D1 to D11). No FancyZones integration (DECISIONS.md "Windows adapter (M3-T03)").
-- [ ] M3-T04 `os-linux` best-effort adapter.
+- [~] M3-T04 `os-linux` best-effort adapter. Package built and tested on a scripted desk (`packages/adapters/os-linux`, DECISIONS.md "Linux adapter (M3-T04)"); still to do: a real X run (Xvfb), wiring into `createSystemOsAdapter`, the contract suite on ubuntu CI (HANDOFF.md "M3 plan").
 - [~] M3-T05 Adapter contract test suite run against every adapter. Runs on the fake adapter and on the machine's own (`os-system`): the Windows adapter on Windows (green in CI run 51211260072). The mac adapter joins on macOS (M3-T02, CI pending); waits on Linux, which joins through `createSystemOsAdapter`.
 - [x] M3-T06 (CI run 51211260072) Modes UI: create, edit, save current layout, hotkey binding.
 - [x] M3-T07 (CI run 51211260072) Manual test checklist for real machines in `docs/TESTING.md` (D1 to D14). Windows results in; macOS and Linux come with their adapters.
