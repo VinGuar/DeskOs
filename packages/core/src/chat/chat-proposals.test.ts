@@ -359,6 +359,17 @@ describe("Ask proposals: the owner's accept", () => {
     expect((await reopen(s)).list()).toEqual([]);
   });
 
+  it("keeps a reply approved while DeskOS was stopping, as not sent", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    s.actions.close();
+    await s.inbox.approve(pending.id, { by });
+    await until(() => s.unsent.list().length === 1);
+    expect(s.unsent.list()[0]).toMatchObject({ id: pending.id, state: "failed" });
+    expect(s.unsent.list()[0]?.reason).toMatch(/stopping/);
+    expect(s.mail.calls.some((c) => c.op === "act")).toBe(false);
+  });
+
   it("says when a reply may have been sent: no answer in time, or an unreadable one", async () => {
     const s = await setup();
     const pending = await waiting(s);

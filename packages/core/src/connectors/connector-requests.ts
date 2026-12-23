@@ -115,7 +115,14 @@ export class ConnectorRequests {
           });
           return;
         }
-        if (this.#closed) return;
+        if (this.#closed) {
+          // Approved, so it is no longer in the inbox: without this nothing would say it was not sent.
+          const reason = "DeskOS was stopping, so nothing was sent";
+          await this.#o.unsent.sending(request);
+          await this.#o.unsent.failed(request.id, reason, false);
+          await this.#o.onEnd?.(request, { kind: "failed", reason });
+          return;
+        }
         await this.#send(decision, request);
       })
       .catch((err: unknown) => this.#onError(err))
