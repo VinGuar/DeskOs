@@ -782,6 +782,15 @@
 - Known gaps: a tool that puts the current time in its result is new in every round; a server that makes up new addresses at every listing never finishes a round, so the sync engine (M4-T07) must cap calls per sync.
 - `McpClient.get` takes `timeoutMs`. New workspace dependency on `@deskos/connector-mail`; no outside one.
 
+## 2026-12-23: MCP bridge: config and daemon (M4-T05, part 3)
+- Provider `mcp`: `command`, `args`, `env`, `tools`. The allow-list of servers per workspace (SPEC 9) is the config itself: only what an entry names is started, and only when its connector is asked something. `command` is a program's name or full path; a relative path is refused because it would depend on a folder nobody named.
+- `env` lists names only. The values are asked for by `connect` and sealed together as one secret (`connector/<id>/env`, a JSON object): one write for several values, and secret names are lowercase while variables are not. An object with values in the config is refused without repeating them. What needs no hiding goes in `args`. A name dropped from the config is ignored, its value stays sealed until `--remove`.
+- A missing value is `unauthorized`, and the server is not started without it.
+- Routes `GET`, `PUT`, `DELETE connectors/:id/env`: names and whether each has a value, never a value. `PUT` changes only what it names. The audit log gets the names. New values stop the server, so the next call starts one with them.
+- The server runs in the owner's home folder, not in the workspace: `npx` reads `.npmrc`, `package.json`, and `node_modules` from the folder it is in and those above, so a downloaded project could otherwise choose what runs.
+- `McpClient.start` may be async (values are read when a server starts, never kept by the connector). `close()` lets go of a server that is still starting. New `end()`: for good, and waits until the process is gone (2 s to stop by itself, then killed, 4 s at most), because nobody can kill it once DeskOS has ended. The daemon calls it when it stops. A connector that is off never starts one.
+- Not checked: whether a listed tool only reads. MCP cannot say so reliably, so the RUNBOOK tells the owner to list only tools that read. A listed tool runs without the ApprovalGate.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

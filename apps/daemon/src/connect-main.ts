@@ -5,6 +5,8 @@ import {
   connect,
   howToConnect,
   readSecret,
+  readServerValues,
+  setServerValues,
   signInConnector,
   signOutConnector,
 } from "./connect.ts";
@@ -37,6 +39,14 @@ async function main(): Promise<void> {
       console.log(`Open this page in your browser to sign in (within 5 minutes):\n\n${url}\n`);
     const clientSecret = secret === "" ? null : secret;
     return console.log(await signInConnector({ ...target, clientSecret, show }));
+  }
+  if (how.auth === "env") {
+    if (values.remove) return console.log(await setServerValues({ ...target, values: null }));
+    const given = await readServerValues(how.env, process.stdin, process.stderr);
+    const nothingNew = Object.keys(given).length === 0;
+    return console.log(
+      await (nothingNew ? checkConnector(target) : setServerValues({ ...target, values: given })),
+    );
   }
   const { auth } = how;
   if (auth === "none") {

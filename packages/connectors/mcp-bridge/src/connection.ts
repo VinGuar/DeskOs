@@ -6,7 +6,7 @@ import { type Message, messageSchema } from "./schemas.ts";
 /** Longest message taken, in bytes. A server that sends more is stopped. */
 export const MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
 /** How long a server gets to end by itself once its input is closed. */
-const CLOSE_MS = 2000;
+export const CLOSE_MS = 2000;
 const METHOD_NOT_FOUND = -32601;
 
 /** The server answered with a JSON-RPC error. Its message is not kept. */
@@ -46,12 +46,18 @@ export class Connection {
   #ended: McpServerEnded | null = null;
   #quit = false;
   #closeTimer: TimerHandle | null = null;
+  /** Resolves when the process is no more, or never ran. */
+  readonly gone: Promise<void>;
+  #tellGone: () => void = () => {};
   /** Set once the older protocol is in use, where servers send requests too. */
   answersRequests = false;
 
   constructor(process: ServerProcess, clock: Clock) {
     this.#process = process;
     this.#clock = clock;
+    this.gone = new Promise((resolve) => {
+      this.#tellGone = resolve;
+    });
     process.onOutput((chunk) => this.#read(chunk));
     process.onExit((code, error) => this.#exit(code, error));
   }
@@ -180,6 +186,7 @@ export class Connection {
     this.#closeTimer?.cancel();
     this.#quit = !this.#ended && !error;
     this.#end(new McpServerEnded(exitReason(code, error)));
+    this.#tellGone();
   }
 
   #end(why: McpServerEnded): void {

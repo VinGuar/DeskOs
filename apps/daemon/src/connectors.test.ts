@@ -1,4 +1,11 @@
-import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { HttpFetch } from "@deskos/connector-github";
@@ -6,7 +13,15 @@ import { definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeOsAdapter } from "@deskos/os-fake";
 import { FakeClock, FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkConnector, connect, howToConnect, readSecret, type SecretInput } from "./connect.ts";
+import {
+  checkConnector,
+  connect,
+  howToConnect,
+  readSecret,
+  readServerValues,
+  type SecretInput,
+  setServerValues,
+} from "./connect.ts";
 import { type BuiltInConnectorOptions, builtInConnectors } from "./connectors.ts";
 import { Daemon } from "./daemon.ts";
 
@@ -751,6 +766,208 @@ describe("Slack", () => {
   });
 });
 
+/**
+ * A real MCP server for these tests. Its one resource holds its arguments,
+ * the variables that start with TEST_, and its folder. It writes its pid to
+ * the file it is given, and goes on after its input ended when told to.
+ */
+const SERVER = `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const [pidFile, ...rest] = process.argv.slice(2);
+writeFileSync(pidFile, String(process.pid));
+if (rest.includes("deaf")) setInterval(() => {}, 1000);
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TEST_|OTHER_)/.test(k)));
+const about = JSON.stringify({ rest, env, cwd: process.cwd() });
+const results = {
+  initialize: { protocolVersion: "2025-11-25", capabilities: { resources: {}, tools: {} } },
+  "resources/list": { resources: [{ uri: "test:about", name: "About" }] },
+  "resources/read": { contents: [{ uri: "test:about", text: about }] },
+  "tools/list": { tools: [{ name: "echo", inputSchema: { type: "object" } }] },
+};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const result = method === "tools/call"
+    ? { content: [{ type: "text", text: JSON.stringify(params.arguments) }] }
+    : results[method];
+  const answer = result ? { result } : { error: { code: -32601, message: "no" } };
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, ...answer }));
+});
+`;
+
+describe("MCP servers", () => {
+  function server(...rest: string[]) {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const file = path.join(t.dir, "server.mjs");
+    writeFileSync(file, SERVER);
+    const pidFile = path.join(t.dir, "pid");
+    const entry = {
+      id: "wiki",
+      kind: "docs",
+      provider: "mcp",
+      command: process.execPath,
+      args: [file, pidFile, ...rest],
+    };
+    const pid = () => Number(readFileSync(pidFile, "utf8"));
+    return { entry, pid, wasStarted: () => existsSync(pidFile) };
+  }
+  const isRunning = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  type Items = { items: readonly { data: unknown }[] };
+  const documents = ({ items }: Items) =>
+    items.map((i) => i.data as { title: string; text: string });
+  const target = (s: Awaited<ReturnType<typeof setup>>, workspace = "side") => ({
+    configDir: s.configDir,
+    keychain: s.keychain,
+    workspace,
+    connector: "wiki",
+  });
+  const SECRET = fakeToken("wiki");
+
+  it("runs what the config names, when it is asked, and hands over what it has", async () => {
+    const { entry, pid, wasStarted } = server("--flag");
+    const tools = [{ tool: "echo", args: { of: "me" }, title: "My issues" }];
+    const s = await setup({ side: [{ ...entry, tools }] });
+    expect(wasStarted()).toBe(false);
+    expect(await howToConnect(target(s))).toEqual({ auth: "none" });
+    expect(await checkConnector(target(s))).toBe("Connector status: ok");
+    const read = await s.workspace("side").connectors.read("wiki", null);
+    const [about, issues] = documents(read).sort((a, b) => a.title.localeCompare(b.title));
+    expect(about?.title).toBe("About");
+    const { rest, env, cwd } = JSON.parse(about?.text ?? "");
+    expect({ rest, env }).toEqual({ rest: ["--flag"], env: {} });
+    // Not in the workspace, where a project could tell npx what to run.
+    expect(path.relative(s.t.dir, cwd)).toMatch(/^\.\.|^[A-Za-z]:/);
+    expect(issues).toMatchObject({ title: "My issues", text: JSON.stringify({ of: "me" }) });
+    expect((await s.call("PUT", "side/connectors/wiki/env", "{}")).status).toBe(409);
+    expect((await s.call("PUT", "side/connectors/wiki/token", "{}")).status).toBe(409);
+    expect(isRunning(pid())).toBe(true);
+    await s.stop();
+    expect(isRunning(pid())).toBe(false);
+  });
+
+  it("kills a server that does not stop, before DeskOS ends", async () => {
+    const { entry, pid } = server("deaf");
+    const s = await setup({ side: [entry] });
+    expect(await checkConnector(target(s))).toBe("Connector status: ok");
+    await s.stop();
+    await expect.poll(() => isRunning(pid()), { timeout: 10_000 }).toBe(false);
+  });
+
+  it("asks for the values it needs, seals them, and shows them nowhere", async () => {
+    const { entry, pid, wasStarted } = server();
+    const s = await setup({ side: [{ ...entry, env: ["TEST_KEY", "TEST_SITE"] }] });
+    const opts = target(s);
+    const env = (one: boolean, two: boolean) => ({
+      auth: "env",
+      env: [
+        { name: "TEST_KEY", is_set: one },
+        { name: "TEST_SITE", is_set: two },
+      ],
+    });
+    expect(await howToConnect(opts)).toEqual(env(false, false));
+    expect(await setServerValues({ ...opts, values: { TEST_KEY: SECRET } })).toBe(
+      "Values stored. Connector status: unauthorized (the MCP server needs values that are not set: TEST_SITE)",
+    );
+    expect(wasStarted()).toBe(false);
+    expect(await howToConnect(opts)).toEqual(env(true, false));
+    expect(await setServerValues({ ...opts, values: { TEST_SITE: "a b" } })).toBe(
+      "Values stored. Connector status: ok",
+    );
+    const about = async () => {
+      const [found] = documents(await s.workspace("side").connectors.read("wiki", null));
+      return JSON.parse(found?.text ?? "").env;
+    };
+    expect(await about()).toEqual({ TEST_KEY: SECRET, TEST_SITE: "a b" });
+    // A new value needs a new server.
+    const before = pid();
+    await setServerValues({ ...opts, values: { TEST_SITE: "c" } });
+    expect(await about()).toEqual({ TEST_KEY: SECRET, TEST_SITE: "c" });
+    expect(pid()).not.toBe(before);
+
+    const shown = [
+      (await s.call("GET", "side/connectors")).text,
+      (await s.call("GET", "side/connectors/wiki/env")).text,
+      (await s.call("GET", "side/audit")).text,
+    ];
+    expect(shown[2]).toContain("connector.values_set");
+    const files = readdirSync(path.join(s.t.dir, "side", ".deskos"), {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((f) => f.isFile() && f.name === "secrets.json")
+      .map((f) => readFileSync(path.join(f.parentPath, f.name), "utf8"));
+    expect(files).toHaveLength(1);
+    for (const text of [...shown, ...files, ...s.errors]) expect(text).not.toContain(SECRET);
+
+    expect(await setServerValues({ ...opts, values: null })).toBe("Values removed.");
+    expect(await howToConnect(opts)).toEqual(env(false, false));
+    expect(await checkConnector(opts)).toMatch(/unauthorized/);
+    expect(await s.workspace("side").secrets.names()).toEqual([]);
+  });
+
+  it("two workspaces with the same connector id keep their values apart", async () => {
+    const one = { ...server().entry, env: ["TEST_KEY"] };
+    const two = { ...server().entry, env: ["TEST_KEY"] };
+    const s = await setup({ job: [one], side: [two] });
+    await setServerValues({ ...target(s, "job"), values: { TEST_KEY: SECRET } });
+    expect(await checkConnector(target(s, "job"))).toBe("Connector status: ok");
+    expect(await checkConnector(target(s))).toMatch(/not set: TEST_KEY/);
+  });
+
+  it("refuses bad values without quoting them", async () => {
+    const { entry } = server();
+    const { call } = await setup({ side: [{ ...entry, env: ["TEST_KEY"] }, gh] });
+    const put = (env: unknown) => call("PUT", "side/connectors/wiki/env", JSON.stringify({ env }));
+    const twoLines = `${SECRET}${String.fromCharCode(10)}x`;
+    for (const env of [{ OTHER_KEY: SECRET }, { TEST_KEY: twoLines }, { TEST_KEY: "" }, SECRET]) {
+      const { status, text } = await put(env);
+      expect(status).toBe(400);
+      expect(text).toContain("TEST_KEY");
+      expect(text).not.toContain(SECRET);
+    }
+    expect((await call("GET", "side/connectors/gh/env")).status).toBe(409);
+    expect((await call("GET", "side/connectors/nope/env")).status).toBe(404);
+  });
+
+  it("never starts one that is turned off", async () => {
+    const { entry, wasStarted } = server();
+    const s = await setup({ side: [{ ...entry, enabled: false }] });
+    expect(await checkConnector(target(s))).toMatch(/turned off in config/);
+    expect(wasStarted()).toBe(false);
+  });
+
+  it("says so when the program is not there", async () => {
+    const s = await setup({ side: [{ ...server().entry, command: "deskos-no-such-program" }] });
+    expect(await checkConnector(target(s))).toMatch(/status: error \(.*deskos-no-such-program/);
+  });
+
+  it.each([
+    [{ command: undefined }, "command: "],
+    [{ command: "./run me" }, "command: must be a program's name or its full path"],
+    [{ kind: "chat" }, 'kind must be "docs"'],
+    [{ env: { TEST_KEY: SECRET } }, "env: "],
+    [{ env: [`TEST_KEY=${SECRET}`] }, "env.0: must be the name of an environment variable"],
+    [{ env: ["TEST_KEY", "test_key"] }, "env: names must be unique"],
+    [{ tools: ["echo"] }, "tools.0: "],
+    [{ tools: [{ tool: "echo", arguments: {} }] }, "tools.0: "],
+  ])("refuses the entry %#", async (more, problem) => {
+    const { call } = await setup({ side: [{ ...server().entry, ...more }] });
+    const { json, text } = await call("GET", "side/connectors");
+    expect(json).toMatchObject({ connectors: [], problems: [{ id: "wiki" }] });
+    expect(json.problems[0].problem).toContain(problem);
+    expect(text).not.toContain(SECRET);
+  });
+});
+
 describe("the token prompt", () => {
   /** A scripted terminal: records raw mode and everything shown. */
   function terminal(isTTY = true) {
@@ -795,5 +1012,36 @@ describe("the token prompt", () => {
     expect(await readSecret("Token: ", t.stdin, t.stderr)).toBe("abcd");
     expect(t.shown()).toBe("");
     expect(t.raw).toEqual([]);
+  });
+
+  const needed = [
+    { name: "ONE", is_set: true },
+    { name: "TWO", is_set: false },
+  ];
+
+  it("asks for one value after the other, and Enter keeps a stored one", async () => {
+    const t = terminal();
+    const values = readServerValues(needed, t.stdin, t.stderr);
+    t.stdin.write(key(13));
+    await expect.poll(t.shown).toContain("TWO (not shown): ");
+    t.stdin.write(`b c${key(13)}`);
+    expect(await values).toEqual({ TWO: "b c" });
+    expect(t.shown()).toContain("ONE (not shown, Enter keeps the stored one): ");
+    expect(t.shown()).not.toContain("b c");
+    expect(t.raw).toEqual([true, false, true, false]);
+  });
+
+  it("does not go on without a value that was never given", async () => {
+    const t = terminal();
+    const values = readServerValues(needed.slice(1), t.stdin, t.stderr);
+    t.stdin.write(key(13));
+    await expect(values).rejects.toThrow("no value given for TWO");
+  });
+
+  it("takes a line for each value from a pipe", async () => {
+    const t = terminal(false);
+    t.stdin.end(["", "b c", ""].join(key(13) + key(10)));
+    expect(await readServerValues(needed, t.stdin, t.stderr)).toEqual({ TWO: "b c" });
+    expect(t.shown()).toBe("");
   });
 });

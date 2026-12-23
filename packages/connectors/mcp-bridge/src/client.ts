@@ -1,8 +1,8 @@
 import { type Clock, systemClock, type TimerHandle } from "@deskos/core";
 import { z } from "zod";
-import { Connection, RpcError, RpcTimeout } from "./connection.ts";
+import { CLOSE_MS, Connection, RpcError, RpcTimeout } from "./connection.ts";
 import type { Endpoint } from "./endpoints.ts";
-import { McpFailure } from "./failure.ts";
+import { McpFailure, McpServerEnded } from "./failure.ts";
 import type { ServerProcess } from "./process.ts";
 import {
   discoverSchema,
@@ -40,7 +40,8 @@ export interface Offers {
 }
 
 export interface McpClientOptions {
-  start: () => ServerProcess;
+  /** May look up what the server needs first. A failure is handed to whoever asked. */
+  start: () => ServerProcess | Promise<ServerProcess>;
   /** The tools the owner listed. No other is ever called, whatever the server says about it. */
   tools?: Iterable<string>;
   clock?: Clock;
@@ -57,6 +58,8 @@ interface Opening {
   readonly session: Promise<Session>;
   connection: Connection | null;
   state: "starting" | "ready" | "failed";
+  /** Nobody wants it any more, even if it is not running yet. */
+  closed: boolean;
 }
 
 /**
@@ -67,12 +70,15 @@ interface Opening {
  * Design: DECISIONS.md "MCP bridge: protocol and client (M4-T05, part 1)".
  */
 export class McpClient {
-  readonly #start: () => ServerProcess;
+  readonly #start: McpClientOptions["start"];
   readonly #tools: ReadonlySet<string>;
   readonly #clock: Clock;
   #open: Opening | null = null;
   #users = 0;
   #idle: TimerHandle | null = null;
+  /** Servers whose process may still be there. */
+  readonly #processes = new Set<Connection>();
+  #over = false;
 
   constructor(opts: McpClientOptions) {
     this.#start = opts.start;
@@ -116,7 +122,31 @@ export class McpClient {
   close(): void {
     this.#idle?.cancel();
     this.#idle = null;
-    this.#open?.connection?.close();
+    const open = this.#open;
+    this.#open = null;
+    if (open === null) return;
+    open.closed = true;
+    open.connection?.close();
+  }
+
+  /**
+   * Stops the server for good, and waits until its process is gone: once
+   * DeskOS has ended, nobody is left to kill one that does not stop.
+   */
+  async end(): Promise<void> {
+    this.#over = true;
+    const opening = this.#open?.session;
+    this.close();
+    const gone = (async () => {
+      await opening?.catch(() => {});
+      await Promise.all([...this.#processes].map((connection) => connection.gone));
+    })();
+    let timer: TimerHandle | undefined;
+    const enough = new Promise<void>((resolve) => {
+      timer = this.#clock.setTimeout(resolve, 2 * CLOSE_MS);
+    });
+    await Promise.race([gone, enough]);
+    timer?.cancel();
   }
 
   async #use<T>(signal: AbortSignal, work: (session: Session) => Promise<T>): Promise<T> {
@@ -144,14 +174,19 @@ export class McpClient {
   #session(): Promise<Session> {
     const open = this.#running();
     if (open !== null) return open.session;
-    const launch = () => {
-      const connection = new Connection(this.#start(), this.#clock);
+    const launch = async () => {
+      if (this.#over || next.closed) throw new McpServerEnded("the MCP server was stopped");
+      const connection = new Connection(await this.#start(), this.#clock);
+      this.#processes.add(connection);
+      void connection.gone.then(() => this.#processes.delete(connection));
       next.connection = connection;
+      // Closed while what it needs was looked up.
+      if (next.closed) connection.close();
       return connection;
     };
     // Started a step later, when `next` exists.
     const session = Promise.resolve().then(() => this.#negotiate(launch));
-    const next: Opening = { session, connection: null, state: "starting" };
+    const next: Opening = { session, connection: null, state: "starting", closed: false };
     this.#open = next;
     session.then(
       () => {
@@ -164,8 +199,8 @@ export class McpClient {
     return session;
   }
 
-  async #negotiate(launch: () => Connection): Promise<Session> {
-    const first = launch();
+  async #negotiate(launch: () => Promise<Connection>): Promise<Session> {
+    const first = await launch();
     try {
       return await this.#hello(first);
     } catch (err) {
@@ -173,7 +208,7 @@ export class McpClient {
       if (!first.quit) throw err;
     }
     // Some older servers may end over a question that comes before the handshake.
-    const second = launch();
+    const second = await launch();
     try {
       return begin(await this.#handshake(second));
     } catch (err) {

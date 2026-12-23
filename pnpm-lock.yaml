@@ -47,6 +47,9 @@ importers:
       '@deskos/connector-mail':
         specifier: workspace:^
         version: link:../../packages/connectors/mail
+      '@deskos/connector-mcp-bridge':
+        specifier: workspace:^
+        version: link:../../packages/connectors/mcp-bridge
       '@deskos/connector-msgraph':
         specifier: workspace:^
         version: link:../../packages/connectors/msgraph

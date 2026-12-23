@@ -54,6 +54,7 @@ import {
   type ConnectorAuth,
   type ConnectorProblem,
   type ConnectorProviders,
+  type ConnectorServer,
   connectorEntrySchema,
   grantOf,
   secretSlot,
@@ -188,6 +189,8 @@ export class WorkspaceRuntime {
   readonly connectorAuth: ReadonlyMap<string, ConnectorAuth>;
   /** The ones the owner pastes into, by id. */
   readonly pastes: ReadonlyMap<string, PasteConnector>;
+  /** The programs connectors run, by id. */
+  readonly servers: ReadonlyMap<string, ConnectorServer>;
   /** Connectors in the config that are off because they could not be set up. */
   readonly connectorProblems: readonly ConnectorProblem[];
   readonly packs: PackHost;
@@ -221,6 +224,7 @@ export class WorkspaceRuntime {
     signIns: SignIns;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
     pastes: ReadonlyMap<string, PasteConnector>;
+    servers: ReadonlyMap<string, ConnectorServer>;
     connectorProblems: ConnectorProblem[];
     packs: PackHost;
     notes: NoteSchemaRegistry;
@@ -244,6 +248,7 @@ export class WorkspaceRuntime {
     this.signIns = parts.signIns;
     this.connectorAuth = parts.connectorAuth;
     this.pastes = parts.pastes;
+    this.servers = parts.servers;
     this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.packs = parts.packs;
     this.notes = parts.notes;
@@ -318,6 +323,7 @@ export class WorkspaceRuntime {
     const connectorProblems: ConnectorProblem[] = [];
     const connectorAuth = new Map<string, ConnectorAuth>();
     const pastes = new Map<string, PasteConnector>();
+    const servers = new Map<string, ConnectorServer>();
     const signIns = new SignIns({
       audit,
       grantUses:
@@ -343,6 +349,7 @@ export class WorkspaceRuntime {
         connectorAuth.set(entry.id, setup.auth);
         if (setup.signIn) signIns.add(entry.id, setup.signIn);
         if (setup.pastes) pastes.set(entry.id, setup.pastes);
+        if (setup.server) servers.set(entry.id, setup.server);
         continue;
       }
       const { problem } = setup;
@@ -458,6 +465,7 @@ export class WorkspaceRuntime {
       signIns,
       connectorAuth,
       pastes,
+      servers,
       connectorProblems,
       packs,
       notes,
@@ -534,6 +542,30 @@ export class WorkspaceRuntime {
     return this.checkConnector(id);
   }
 
+  /**
+   * Stores values a connector's server is given, by name, or removes them all with null, then
+   * asks the connector how it is. The server starts again, so it gets the new ones.
+   */
+  async setServerValues(
+    id: string,
+    values: Readonly<Record<string, string>> | null,
+    by: AuditActor,
+  ): Promise<ConnectorInfo | undefined> {
+    const server = this.servers.get(id);
+    if (!server) return undefined;
+    if (values === null) await server.values.clear();
+    else await server.values.set(values);
+    server.stop();
+    await this.audit.record({
+      actor: by,
+      action: values === null ? "connector.values_removed" : "connector.values_set",
+      outcome: "ok",
+      target: id,
+      ...(values === null ? {} : { data: { names: Object.keys(values) } }),
+    });
+    return this.checkConnector(id);
+  }
+
   /** Keeps what the owner pasted. Undefined: nothing can be pasted there. The audit log gets no content. */
   async addPaste(
     id: string,
@@ -597,6 +629,7 @@ export class WorkspaceRuntime {
 
   async close(graceMs = 5000): Promise<void> {
     this.#closing = true;
+    const serversEnded = Promise.all([...this.servers.values()].map((server) => server.end()));
     await this.signIns.close();
     await this.#reevaluating;
     await this.chat.close().catch((err: unknown) => this.#onError(err));
@@ -606,6 +639,7 @@ export class WorkspaceRuntime {
     await this.packs.close();
     await this.scheduler.stop(graceMs);
     this.approvals.close();
+    await serversEnded;
     await saveIndexSnapshot(this.vault, this.index).catch((err: unknown) => this.#onError(err));
   }
 

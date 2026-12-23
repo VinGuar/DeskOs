@@ -5,6 +5,7 @@ import { McpClient } from "./client.ts";
 import { MAX_MESSAGE_BYTES } from "./connection.ts";
 import { endpoints } from "./endpoints.ts";
 import { type Asked, FakeServer, legacyServer, modernServer, type Said } from "./fake-server.ts";
+import type { ServerProcess } from "./process.ts";
 
 const signal = new AbortController().signal;
 const page = { resources: [{ uri: "note:1", name: "One" }] };
@@ -413,5 +414,67 @@ describe("McpClient, stopping", () => {
     await clock.tick(1);
     expect(server.killed).toBe(true);
     expect(clock.pending()).toBe(0);
+  });
+
+  it("waits for what a server needs, and hands a failure to whoever asked", async () => {
+    const answers = [Promise.reject(new Error("no value")), Promise.resolve(modernServer(listed))];
+    const client = new McpClient({ start: () => answers.shift() as Promise<ServerProcess> });
+    await expect(client.get(endpoints.resources(), signal)).rejects.toThrow("no value");
+    expect((await client.get(endpoints.resources(), signal)).items).toHaveLength(1);
+    client.close();
+  });
+
+  it("closed while it starts: stops that server, and the next call gets its own", async () => {
+    const late = modernServer(listed);
+    const next = modernServer(listed);
+    let arrive = (_server: ServerProcess) => {};
+    const starts = [
+      new Promise<ServerProcess>((resolve) => {
+        arrive = resolve;
+      }),
+      Promise.resolve(next),
+    ];
+    const clock = new FakeClock();
+    const client = new McpClient({ clock, start: () => starts.shift() as Promise<ServerProcess> });
+    const first = client.get(endpoints.resources(), signal).catch((err: unknown) => err);
+    await clock.tick(0);
+    client.close();
+    const second = client.get(endpoints.resources(), signal);
+    arrive(late);
+    expect(await first).toMatchObject({ message: "the MCP server was stopped" });
+    expect((await second).items).toHaveLength(1);
+    expect(late.inputClosed).toBe(true);
+    expect(late.methods).toEqual([]);
+    expect(next.inputClosed).toBe(false);
+  });
+
+  it("ends for good: waits until a deaf server is killed, and starts no other", async () => {
+    const server = modernServer(listed);
+    server.polite = false;
+    const { client, clock, starts } = setup([server, modernServer(listed)]);
+    await client.get(endpoints.resources(), signal);
+    let isOver = false;
+    const end = client.end().then(() => {
+      isOver = true;
+    });
+    await clock.tick(1999);
+    expect(isOver).toBe(false);
+    await clock.tick(1);
+    await end;
+    expect(server.killed).toBe(true);
+    expect(clock.pending()).toBe(0);
+    await expect(client.get(endpoints.resources(), signal)).rejects.toThrow("was stopped");
+    expect(starts()).toBe(1);
+  });
+
+  it("does not wait forever for a process that cannot be killed", async () => {
+    const server = modernServer(listed);
+    server.polite = false;
+    server.kill = () => {};
+    const { client, clock } = setup([server]);
+    await client.get(endpoints.resources(), signal);
+    const end = client.end();
+    await clock.tick(4000);
+    await end;
   });
 });

@@ -3,6 +3,7 @@ import { CorruptSecretsError, SecretsLockedError } from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { ConnectorAuth } from "./connectors.ts";
+import { serverValuesSchema } from "./server-values.ts";
 import { SignInError } from "./sign-ins.ts";
 import { OWNER, type WorkspaceRuntime } from "./workspace-runtime.ts";
 
@@ -16,10 +17,13 @@ const secretText = z
 const tokenBody = z.object({ token: secretText }).strict();
 const clientSecretBody = z.object({ client_secret: secretText }).strict();
 
+const envBody = z.object({ env: serverValuesSchema }).strict();
+
 const HOW: Record<ConnectorAuth, string> = {
   token: "this connector takes a token",
   address: "this connector takes a secret address",
   sign_in: "this connector signs in through the browser",
+  env: "this connector takes the values its server needs",
   none: "this connector needs no token and no sign-in",
 };
 
@@ -41,8 +45,8 @@ function secretsFailed(c: Context, err: unknown): Response {
 }
 
 /**
- * Connectors under `/api/workspaces/:ws/`. Tokens, addresses, and client secrets go in and
- * never come out: no answer, log line, or audit entry holds one.
+ * Connectors under `/api/workspaces/:ws/`. Tokens, addresses, client secrets, and values
+ * for servers go in and never come out: no answer, log line, or audit entry holds one.
  */
 export function registerConnectorRoutes(
   api: Hono,
@@ -173,6 +177,34 @@ export function registerConnectorRoutes(
       await w.signIns.setClientSecret(id, body.value.client_secret, OWNER);
       return c.json({ sign_in: await w.signIns.status(id) });
     }),
+  );
+
+  /** What a connector's server is given. Answers say which names have a value, never the value. */
+  const takesValues = ["env"] as const;
+  const envPath = "/workspaces/:ws/connectors/:id/env";
+  api.get(
+    envPath,
+    route(takesValues, async (c, w, id) =>
+      c.json({ env: await w.servers.get(id)?.values.status() }),
+    ),
+  );
+  api.put(
+    envPath,
+    route(takesValues, async (c, w, id) => {
+      const body = await readBody(c, envBody);
+      const names = w.servers.get(id)?.values.names ?? [];
+      if (!body.ok || Object.keys(body.value.env).some((name) => !names.includes(name))) {
+        const detail = `env must give one line of text for each of: ${names.join(", ")}`;
+        return c.json({ error: "bad_request", detail }, 400);
+      }
+      return c.json({ connector: await w.setServerValues(id, body.value.env, OWNER) });
+    }),
+  );
+  api.delete(
+    envPath,
+    route(takesValues, async (c, w, id) =>
+      c.json({ connector: await w.setServerValues(id, null, OWNER) }),
+    ),
   );
 
   const signInPath = "/workspaces/:ws/connectors/:id/sign-in";

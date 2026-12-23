@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import path from "node:path";
 import { FolderConnector } from "@deskos/connector-folder";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@deskos/connector-google";
 import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics";
 import { MailFilesConnector } from "@deskos/connector-mail";
+import { McpBridgeConnector, McpClient, startServer } from "@deskos/connector-mcp-bridge";
 import {
   GraphClient,
   OUTLOOK_CALENDAR_SCOPES,
@@ -44,6 +46,7 @@ import {
   type SecretStore,
 } from "@deskos/core";
 import { z } from "zod";
+import { ServerValues, serverNameSchema } from "./server-values.ts";
 import type { ConnectorSignIn } from "./sign-ins.ts";
 
 /**
@@ -60,8 +63,11 @@ export type ConnectorEntry = z.output<typeof connectorEntrySchema>;
 
 const commonSchema = connectorEntrySchema.extend(connectorConfigSchema.shape);
 
-/** `token` is one the owner pasted (or a secret address), `oauth` a browser sign-in, `client-secret` belongs to the latter. */
-export type ConnectorSecret = "token" | "oauth" | "client-secret";
+/**
+ * `token` is one the owner pasted (or a secret address), `oauth` a browser sign-in,
+ * `client-secret` belongs to the latter, `env` holds the values a local server is given.
+ */
+export type ConnectorSecret = "token" | "oauth" | "client-secret" | "env";
 
 export interface ConnectorContext {
   /** This connector's own sealed values. Read on every use, so a new one works at once. */
@@ -73,16 +79,29 @@ export interface ConnectorContext {
 
 /**
  * What the owner does to connect: paste a token, paste a secret address
- * (stored like a token), sign in through the browser, or nothing.
+ * (stored like a token), sign in through the browser, give the values its
+ * server needs, or nothing.
  */
-export type ConnectorAuth = "token" | "address" | "sign_in" | "none";
+export type ConnectorAuth = "token" | "address" | "sign_in" | "env" | "none";
+
+/** A program of its own that a connector runs on this machine. */
+export interface ConnectorServer {
+  /** What the owner gives it. */
+  values: ServerValues;
+  /** Stops it. It starts again, with the values of then, when it is needed. */
+  stop(): void;
+  /** Stops it for good and waits until it is gone. */
+  end(): Promise<void>;
+}
 
 export interface BuiltConnector {
   connector: Connector;
   /** For connectors that sign in through the browser. */
   signIn?: ConnectorSignIn;
   /** For the others. Default: a token. */
-  auth?: Exclude<ConnectorAuth, "sign_in">;
+  auth?: Exclude<ConnectorAuth, "sign_in" | "env">;
+  /** For one that runs a server. Its values are what connects it, if it takes any. */
+  server?: ConnectorServer;
   /** For the one the owner pastes into. */
   pastes?: PasteConnector;
 }
@@ -191,6 +210,49 @@ const slackSchema = z
     channels: z
       .array(z.string().regex(/^#?[^\s#]{1,80}$/, "must be a channel's name or id, without spaces"))
       .max(MAX_CHANNELS)
+      .default([]),
+  })
+  .strict();
+
+const argument = z
+  .string()
+  .max(4096)
+  .regex(/^[^\0]*$/, "must not hold a null character");
+
+/**
+ * The servers a workspace may start are the ones its config names. `env` has
+ * names only: the values are secrets, asked for by `connect`.
+ */
+const mcpSchema = z
+  .object({
+    ...commonSchema.shape,
+    command: argument
+      .min(1)
+      .refine(
+        (it) => path.isAbsolute(it) || !/[\\/]/.test(it),
+        "must be a program's name or its full path, without arguments",
+      ),
+    args: z.array(argument).max(100).default([]),
+    env: z
+      .array(serverNameSchema)
+      .max(20)
+      // Windows does not tell them apart.
+      .refine(
+        (names) => new Set(names.map((name) => name.toUpperCase())).size === names.length,
+        "names must be unique",
+      )
+      .default([]),
+    tools: z
+      .array(
+        z
+          .object({
+            tool: z.string().min(1).max(200),
+            args: z.record(z.string(), z.unknown()).default({}),
+            title: z.string().min(1).max(200).optional(),
+          })
+          .strict(),
+      )
+      .max(50)
       .default([]),
   })
   .strict();
@@ -326,12 +388,37 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     });
     return { connector: new SlackConnector({ id, channels, client, ...timed(ctx) }) };
   };
+  const mcp: ConnectorFactory = (entry, ctx) => {
+    const { id, command, args, env, tools } = mcpSchema.parse(entry);
+    const values = new ServerValues(env, ctx.secret("env"));
+    const client = new McpClient({
+      // Not in the workspace: npx would obey what a project there says about packages.
+      start: async () => startServer({ command, args, env: await values.all(), cwd: homedir() }),
+      tools: tools.map(({ tool }) => tool),
+      ...timed(ctx),
+    });
+    const calls = tools.map(({ title, ...call }) =>
+      title === undefined ? call : { ...call, title },
+    );
+    return {
+      connector: new McpBridgeConnector({
+        id,
+        client,
+        calls,
+        stateDir: ctx.stateDir,
+        ...timed(ctx),
+      }),
+      auth: "none",
+      server: { values, stop: () => client.close(), end: () => client.end() },
+    };
+  };
   return new Map([
     ["folder", folder],
     ["github", github],
     ["google", google],
     ["ics", ics],
     ["mail-files", mailFiles],
+    ["mcp", mcp],
     ["microsoft", microsoftGraph],
     ["paste", paste],
     ["slack", slack],
@@ -366,6 +453,7 @@ export type ConnectorSetup =
       readonly auth: ConnectorAuth;
       readonly signIn: ConnectorSignIn | null;
       readonly pastes: PasteConnector | null;
+      readonly server: ConnectorServer | null;
     }
   | { readonly ok: false; readonly problem: ConnectorProblem };
 
@@ -383,7 +471,7 @@ export async function setUpConnector(
       const known = [...providers.keys()].join(", ");
       throw new Error(`unknown provider ${JSON.stringify(provider)} (known: ${known})`);
     }
-    const { connector, signIn, auth, pastes } = factory(entry, ctx);
+    const { connector, signIn, auth, pastes, server } = factory(entry, ctx);
     if (connector.kind !== kind) {
       throw new Error(`kind must be ${JSON.stringify(connector.kind)} for provider ${provider}`);
     }
@@ -391,9 +479,10 @@ export async function setUpConnector(
     await host.add(connector, { enabled, capabilities, act_types });
     return {
       ok: true,
-      auth: signIn ? "sign_in" : (auth ?? "token"),
+      auth: signIn ? "sign_in" : server?.values.names.length ? "env" : (auth ?? "token"),
       signIn: signIn ?? null,
       pastes: pastes ?? null,
+      server: server ?? null,
     };
   } catch (err) {
     return { ok: false, problem: { id, kind, provider, problem: describe(err) } };
