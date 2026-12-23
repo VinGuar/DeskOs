@@ -7,7 +7,7 @@
 //   FAKE_CLAUDE_RECORD    optional path; argv, cwd, stdin, and env keys are written here.
 //
 // Plain JS on purpose: it must run under bare `node` on every OS with no loader.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const scenarioPath = process.env.FAKE_CLAUDE_SCENARIO;
@@ -59,7 +59,9 @@ async function main() {
       // The file is gone once the run ends, so keep what it said.
       systemPromptFile: systemFile ? readFileSync(systemFile, "utf8") : null,
     };
-    writeFileSync(recordPath, JSON.stringify(record, null, 2));
+    // Tests kill this process at any moment: the record is there in full or not at all.
+    writeFileSync(`${recordPath}.tmp`, JSON.stringify(record, null, 2));
+    renameSync(`${recordPath}.tmp`, recordPath);
   }
 
   for (const step of scenario.steps) {
