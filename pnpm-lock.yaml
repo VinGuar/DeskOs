@@ -263,6 +263,12 @@ importers:
         specifier: workspace:*
         version: link:../../testkit
 
+  packages/connectors/ics:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
+
   packages/connectors/oauth:
     dependencies:
       '@deskos/core':

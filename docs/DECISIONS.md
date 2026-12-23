@@ -544,6 +544,17 @@
 - Known gaps, for the sync engine (M4-T07) and ingestion: the connector contract has no way to say "forget this". Events of a calendar that was unticked or removed stay, and so does an event that moved out of the window or vanished while a sync token had lapsed. The data names the calendar, so a later sweep can find them.
 - No new outside dependencies. Nothing tried against Google yet.
 
+## 2026-12-23: Reading calendar files (M4-T02, part 2b-1)
+- Part 2b is split: 2b-1 is the reader for iCalendar files (`packages/connectors/ics`, `@deskos/connector-ics`), 2b-2 the connector (feed or file), its config, and the daemon wiring.
+- Decision: our own reader, no dependency. `ical.js` 2.2.1 (MPL-2.0, no dependencies) was tried first: `FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30` did not come back within 10 s from a single `next()` call, so a feed could freeze the daemon and no limit outside the library helps; and 30 February yearly came out as 1 or 2 March. Not tried: `rrule` (last release 2023, no file parser), `node-ical` and `rrule-temporal` (bring a Temporal polyfill). The part of the standard calendars use is small.
+- `readIcs(bytes, { from, to, timeZone })` returns the events that overlap the window, as single occurrences with Google's field names, sorted by start. Not returned: cancelled ones, tasks, alarms.
+- Ids: the UID, plus `_` and the original start in UTC (or the day) for an occurrence, so a moved occurrence keeps its id. An event without a UID gets one made from its start, summary, and location.
+- A file that is not a calendar, ends early, or has unbalanced parts is refused as a whole (`IcsError`, never quoting the file). A deletion will be an event missing from the file, so half a download must not count as a calendar. One bad event is left out and counted (`unreadable`): the connector must not take it for a deletion.
+- Rules: yearly, monthly, weekly, daily, with every BY part except week numbers and days of the year. Those, hourly and faster rules, and unknown parts give the first occurrence only and are counted (`unrepeated`). `RANGE=THISANDFUTURE` changes only the occurrence it names. EXRULE is ignored.
+- Zones: an IANA name (also at the end of a longer id) uses Node's own zone data; any other name uses the file's VTIMEZONE, which covers Outlook's Windows names; a name neither explains is read in the calendar's zone (`X-WR-TIMEZONE`, else the one passed in) and listed in `unknownZones`.
+- Limits: 1,000,000 steps of repetition per file, then the file is refused; the first 5000 occurrences, with the rest counted (`leftOut`); 200 zones; more than 100 attendees are left out, with `attendeesOmitted`. The size of the file is for the connector to limit (8 MB of single events read in 0.25 s here).
+- Known gaps: durations count days as 24 hours, so an event with `DURATION:P1D` over a clock change ends an hour off. Tested with hand-written files only, not with a real export yet.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".
