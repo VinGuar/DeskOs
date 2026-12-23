@@ -947,7 +947,10 @@ describe("MCP servers", () => {
 
   it("says so when the program is not there", async () => {
     const s = await setup({ side: [{ ...server().entry, command: "deskos-no-such-program" }] });
-    expect(await checkConnector(target(s))).toMatch(/status: error \(.*deskos-no-such-program/);
+    // Windows needs the program looked up first, which names it. Elsewhere the system says it.
+    expect(await checkConnector(target(s))).toMatch(
+      /status: error \(.*(deskos-no-such-program|could not start the MCP server \(ENOENT\))/,
+    );
   });
 
   it.each([
