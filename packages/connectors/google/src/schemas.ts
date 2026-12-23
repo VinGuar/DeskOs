@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageToken } from "./calendar-cursor.ts";
 
 /** Only the fields DeskOS reads. Everything else is dropped here. */
 
@@ -140,3 +141,53 @@ export const gmailMessageSchema = z.object({
   payload: partSchema.optional(),
 });
 export type GmailMessage = z.output<typeof gmailMessageSchema>;
+
+export const fileId = z.string().regex(/^[\w-]{1,128}$/);
+const driveUserSchema = z.object({
+  displayName: z.string().optional(),
+  /** Not there when the person hides it. */
+  emailAddress: z.string().optional(),
+});
+export type DriveUser = z.output<typeof driveUserSchema>;
+
+const driveFileSchema = z.object({
+  id: fileId,
+  name: z.string().default(""),
+  mimeType: z.string().default(""),
+  modifiedTime: z.string().optional(),
+  /** Also when a folder above it is in the trash. */
+  trashed: z.boolean().default(false),
+  webViewLink: z.string().optional(),
+  ownedByMe: z.boolean().optional(),
+  owners: z.array(driveUserSchema).default([]),
+  lastModifyingUser: driveUserSchema.optional(),
+  capabilities: z.object({ canDownload: z.boolean().optional() }).default({}),
+});
+export type DriveFile = z.output<typeof driveFileSchema>;
+
+export const startTokenSchema = z.object({ startPageToken: pageToken });
+
+export const filePageSchema = z.object({
+  files: z.array(driveFileSchema).default([]),
+  nextPageToken: pageToken.optional(),
+});
+export type FilePage = z.output<typeof filePageSchema>;
+
+const driveChangeSchema = z.object({
+  /** "drive" for a change to a shared drive itself. */
+  changeType: z.string().default("file"),
+  fileId: fileId.optional(),
+  /** Deleted, or no longer shared with the owner. */
+  removed: z.boolean().default(false),
+  file: driveFileSchema.optional(),
+});
+export type DriveChange = z.output<typeof driveChangeSchema>;
+
+export const driveChangesSchema = z.object({
+  changes: z.array(driveChangeSchema).default([]),
+  /** On every page but the last. */
+  nextPageToken: pageToken.optional(),
+  /** On the last page only: where to go on next time. */
+  newStartPageToken: pageToken.optional(),
+});
+export type DriveChanges = z.output<typeof driveChangesSchema>;

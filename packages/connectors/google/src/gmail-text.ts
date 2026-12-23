@@ -67,6 +67,14 @@ export function line(text: string): string {
   return visible(text).replace(/\s+/g, " ").trim();
 }
 
+/** The beginning, without half a character at the end. */
+export const cut = (text: string, max: number): string =>
+  text.length > max ? text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "") : text;
+
+const MAX_LINE = 1000;
+/** One line of a sensible length. Cut twice: a huge one is not worth cleaning in full. */
+export const short = (text: string): string => cut(line(cut(text, MAX_LINE * 4)), MAX_LINE);
+
 /** Trailing spaces and runs of empty lines go. */
 export function tidy(text: string): string {
   return visible(text)

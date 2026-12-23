@@ -11,6 +11,7 @@ import { type GoogleClient, GoogleFailure } from "./client.ts";
 import { endpoints, MESSAGES_PER_PAGE } from "./endpoints.ts";
 import { decodeCursor, type GmailCursor } from "./gmail-cursor.ts";
 import { goneItem, toItem } from "./gmail-message.ts";
+import { after, answered } from "./resume.ts";
 import type { HistoryPage, HistoryRecord, MessagePage } from "./schemas.ts";
 
 /** Reading mail. `gmail.metadata` would leave out what messages say. */
@@ -213,13 +214,6 @@ export class GmailConnector implements Connector {
     }
   }
 }
-
-const answered = (err: unknown, status: number): boolean =>
-  err instanceof GoogleFailure && err.httpStatus === status;
-
-/** What follows `done`. All of it when `done` is not there. */
-const after = (ids: readonly string[], done: string | undefined): readonly string[] =>
-  done === undefined ? ids : ids.slice(ids.indexOf(done) + 1);
 
 function messagesOf(record: HistoryRecord): string[] {
   const { messagesAdded, messagesDeleted, labelsAdded, labelsRemoved } = record;

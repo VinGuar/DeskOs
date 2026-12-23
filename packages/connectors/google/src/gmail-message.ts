@@ -1,11 +1,10 @@
 import type { RawItem } from "@deskos/core";
-import { decodeEntities, htmlToText, line, tidy } from "./gmail-text.ts";
+import { cut, decodeEntities, htmlToText, line, short, tidy } from "./gmail-text.ts";
 import type { GmailMessage, MessagePart } from "./schemas.ts";
 
 const MAX_TEXT = 20_000;
 /** HTML is mostly markup. Beyond this it is not looked at. */
 const MAX_HTML = 2_000_000;
-const MAX_LINE = 1000;
 const MAX_PEOPLE = 100;
 const MAX_ADDRESSES = 50_000;
 const MAX_ATTACHMENTS = 100;
@@ -94,11 +93,6 @@ export function readMessage(message: GmailMessage): MailMessage {
     ...body,
   };
 }
-
-const cut = (text: string, max: number): string =>
-  text.length > max ? text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "") : text;
-/** Cut twice: a huge header is not worth cleaning in full. */
-const short = (text: string): string => cut(line(cut(text, MAX_LINE * 4)), MAX_LINE);
 
 /** The ids between angle brackets. */
 function ids(value: string | undefined): string[] {

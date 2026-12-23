@@ -94,7 +94,7 @@ export class GoogleClient {
       return await this.#fetch(urlOf(endpoint), {
         method: "GET",
         headers: {
-          accept: "application/json",
+          accept: endpoint.text ? "text/plain" : "application/json",
           authorization: `Bearer ${token}`,
           "user-agent": "DeskOS",
         },
@@ -163,7 +163,7 @@ function readReasons(text: string): string[] {
 }
 
 function parseBody<T>(endpoint: Endpoint<T>, text: string): T {
-  const parsed = endpoint.schema.safeParse(parseJson(text));
+  const parsed = endpoint.schema.safeParse(endpoint.text ? text : parseJson(text));
   if (parsed.success) return parsed.data;
   throw new GoogleFailure(
     "error",

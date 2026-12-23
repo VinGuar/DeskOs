@@ -2,8 +2,12 @@ import { z } from "zod";
 import {
   type CalendarPage,
   calendarPageSchema,
+  type DriveChanges,
+  driveChangesSchema,
   type EventPage,
   eventPageSchema,
+  type FilePage,
+  filePageSchema,
   type GmailMessage,
   gmailMessageSchema,
   type HistoryPage,
@@ -11,6 +15,7 @@ import {
   historyPageSchema,
   type MessagePage,
   messagePageSchema,
+  startTokenSchema,
 } from "./schemas.ts";
 
 const GOOGLE_API = "https://www.googleapis.com";
@@ -26,6 +31,8 @@ export interface Endpoint<T> {
   readonly query: Readonly<Record<string, string>>;
   /** The API's name in the Google Cloud console: each has to be turned on there. */
   readonly api: string;
+  /** The answer is text, not JSON. */
+  readonly text?: true;
   readonly schema: z.ZodType<T>;
 }
 
@@ -39,6 +46,13 @@ export const MESSAGES_PER_PAGE = 25;
 const CHANGES_PER_PAGE = "100";
 /** A larger event comes with the owner's own entry only (`attendeesOmitted`). */
 const MAX_ATTENDEES = "100";
+
+const DRIVE_API = "Google Drive API";
+/** One call of the connector reads the text of one page of files, each with a request of its own. */
+export const FILES_PER_PAGE = 25;
+const FILE_CHANGES_PER_PAGE = "100";
+const FILE_FIELDS =
+  "id,name,mimeType,modifiedTime,trashed,webViewLink,ownedByMe,owners(displayName,emailAddress),lastModifyingUser(displayName,emailAddress),capabilities/canDownload";
 
 /** What part of a calendar to list: a time window, or everything changed since a sync token. */
 export type EventRange =
@@ -133,5 +147,53 @@ export const endpoints = {
     },
     api: MAIL_API,
     schema: historyPageSchema,
+  }),
+
+  /** Where the changes in Drive stand now. */
+  driveStart: (): Endpoint<{ startPageToken: string }> => ({
+    origin: GOOGLE_API,
+    path: "/drive/v3/changes/startPageToken",
+    query: {},
+    api: DRIVE_API,
+    schema: startTokenSchema,
+  }),
+
+  /** Files of these types changed since a moment (in seconds), latest first, without the trash. */
+  files: (types: readonly string[], since: number, page?: string): Endpoint<FilePage> => ({
+    origin: GOOGLE_API,
+    path: "/drive/v3/files",
+    query: {
+      q: `(${types.map((t) => `mimeType = '${t}'`).join(" or ")}) and trashed = false and modifiedTime > '${new Date(since * 1000).toISOString()}'`,
+      orderBy: "modifiedTime desc",
+      pageSize: String(FILES_PER_PAGE),
+      fields: `nextPageToken,files(${FILE_FIELDS})`,
+      ...(page === undefined ? {} : { pageToken: page }),
+    },
+    api: DRIVE_API,
+    schema: filePageSchema,
+  }),
+
+  /** What changed in Drive from a page token on, oldest first. */
+  driveChanges: (page: string): Endpoint<DriveChanges> => ({
+    origin: GOOGLE_API,
+    path: "/drive/v3/changes",
+    query: {
+      pageToken: page,
+      pageSize: FILE_CHANGES_PER_PAGE,
+      fields: `nextPageToken,newStartPageToken,changes(changeType,fileId,removed,file(${FILE_FIELDS}))`,
+    },
+    api: DRIVE_API,
+    schema: driveChangesSchema,
+  }),
+
+  /** A Google document as plain text. Google stops at 10 MB. */
+  documentText: (id: string): Endpoint<string> => ({
+    origin: GOOGLE_API,
+    path: `/drive/v3/files/${encodeURIComponent(id)}/export`,
+    label: "/drive/v3/files/{file}/export",
+    query: { mimeType: "text/plain" },
+    api: DRIVE_API,
+    text: true,
+    schema: z.string(),
   }),
 };
