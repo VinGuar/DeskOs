@@ -1201,6 +1201,43 @@ describe("JobManager", () => {
     await expect(s.manager.cancel("nope")).rejects.toBeInstanceOf(NoSuchJobError);
   });
 
+  it("diff answers as soon as the job says review, while the run still winds down", async () => {
+    const s = await setup(
+      new ScriptedRunner((req) => {
+        writeFileSync(path.join(req.cwd, "out.md"), "one\ntwo\n");
+        return ok;
+      }),
+    );
+    // Hold the run's own first read after the job file says review: the run has not ended yet.
+    const get = s.jobs.get.bind(s.jobs);
+    let release = () => {};
+    const released = new Promise<void>((r) => {
+      release = r;
+    });
+    const holding = new Promise<void>((resolve) => {
+      let held = false;
+      s.jobs.get = async (id) => {
+        const job = await get(id);
+        if (job?.state === "review" && !held) {
+          held = true;
+          resolve();
+          await released;
+        }
+        return job;
+      };
+    });
+    try {
+      const job = await s.create();
+      await holding;
+      const diff = await s.manager.diff(job.id);
+      expect(diff?.files).toEqual([expect.objectContaining({ path: "out.md", status: "added" })]);
+    } finally {
+      release();
+    }
+    await s.manager.idle();
+    expect(s.errors).toEqual([]);
+  });
+
   it("refuses a job id that is not a safe file name for its log", async () => {
     const s = await setup(new ScriptedRunner(ok));
     await expect(s.manager.log("../x")).rejects.toThrow(/invalid job id/);

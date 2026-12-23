@@ -36,6 +36,9 @@ export const CONTINUE_PROMPT = "Continue where you left off.";
 /** States where the agent is, or is about to be, at work: a message waits for the run to end. */
 const WORKING: readonly JobState[] = ["queued", "starting", "running", "needs_input"];
 
+/** States in which a live run may touch the sandbox: being made, worked in, or removed. */
+const SANDBOX_IN_USE: ReadonlySet<JobState> = new Set(["starting", "running", "cancelled"]);
+
 /** The job's agent is running; its sandbox cannot be read safely right now. */
 export class JobBusyError extends Error {
   constructor(id: string) {
@@ -244,13 +247,15 @@ export class JobManager {
    * What the job changed in its sandbox, for review. Null when it has no
    * sandbox. Throws JobBusyError while its agent runs: a provider may need
    * the sandbox to itself to compute a diff. Held under the job's lock, so no
-   * run starts while it is read.
+   * run starts while it is read. A run counts until its last bookkeeping is
+   * done, a moment after the job file says review: by then the agent and the
+   * tests are over, so the state decides, not the run alone.
    */
   async diff(id: string, opts: { maxPatchBytes?: number } = {}): Promise<SandboxDiff | null> {
     return this.#lock.run(id, async () => {
       const job = await this.#o.jobs.get(id);
       if (!job) throw new NoSuchJobError(id);
-      if (this.#active.has(id)) throw new JobBusyError(id);
+      if (this.#active.has(id) && SANDBOX_IN_USE.has(job.state)) throw new JobBusyError(id);
       if (!job.sandbox) return null;
       const provider = job.provider ? this.#o.providers(job.provider) : undefined;
       if (!provider) throw new Error(`sandbox provider ${job.provider} is not loaded`);
