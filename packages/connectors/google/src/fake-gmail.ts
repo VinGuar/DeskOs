@@ -8,7 +8,7 @@ export interface FakeMessage extends Json {
 type Change = "messagesAdded" | "messagesDeleted" | "labelsAdded" | "labelsRemoved";
 
 /**
- * A scripted mailbox behind the four requests the connector makes, with
+ * A scripted mailbox behind the requests the connector makes, with
  * Google's paging and history. Test use only.
  */
 export class FakeGmail {
@@ -22,6 +22,8 @@ export class FakeGmail {
   forgotten = 0;
   /** Every request: its last path part and its query. */
   readonly calls: { what: string; query: Record<string, string> }[] = [];
+  /** What was sent, word for word. */
+  readonly posts: Json[] = [];
   /** Answers instead of the data, by last path part. Undefined: answer as usual. */
   readonly refuse = new Map<string, (query: URLSearchParams) => Response | undefined>();
 
@@ -49,7 +51,7 @@ export class FakeGmail {
     if (!opts.quietly) this.record("messagesDeleted", [id]);
   }
 
-  readonly fetch: HttpFetch = async (href) => {
+  readonly fetch: HttpFetch = async (href, init) => {
     const url = new URL(href);
     const q = url.searchParams;
     const base = "https://gmail.googleapis.com/gmail/v1/users/me/";
@@ -58,6 +60,11 @@ export class FakeGmail {
     this.calls.push({ what, query: Object.fromEntries(q) });
     const refused = this.refuse.get(what)?.(q);
     if (refused) return refused;
+    if (init.method === "POST") {
+      if (what !== "send") return new Response("", { status: 404 });
+      this.posts.push(JSON.parse(String(init.body)) as Json);
+      return Response.json({ id: `sent-${this.posts.length}`, labelIds: ["SENT"] });
+    }
     if (what === "profile") {
       return Response.json({ emailAddress: "me@example.com", historyId: String(this.#at) });
     }

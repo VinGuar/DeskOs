@@ -25,6 +25,13 @@ const gmail = { id: "gmail", kind: "email", provider: "google", client_id: clien
 const gdocs = { id: "gdocs", kind: "docs", provider: "google", client_id: clientId(1) };
 const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
 
+/** One message, from Ann. A sent one gets an id too. */
+function gmailAnswer(pathname: string): object {
+  if (pathname.endsWith("/profile")) return { historyId: "1000", emailAddress: "me@example.com" };
+  const headers = [{ name: "From", value: "Ann <ann@example.com>" }];
+  return { id: "m1", threadId: "t1", labelIds: ["INBOX"], payload: { headers } };
+}
+
 /** Google's sign-in, calendar, mail, and Drive, as far as DeskOS uses them. */
 function fakeGoogle() {
   const google = {
@@ -89,7 +96,7 @@ function fakeGoogle() {
       // Drive and the calendar share a host.
       const [scope, answer] =
         url.host === "gmail.googleapis.com"
-          ? ["/gmail.", { historyId: "1000" }]
+          ? ["/gmail.", gmailAnswer(url.pathname)]
           : url.pathname.startsWith("/drive/")
             ? ["/drive.", { startPageToken: "7" }]
             : ["/calendar.", { id: "me@example.com" }];
@@ -234,19 +241,91 @@ describe("signing a connector in", () => {
     expect(health?.status).toBe("ok");
   });
 
+  it("asks for sending only where the config turns replies on", async () => {
+    const act = { capabilities: ["read", "draft", "act"], act_types: ["reply"] };
+    const off = { ...gmail, id: "off" };
+    const half = { ...gmail, id: "half", capabilities: act.capabilities };
+    const on = { ...gmail, id: "on", ...act };
+    const { google, start, signedIn, daemon } = await setup({ side: [off, half, on] });
+    const w = daemon.workspace("side");
+    if (!w) throw new Error("no workspace");
+    const sent: string[] = [];
+    for (const id of ["off", "half", "on"]) {
+      const { url } = await start(`side/connectors/${id}`);
+      expect(new URL(url).searchParams.get("scope")?.includes("gmail.send")).toBe(id === "on");
+      await signedIn(`side/connectors/${id}`);
+      const request = { type: "reply", target: "m1", params: { text: "Hi" } };
+      const draft = await w.connectors.draft(id, request);
+      expect(draft.preview).toContain("To: ann@example.com (Ann)");
+      const pending = await w.approvals.submit({
+        title: "Reply",
+        summary: draft.preview,
+        action: w.connectors.actionSpec(id, draft),
+        requested_by: { type: "user", id: "owner" },
+        source: "test",
+      });
+      const approval = await w.approve(pending.id);
+      const before = google.calls.length;
+      await w.connectors.act(approval).catch(() => {});
+      sent.push(...google.calls.slice(before).map((c) => `${id} ${c.split("/").at(-1)}`));
+    }
+    expect(sent).toEqual(["on profile", "on m1", "on send"]);
+  });
+
+  it("wants a new sign-in once replies are turned on", async () => {
+    const slots = new Map<string, string>();
+    const slot = (name: string) => ({
+      get: async () => slots.get(name) ?? null,
+      set: async (value: string) => void slots.set(name, value),
+      delete: async () => slots.delete(name),
+    });
+    const readonly = "https://www.googleapis.com/auth/gmail.readonly";
+    await slot("oauth").set(
+      JSON.stringify({
+        version: 1,
+        provider: "google",
+        client_id: gmail.client_id,
+        access_token: "a",
+        refresh_token: "r",
+        expires_at: null,
+        scopes: [readonly],
+      }),
+    );
+    const fetch: HttpFetch = async () => Response.json({ historyId: "1" });
+    const make = builtInConnectors({ fetch }).get("google");
+    const health = (more: object) =>
+      make?.({ ...gmail, ...more }, { secret: slot, stateDir: "unused" }).connector.health(
+        new AbortController().signal,
+      );
+    expect(await health({})).toEqual({ status: "ok" });
+    await expect(
+      health({ capabilities: ["read", "draft", "act"], act_types: ["reply"] }),
+    ).rejects.toThrow(/does not allow what this connector needs: sign in again/);
+  });
+
+  it.each([
+    [{ ...gmail, act_types: ["replly"] }, "act_types: can only hold reply"],
+    [{ ...gcal, act_types: ["reply"] }, "act_types: must be empty for kind calendar"],
+  ])("refuses the entry %j", async (entry, problem) => {
+    const { call } = await setup({ side: [entry] });
+    expect((await call("GET", "side/connectors")).text).toContain(problem);
+  });
+
   it.each([
     {
       entry: gmail,
       scope: "gmail.readonly",
+      effective: ["read", "draft"],
       asked: "gmail.googleapis.com/gmail/v1/users/me/profile",
     },
     {
       entry: gdocs,
       scope: "drive.readonly",
+      effective: ["read"],
       asked: "www.googleapis.com/drive/v3/changes/startPageToken",
     },
   ])("signs $entry.kind in apart from the calendar, with only $scope", async (service) => {
-    const { entry, scope, asked } = service;
+    const { entry, scope, asked, effective } = service;
     const { google, start, ended, signedIn, call, names, daemon } = await setup({
       side: [gcal, entry],
     });
@@ -260,7 +339,7 @@ describe("signing a connector in", () => {
     await google.approve(url);
     expect(await ended(path)).toMatchObject({
       sign_in: { state: "done" },
-      connector: { health: { status: "ok" }, effective: ["read"] },
+      connector: { health: { status: "ok" }, effective },
     });
     expect(google.calls.at(-1)).toBe(asked);
     expect(await names()).toEqual(["connector/gcal/oauth", `connector/${entry.id}/oauth`]);

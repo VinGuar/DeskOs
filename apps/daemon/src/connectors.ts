@@ -13,7 +13,9 @@ import {
   CALENDAR_SCOPES,
   DRIVE_SCOPES,
   DriveConnector,
+  GMAIL_ACT_TYPES,
   GMAIL_SCOPES,
+  GMAIL_WRITE_SCOPES,
   GmailConnector,
   GoogleCalendarConnector,
   GoogleClient,
@@ -136,12 +138,23 @@ const GOOGLE_CLIENT_ID = /^(\d+)(?:-[a-z0-9_]+)?\.apps\.googleusercontent\.com$/
 
 /**
  * Google's services by `kind`. Each is a connector with a sign-in of its own,
- * so it holds only the scopes it needs.
+ * so it holds only the scopes it needs: those for `acts` only when the config
+ * turns one on.
  */
 const GOOGLE_SERVICES = {
-  calendar: { scopes: CALENDAR_SCOPES, Service: GoogleCalendarConnector },
-  email: { scopes: GMAIL_SCOPES, Service: GmailConnector },
-  docs: { scopes: DRIVE_SCOPES, Service: DriveConnector },
+  calendar: {
+    scopes: CALENDAR_SCOPES,
+    writeScopes: [],
+    acts: [],
+    Service: GoogleCalendarConnector,
+  },
+  email: {
+    scopes: GMAIL_SCOPES,
+    writeScopes: GMAIL_WRITE_SCOPES,
+    acts: GMAIL_ACT_TYPES,
+    Service: GmailConnector,
+  },
+  docs: { scopes: DRIVE_SCOPES, writeScopes: [], acts: [], Service: DriveConnector },
 } as const;
 
 const googleSchema = z
@@ -156,7 +169,14 @@ const googleSchema = z
       .max(200)
       .regex(GOOGLE_CLIENT_ID, "must look like 123-abc.apps.googleusercontent.com"),
   })
-  .strict();
+  .strict()
+  .superRefine(({ kind, act_types }, ctx) => {
+    const acts: readonly string[] = GOOGLE_SERVICES[kind].acts;
+    if (act_types.every((type) => acts.includes(type))) return;
+    const message =
+      acts.length === 0 ? `must be empty for kind ${kind}` : `can only hold ${acts.join(", ")}`;
+    ctx.addIssue({ code: "custom", path: ["act_types"], message });
+  });
 
 /** Microsoft's services by `kind`, each with a sign-in of its own like Google's. */
 const MICROSOFT_SERVICES = {
@@ -336,10 +356,17 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     return { connector: new GitHubConnector({ id, repositories, client, ...timed(ctx) }) };
   };
   const google: ConnectorFactory = (entry, ctx) => {
-    const { id, kind, client_id } = googleSchema.parse(entry);
-    const { scopes, Service } = GOOGLE_SERVICES[kind];
-    const signIn = browserSignIn(GOOGLE, client_id, scopes, ctx);
-    const client = new GoogleClient({ token: (o) => signIn.session.token(o), ...online(ctx) });
+    const { id, kind, client_id, capabilities, act_types } = googleSchema.parse(entry);
+    const { scopes, writeScopes, Service } = GOOGLE_SERVICES[kind];
+    const writes = capabilities.includes("act") && act_types.length > 0;
+    // A sign-in from before the act was turned on lacks a scope: the session asks for a new one.
+    const wanted = writes ? [...scopes, ...writeScopes] : scopes;
+    const signIn = browserSignIn(GOOGLE, client_id, wanted, ctx);
+    const client = new GoogleClient({
+      token: (o) => signIn.session.token(o),
+      writes,
+      ...online(ctx),
+    });
     return {
       connector: new Service({ id, client, ...timed(ctx) }),
       signIn: { ...signIn, grant: grantOf(entry) },

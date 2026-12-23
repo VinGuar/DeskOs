@@ -866,6 +866,18 @@
 - The check for hidden characters moved from the GitHub package to core (`connectors/act-text.ts`), for Gmail and Outlook too.
 - No new dependencies.
 
+## 2026-12-23: Gmail replies (M4-T06, part 5)
+- Act type `reply` in the Gmail connector, off by default. Target: the id of the message it answers. Params `text`; the draft adds `to`, so the approval names the addresses. `act` works them out again from the message and refuses when they differ.
+- It goes where the message asks for answers (`Reply-To`, else the sender), never to the others on it: no reply to all, no Cc or Bcc, no new mail to a free address. When `Reply-To` leads elsewhere than the sender, the review says so. Addresses come before names there, because a name is the sender's own claim. More than 10 addresses, or one that is not plain ASCII, is refused.
+- Not answered: spam, trash, drafts, and messages the owner sent. A nudge on one's own mail can come later.
+- Drafting reads from Gmail (like Slack's), so it needs a sign-in, but writes nothing there: no draft in Gmail's own Drafts folder.
+- The mail is plain text with the approved words and nothing else: no signature and no quoted original, because the owner would not have reviewed them. Line breaks become CRLF. The subject, `In-Reply-To`, `References`, and Gmail's thread id follow Google's rules for staying in a thread. `From` is the account's main address, also when the message came to an alias.
+- Composing is `composeMail` in the mail package, written here instead of adding a library: one text part, no attachments. Every header value is a checked address, a checked id, or encoded, so a hostile message cannot add a header.
+- Scope `gmail.send`, which allows sending only, is asked for only with the act turned on. After turning it on the earlier sign-in counts as ended ("sign in again"), and reading stops until then too. Alternative: keep reading and call it degraded; rejected for now, one rule for all scopes is simpler and the config change is the owner's own.
+- `GoogleClient` sends only GET unless made with `writes`, like GitHub's and Slack's. Sent once, also after a 401. "May have been sent": a lost connection, a 5xx, a good status other than 200. A 200 with an unreadable answer counts as done.
+- `act_types` in a Google entry takes known types only, and none for the calendar and Docs. Before, any word was accepted and did nothing.
+- No new dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

@@ -14,6 +14,7 @@ import {
   historyId,
   historyPageSchema,
   type MessagePage,
+  messageId,
   messagePageSchema,
   startTokenSchema,
 } from "./schemas.ts";
@@ -21,7 +22,7 @@ import {
 const GOOGLE_API = "https://www.googleapis.com";
 const GMAIL_API = "https://gmail.googleapis.com";
 
-/** One GET: where it goes and what comes back. Nothing here can write. */
+/** One GET: where it goes and what comes back. For writing, see `Write`. */
 export interface Endpoint<T> {
   /** The only addresses a token is ever sent to. */
   readonly origin: typeof GOOGLE_API | typeof GMAIL_API;
@@ -33,6 +34,16 @@ export interface Endpoint<T> {
   readonly api: string;
   /** The answer is text, not JSON. */
   readonly text?: true;
+  readonly schema: z.ZodType<T>;
+}
+
+/** One POST: what is sent where. Only a client made with `writes` takes it. */
+export interface Write<T> {
+  readonly origin: typeof GMAIL_API;
+  readonly path: string;
+  readonly label?: string;
+  readonly api: string;
+  readonly body: Readonly<Record<string, unknown>>;
   readonly schema: z.ZodType<T>;
 }
 
@@ -59,7 +70,7 @@ export type EventRange =
   | { readonly from: number; readonly to: number }
   | { readonly syncToken: string };
 
-/** Everything DeskOS asks Google for. Only the fields that are read; others are dropped. */
+/** Everything DeskOS reads from Google. Only the fields that are read; others are dropped. */
 export const endpoints = {
   primaryCalendar: (): Endpoint<{ id: string }> => ({
     origin: GOOGLE_API,
@@ -111,6 +122,15 @@ export const endpoints = {
     query: {},
     api: MAIL_API,
     schema: z.object({ historyId }),
+  }),
+
+  /** Whose mailbox it is. */
+  mailAccount: (): Endpoint<{ emailAddress: string }> => ({
+    origin: GMAIL_API,
+    path: "/gmail/v1/users/me/profile",
+    query: {},
+    api: MAIL_API,
+    schema: z.object({ emailAddress: z.string() }),
   }),
 
   /** Ids of messages since a moment (in seconds), without spam and trash. */
@@ -195,5 +215,20 @@ export const endpoints = {
     api: DRIVE_API,
     text: true,
     schema: z.string(),
+  }),
+};
+
+/** Everything DeskOS can change at Google. */
+export const writes = {
+  /** Sends a whole message (headers and text) in the thread it answers. */
+  sendMail: (mail: string, thread?: string): Write<{ id: string }> => ({
+    origin: GMAIL_API,
+    path: "/gmail/v1/users/me/messages/send",
+    api: MAIL_API,
+    body: {
+      raw: Buffer.from(mail).toString("base64url"),
+      ...(thread === undefined ? {} : { threadId: thread }),
+    },
+    schema: z.object({ id: messageId }),
   }),
 };

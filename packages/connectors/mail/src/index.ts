@@ -1,3 +1,4 @@
+export { composeMail, isPlainAddress, type MailToSend } from "./compose.ts";
 export { MailFilesConnector, type MailFilesConnectorOptions } from "./connector.ts";
 export { decodeEntities, htmlToText } from "./html.ts";
 export { type MailItem, readMail } from "./mail-file.ts";

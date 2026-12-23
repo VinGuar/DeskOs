@@ -1,21 +1,32 @@
+import { composeMail, sourceId } from "@deskos/connector-mail";
 import {
+  type ActRequest,
+  type ActResult,
+  type Approval,
   type Clock,
   type Connector,
+  type Draft,
+  type DraftRequest,
   type FetchPage,
   type HealthReport,
   type RawItem,
+  refuseRequest,
   systemClock,
 } from "@deskos/core";
 import { isPageToken } from "./calendar-cursor.ts";
 import { type GoogleClient, GoogleFailure } from "./client.ts";
-import { endpoints, MESSAGES_PER_PAGE } from "./endpoints.ts";
+import { endpoints, MESSAGES_PER_PAGE, writes } from "./endpoints.ts";
 import { decodeCursor, type GmailCursor } from "./gmail-cursor.ts";
-import { goneItem, toItem } from "./gmail-message.ts";
+import { goneItem, readMessage, toItem } from "./gmail-message.ts";
+import { type Envelope, envelopeOf, type ReplyToSend, readReply, replyPreview } from "./reply.ts";
 import { after, answered } from "./resume.ts";
 import type { HistoryPage, HistoryRecord, MessagePage } from "./schemas.ts";
 
 /** Reading mail. `gmail.metadata` would leave out what messages say. */
 export const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"] as const;
+
+/** What sending takes on top. It allows nothing but sending. Asked for only when the config turns it on. */
+export const GMAIL_WRITE_SCOPES = ["https://www.googleapis.com/auth/gmail.send"] as const;
 
 /** The first listing goes back this far, in seconds. */
 const PAST = 30 * 86_400;
@@ -42,13 +53,14 @@ interface Work {
 /**
  * Gmail: the last 30 days once, then what changed, by the mailbox's history.
  * Every message takes a request of its own, so a call reads at most 25.
- * Design: DECISIONS.md "Reading Gmail (M4-T02, part 3a)".
+ * Design: DECISIONS.md "Reading Gmail (M4-T02, part 3a)". Acts: "Gmail replies
+ * (M4-T06, part 5)".
  */
 export class GmailConnector implements Connector {
   readonly id: string;
   readonly kind = "email";
   readonly provider = "google";
-  readonly capabilities = ["read"] as const;
+  readonly capabilities = ["read", "draft", "act"] as const;
   readonly #client: GoogleClient;
   readonly #clock: Clock;
   /** Messages whose answer could not be read. For `health`. */
@@ -77,6 +89,47 @@ export class GmailConnector implements Connector {
       status: "degraded",
       message: `left out ${count} ${count === 1 ? "message" : "messages"} DeskOS could not read`,
     };
+  }
+
+  /** Only reads from Gmail: the owner is shown who gets the reply and what it answers. */
+  async draft(req: DraftRequest, signal: AbortSignal): Promise<Draft> {
+    const reply = readReply(req);
+    const envelope = await this.#envelope(reply, signal);
+    return {
+      type: req.type,
+      target: req.target,
+      preview: replyPreview(reply, envelope),
+      params: { text: reply.text, to: [...envelope.to] },
+    };
+  }
+
+  /** Works all of it out again, and sends only to the addresses the owner approved. */
+  async act(req: ActRequest, _approval: Approval, signal: AbortSignal): Promise<ActResult> {
+    const reply = readReply(req);
+    if (reply.to === undefined) {
+      throw refuseRequest("nothing was sent: the approval does not say who gets the reply");
+    }
+    const { from, to, subject, answers } = await this.#envelope(reply, signal);
+    const mail = composeMail({
+      from,
+      to,
+      subject,
+      answers,
+      text: reply.text,
+      date: new Date(this.#clock.now()),
+    });
+    const sent = await this.#client.post(writes.sendMail(mail, answers.thread_id), signal);
+    return sent === null ? {} : { ref: sourceId(sent.id) };
+  }
+
+  async #envelope(reply: ReplyToSend, signal: AbortSignal): Promise<Envelope> {
+    const { emailAddress } = await this.#client.get(endpoints.mailAccount(), signal);
+    const message = await this.#client.get(endpoints.message(reply.id), signal).catch((err) => {
+      // 400: an id this mailbox never had.
+      if (answered(err, 404) || answered(err, 400)) return null;
+      throw err;
+    });
+    return envelopeOf(reply, message && readMessage(message), emailAddress);
   }
 
   async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {

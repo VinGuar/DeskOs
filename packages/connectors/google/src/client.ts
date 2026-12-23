@@ -1,6 +1,6 @@
 import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
 import type { z } from "zod";
-import type { Endpoint } from "./endpoints.ts";
+import type { Endpoint, Write } from "./endpoints.ts";
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
@@ -24,7 +24,11 @@ export interface GoogleClientOptions {
   token: (opts: { refused?: string }) => Promise<string | null>;
   fetch?: HttpFetch;
   clock?: Clock;
+  /** Lets `post` send. Off by default: the client can then only read, whoever asks. */
+  writes?: boolean;
 }
+
+type Call = Endpoint<unknown> | Write<unknown>;
 
 /** A failed call. Messages never quote the response body, which is untrusted. */
 export class GoogleFailure extends ConnectorFailure {
@@ -36,13 +40,15 @@ export class GoogleFailure extends ConnectorFailure {
   constructor(
     status: "unauthorized" | "rate_limited" | "error",
     message: string,
-    opts: { httpStatus?: number; reason?: string | null; retryAfterMs?: number } = {},
+    opts: {
+      httpStatus?: number;
+      reason?: string | null;
+      retryAfterMs?: number;
+      uncertain?: boolean;
+    } = {},
   ) {
-    super(
-      status,
-      message,
-      opts.retryAfterMs === undefined ? {} : { retryAfterMs: opts.retryAfterMs },
-    );
+    const { httpStatus: _, reason: __, ...rest } = opts;
+    super(status, message, rest);
     this.name = "GoogleFailure";
     this.httpStatus = opts.httpStatus ?? null;
     this.reason = opts.reason ?? null;
@@ -50,30 +56,28 @@ export class GoogleFailure extends ConnectorFailure {
 }
 
 /**
- * Read-only client for Google's APIs: it can only send GET, only to the API
- * addresses in `endpoints.ts`, and follows no redirects. A refused token is replaced once.
- * Nothing else is retried: failures say how long to wait and the sync engine
- * decides.
+ * Client for Google's APIs. It can only send GET, unless it was made with
+ * `writes`, only to the API addresses in `endpoints.ts`, and follows no
+ * redirects. When reading, a refused token is replaced once. Nothing else is
+ * retried: failures say how long to wait and the sync engine decides.
  */
 export class GoogleClient {
   readonly #token: GoogleClientOptions["token"];
   readonly #fetch: HttpFetch;
   readonly #clock: Clock;
+  /** Whether `post` sends anything. */
+  readonly writes: boolean;
   #limitedUntil = 0;
 
   constructor(opts: GoogleClientOptions) {
     this.#token = opts.token;
     this.#fetch = opts.fetch ?? ((url, init) => fetch(url, init));
     this.#clock = opts.clock ?? systemClock;
+    this.writes = opts.writes ?? false;
   }
 
   async get<T>(endpoint: Endpoint<T>, signal: AbortSignal): Promise<T> {
-    signal.throwIfAborted();
-    const wait = this.#limitedUntil - this.#clock.now();
-    if (wait > 0) {
-      throw new GoogleFailure("rate_limited", "Google rate limit reached", { retryAfterMs: wait });
-    }
-    const token = await this.#readToken({});
+    const token = await this.#ready(signal);
     let res = await this.#send(endpoint, token, signal);
     if (res.status === 401) {
       await discard(res);
@@ -83,21 +87,67 @@ export class GoogleClient {
     return parseBody(endpoint, await readText(res, MAX_BODY_BYTES, signal));
   }
 
+  /**
+   * Sends one write, once: never again after a failure. Null when Google did it
+   * but its answer cannot be read. Only `Connector.act` may call this, with
+   * what the owner approved.
+   */
+  async post<T>(write: Write<T>, signal: AbortSignal): Promise<T | null> {
+    if (!this.writes) {
+      throw new GoogleFailure("error", "writing to Google is turned off for this connector");
+    }
+    const token = await this.#ready(signal);
+    let res: Response;
+    try {
+      res = await this.#send(write, token, signal);
+    } catch (err) {
+      throw err instanceof GoogleFailure ? unsure(err) : err;
+    }
+    if (res.status === 200) {
+      const text = await readText(res, MAX_BODY_BYTES, signal).catch(() => {
+        signal.throwIfAborted();
+        return "";
+      });
+      return write.schema.safeParse(parseJson(text)).data ?? null;
+    }
+    const failure = await this.#failure(res, write, signal);
+    // Google broke off, or gave an answer that is neither a yes nor a no.
+    throw res.status >= 500 || res.status < 300 ? unsure(failure) : failure;
+  }
+
+  async #ready(signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
+    const wait = this.#limitedUntil - this.#clock.now();
+    if (wait > 0) {
+      throw new GoogleFailure("rate_limited", "Google rate limit reached", { retryAfterMs: wait });
+    }
+    return this.#readToken({});
+  }
+
   async #readToken(opts: { refused?: string }): Promise<string> {
     const token = await this.#token(opts);
     if (token === null) throw new GoogleFailure("unauthorized", "not signed in to Google");
     return token;
   }
 
-  async #send(endpoint: Endpoint<unknown>, token: string, signal: AbortSignal): Promise<Response> {
+  async #send(call: Call, token: string, signal: AbortSignal): Promise<Response> {
+    const headers = { authorization: `Bearer ${token}`, "user-agent": "DeskOS" };
     try {
-      return await this.#fetch(urlOf(endpoint), {
-        method: "GET",
-        headers: {
-          accept: endpoint.text ? "text/plain" : "application/json",
-          authorization: `Bearer ${token}`,
-          "user-agent": "DeskOS",
-        },
+      return await this.#fetch(urlOf(call), {
+        ...("body" in call
+          ? {
+              method: "POST",
+              headers: {
+                ...headers,
+                accept: "application/json",
+                "content-type": "application/json; charset=utf-8",
+              },
+              body: JSON.stringify(call.body),
+            }
+          : {
+              method: "GET",
+              headers: { ...headers, accept: call.text ? "text/plain" : "application/json" },
+            }),
         redirect: "manual",
         signal,
       });
@@ -106,11 +156,7 @@ export class GoogleClient {
     }
   }
 
-  async #failure(
-    res: Response,
-    endpoint: Endpoint<unknown>,
-    signal: AbortSignal,
-  ): Promise<GoogleFailure> {
+  async #failure(res: Response, endpoint: Call, signal: AbortSignal): Promise<GoogleFailure> {
     const httpStatus = res.status;
     const body = await readText(res, MAX_ERROR_BYTES, signal).catch(() => {
       signal.throwIfAborted();
@@ -147,9 +193,18 @@ export class GoogleClient {
   }
 }
 
-function urlOf({ origin, path, query }: Endpoint<unknown>): string {
-  const search = new URLSearchParams(query).toString();
-  return origin + path + (search === "" ? "" : `?${search}`);
+/** It may have been done before things went wrong. Sending it again could do it twice. */
+function unsure({ message, httpStatus, reason }: GoogleFailure): GoogleFailure {
+  return new GoogleFailure(
+    "error",
+    `${message}. It may have been sent anyway: look in your sent mail before trying again`,
+    { uncertain: true, reason, ...(httpStatus === null ? {} : { httpStatus }) },
+  );
+}
+
+function urlOf(call: Call): string {
+  const search = "body" in call ? "" : new URLSearchParams(call.query).toString();
+  return call.origin + call.path + (search === "" ? "" : `?${search}`);
 }
 
 /** The error's reason words, from both shapes Google uses. Anything unlike a word is dropped. */
