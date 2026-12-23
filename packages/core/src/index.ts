@@ -209,6 +209,15 @@ export {
   type RequestEnd,
 } from "./connectors/connector-requests.ts";
 export {
+  ConnectorSync,
+  type ConnectorSyncOptions,
+  DEFAULT_MAX_PAGES,
+  type SyncOutcome,
+  type SyncResult,
+  type SyncState,
+  syncStateSchema,
+} from "./connectors/connector-sync.ts";
+export {
   type FolderLimits,
   type FolderListing,
   type FoundFile,
@@ -216,6 +225,14 @@ export {
   isMissing,
   listFolder,
 } from "./connectors/folder-listing.ts";
+export {
+  isRemoval,
+  type StoredCounts,
+  type SyncedItem,
+  SyncedItemStore,
+  type SyncedItemStoreOptions,
+  syncedItemSchema,
+} from "./connectors/synced-items.ts";
 export {
   approvalUnsentTopic,
   type UnsentAction,

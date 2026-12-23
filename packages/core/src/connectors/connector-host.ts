@@ -37,7 +37,9 @@ export type ConnectorErrorCode =
   | "not_supported"
   | "malformed"
   | "failed"
-  | "timeout";
+  | "timeout"
+  /** The caller's signal ended the call. */
+  | "stopped";
 
 export class ConnectorError extends Error {
   readonly connectorId: string;
@@ -243,19 +245,25 @@ export class ConnectorHost {
     return entry.health;
   }
 
-  /** One page of items since cursor. Requires `read`. Audited with counts, never content. */
+  /**
+   * One page of items since cursor. Requires `read`. Audited with counts, never content.
+   * Ending it with `signal` says nothing about the connector's health.
+   */
   async read(
     id: string,
     cursor: string | null,
-    opts: { by?: AuditActor } = {},
+    opts: { by?: AuditActor; signal?: AbortSignal } = {},
   ): Promise<FetchPage> {
     const entry = this.#get(id);
     const actor = opts.by ?? SYSTEM;
     this.#require(entry, "read");
     let page: FetchPage;
     try {
-      const raw = await this.#call(entry, "read", (signal) =>
-        entry.connector.fetchSince(cursor, signal),
+      const raw = await this.#call(
+        entry,
+        "read",
+        (signal) => entry.connector.fetchSince(cursor, signal),
+        opts.signal,
       );
       const parsed = fetchPageSchema.safeParse(raw);
       if (!parsed.success) {
@@ -267,7 +275,9 @@ export class ConnectorHost {
       }
       page = parsed.data;
     } catch (err) {
-      if (!(err instanceof ConnectorError && err.code === "malformed")) {
+      if (
+        !(err instanceof ConnectorError && (err.code === "malformed" || err.code === "stopped"))
+      ) {
         this.#setHealth(entry, healthFromError(err));
       }
       await this.#audit
@@ -418,8 +428,24 @@ export class ConnectorHost {
   }
 
   /** Runs a connector call with an abort signal and a timeout on the clock. */
-  async #call<T>(entry: Entry, op: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  async #call<T>(
+    entry: Entry,
+    op: string,
+    fn: (signal: AbortSignal) => Promise<T>,
+    outer?: AbortSignal,
+  ): Promise<T> {
+    const stopped = () => new ConnectorError(entry.connector.id, "stopped", `${op} was stopped`);
+    if (outer?.aborted) throw stopped();
     const controller = new AbortController();
+    let onStop = () => {};
+    const stop = new Promise<never>((_, reject) => {
+      onStop = () => {
+        // First, or the connector's own error for the abort would win.
+        reject(stopped());
+        controller.abort(new Error("stopped"));
+      };
+    });
+    outer?.addEventListener("abort", onStop, { once: true });
     let timer: { cancel(): void } | null = null;
     const timeout = new Promise<never>((_, reject) => {
       timer = this.#clock.setTimeout(() => {
@@ -436,8 +462,13 @@ export class ConnectorHost {
       }, this.#timeoutMs);
     });
     try {
-      return await Promise.race([Promise.resolve().then(() => fn(controller.signal)), timeout]);
+      return await Promise.race([
+        Promise.resolve().then(() => fn(controller.signal)),
+        timeout,
+        stop,
+      ]);
     } finally {
+      outer?.removeEventListener("abort", onStop);
       (timer as { cancel(): void } | null)?.cancel();
     }
   }

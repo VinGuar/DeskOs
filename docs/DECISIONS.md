@@ -889,7 +889,24 @@
 - `act_types` in a Microsoft entry takes known types only, and none for the calendar.
 - No new dependencies.
 
+## 2026-12-23: Sync engine (M4-T07, part 1)
+- Split: part 1 is the engine in core, called by nobody yet. Then the daemon runs it on a schedule (kill switch, disconnect, another account), then the health panel, then sweeping what a source no longer names.
+- `ConnectorSync.sync(id)` reads pages through `ConnectorHost.read` until the source has no more, at most 50 per sync (the cap an MCP server that makes up addresses needs). What is left waits for the next sync.
+- The items of a page are stored first, the cursor after. A cut leaves items that are read again, never a gap. Storing the same item again changes nothing, not even `updated_at`.
+- Waits: 30 s after the first failure, doubling up to an hour, of which a random part of up to half is taken off. A source's own wait counts when it is longer, up to 24 hours. A refusal (`unauthorized`) goes straight to the hour. The wait is on disk, so a restart does not cut it short. `now: true` (a sync the owner asks for, or after a sign-in) skips it, except when the source itself said to slow down.
+- A failure at the source is a result and is kept in `.deskos/sync/<connector>.json`. `onError` hears only of faults on this machine, like a full disk.
+- `ConnectorHost.read` takes a `signal` for the kill switch. A stopped read is audited, and says nothing about the connector's health.
+- Items: one JSON file each under `.deskos/synced/<connector>/`, named by the hash of the source's id. Not vault notes (see "Spec deviations"). Alternative: one JSONL file per connector; rejected, changes and deletions would need rewriting it.
+- `status: "deleted"` removes the item, and so does "cancelled" on a `calendar.event`. Unknown ones are ignored. "cancelled" on other kinds is kept: a cancelled run is still a fact.
+- Not done: reading a connector's items opens every file, which is too slow to do per question at thousands of items (for M4-T09); purging raw bodies after N days (SPEC 9.8).
+- No new dependencies.
+
+## 2026-12-23: Worktrees of one repository, one at a time
+- CI run 51359929065 (ubuntu, on a docs commit) failed in `jobs.test.ts`: one of three jobs started together ended as failed. Cause, reproduced with plain git (1 of 195 rounds of three): `git worktree add` fails with "failed to read .git/worktrees/<name>/commondir" when another one is half made. A bug the owner could have hit, not a flaky test.
+- `WorktreeSandboxProvider` now adds, lists, removes, and prunes worktrees one at a time per repository, over all workspaces. Agents still run in parallel; on a very large repository the checkouts wait for each other. Alternative: retry on that message; rejected, git's words can change.
+
 ## Spec deviations
+- 2026-12-23: What connectors bring in is stored as JSON under `.deskos/synced/`, not as vault notes marked raw (SPEC 4.6). Thousands of messages would bury the owner's own notes in Obsidian and in search, and disconnecting has to delete them all. Features that keep something of an item write a note for it. See "Sync engine (M4-T07, part 1)".
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".
 - 2026-12-22: `OsAdapter.registerHotkey` is async and `OsAdapter` has an optional `close()` (SPEC 4.5 sketch: sync, no close). Windows reports `virtualDesktops: false`, so on one screen a multi-screen mode shares that screen instead of using virtual desktops (F2 allows it: "where the adapter supports it"). See "Windows adapter (M3-T03)".

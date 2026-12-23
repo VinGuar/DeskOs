@@ -1,0 +1,173 @@
+import { createHash } from "node:crypto";
+import { promises as fsp } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { type Clock, systemClock } from "../clock.ts";
+import { operationalShape } from "../entities/jobs.ts";
+import { CorruptRecordError, JsonStore } from "../storage/json-store.ts";
+import { canonicalJson } from "../util/canonical-json.ts";
+import { CONNECTOR_ID_PATTERN, type RawItem, rawItemSchema } from "./connector.ts";
+
+/** Files read or written at once. */
+const PARALLEL = 8;
+
+/** One item as the source last gave it. `data` is untrusted third-party content (SPEC 9.4). */
+export const syncedItemSchema = z.looseObject({
+  ...operationalShape,
+  ...rawItemSchema.shape,
+});
+export type SyncedItem = z.output<typeof syncedItemSchema>;
+
+export interface StoredCounts {
+  readonly added: number;
+  readonly changed: number;
+  readonly unchanged: number;
+  readonly removed: number;
+}
+
+/**
+ * True for an item that only says the source no longer has it: `status`
+ * "deleted", or "cancelled" for a calendar event. Other kinds can have a
+ * "cancelled" of their own that is worth keeping.
+ */
+export function isRemoval(item: Pick<RawItem, "kind" | "data">): boolean {
+  if (typeof item.data !== "object" || item.data === null) return false;
+  const status = (item.data as { status?: unknown }).status;
+  return status === "deleted" || (status === "cancelled" && item.kind === "calendar.event");
+}
+
+export interface SyncedItemStoreOptions {
+  /** The workspace's `.deskos` folder. Records go in `synced/<connector id>/` under it. */
+  internalDir: string;
+  workspaceId: string;
+  clock?: Clock;
+  /** Records that cannot be read are left out and reported here. */
+  onError?: (err: unknown) => void;
+}
+
+/**
+ * What a workspace's connectors brought in, one file per item. Storing the
+ * same items again changes nothing. Callers must not store to one connector
+ * twice at once; `ConnectorSync` sees to that.
+ */
+export class SyncedItemStore {
+  readonly workspaceId: string;
+  readonly #root: string;
+  readonly #clock: Clock;
+  readonly #onError: (err: unknown) => void;
+
+  constructor(opts: SyncedItemStoreOptions) {
+    if (opts.workspaceId.length === 0) throw new Error("workspaceId is required");
+    this.workspaceId = opts.workspaceId;
+    this.#root = path.join(opts.internalDir, "synced");
+    this.#clock = opts.clock ?? systemClock;
+    this.#onError = opts.onError ?? (() => {});
+  }
+
+  /** Rejects when anything could not be stored. Storing it all again is then safe. */
+  async store(connectorId: string, items: readonly RawItem[]): Promise<StoredCounts> {
+    const store = this.#store(connectorId);
+    // The last word on an item counts, also within one page.
+    const latest = new Map(items.map((item) => [item.source_id, item]));
+    const counts = { added: 0, changed: 0, unchanged: 0, removed: 0 };
+    await inBatches([...latest.values()], async (item) => {
+      const id = recordId(item.source_id);
+      if (isRemoval(item)) {
+        // Sources also name items DeskOS never saw.
+        if (await store.delete(id)) counts.removed++;
+        return;
+      }
+      const before = await this.#read(store, id);
+      const fresh = plain(item);
+      if (before && canonicalJson(contentOf(before)) === canonicalJson(contentOf(fresh))) {
+        counts.unchanged++;
+        return;
+      }
+      const now = new Date(this.#clock.now()).toISOString();
+      await store.put(id, {
+        ...fresh,
+        id,
+        workspace_id: this.workspaceId,
+        created_at: before?.created_at ?? now,
+        updated_at: now,
+        source: connectorId,
+      });
+      counts[before ? "changed" : "added"]++;
+    });
+    return counts;
+  }
+
+  async get(connectorId: string, sourceId: string): Promise<SyncedItem | undefined> {
+    return this.#read(this.#store(connectorId), recordId(sourceId));
+  }
+
+  /** Everything a connector brought in, in no useful order. */
+  async list(connectorId: string): Promise<SyncedItem[]> {
+    const store = this.#store(connectorId);
+    const out: SyncedItem[] = [];
+    await inBatches(await store.ids(), async (id) => {
+      const item = await this.#read(store, id);
+      if (item) out.push(item);
+    });
+    return out;
+  }
+
+  /** Deletes everything a connector brought in. */
+  async clear(connectorId: string): Promise<void> {
+    await fsp.rm(this.#store(connectorId).dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+
+  #store(connectorId: string): JsonStore<typeof syncedItemSchema> {
+    // The id becomes a folder name.
+    if (!CONNECTOR_ID_PATTERN.test(connectorId)) {
+      throw new Error(`invalid connector id: ${JSON.stringify(connectorId)}`);
+    }
+    return new JsonStore(path.join(this.#root, connectorId), syncedItemSchema, {
+      clock: this.#clock,
+    });
+  }
+
+  /** Undefined also for a broken record or another workspace's: the next copy replaces it. */
+  async #read(
+    store: JsonStore<typeof syncedItemSchema>,
+    id: string,
+  ): Promise<SyncedItem | undefined> {
+    try {
+      const item = await store.get(id);
+      if (item === undefined || item.workspace_id === this.workspaceId) return item;
+      this.#onError(new Error(`synced item ${id} belongs to another workspace`));
+    } catch (err) {
+      if (!(err instanceof CorruptRecordError)) throw err;
+      this.#onError(err);
+    }
+    return undefined;
+  }
+}
+
+/** Ids at a source can hold any character and be long, so files are named by their hash. */
+function recordId(sourceId: string): string {
+  return createHash("sha256").update(sourceId).digest("hex");
+}
+
+/** As it comes back from disk, so that comparing the two is fair. */
+function plain(item: RawItem): RawItem {
+  return rawItemSchema.parse(JSON.parse(JSON.stringify({ ...item, data: item.data ?? null })));
+}
+
+function contentOf(item: RawItem) {
+  return { kind: item.kind, occurred_at: item.occurred_at ?? null, data: item.data };
+}
+
+/** Waits for what was started even when one fails, so nothing writes after the caller moved on. */
+async function inBatches<T>(items: readonly T[], fn: (item: T) => Promise<void>): Promise<void> {
+  for (let i = 0; i < items.length; i += PARALLEL) {
+    const done = await Promise.allSettled(items.slice(i, i + PARALLEL).map(fn));
+    const failed = done.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+}

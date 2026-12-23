@@ -62,7 +62,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 - [x] M4-T04 (CI run 51325300932) Microsoft Graph connector (Outlook mail and calendar read). Part 1 done: docs check, sign-in, read-only client. Part 2 done: the mail connector on a scripted mailbox. Part 3 done: the calendar connector on a scripted calendar. Part 4 done: config, connecting, and setup steps. Not yet tried with a real account (owner).
 - [x] M4-T05 (CI run 51335472526) MCP bridge connector: local servers, resources and owner-listed tools as documents, config and `connect`. Not tried with a third-party server.
 - [ ] M4-T06 Draft support per connector. Send/act implemented but disabled by default and gated. All six parts built (GitHub, Slack, Gmail, Outlook), waiting only for a green macOS job: which connectors get what, GitHub comments, showing the owner when sending is off or failed, the GitHub act that opens a PR, pushing a job's branch, the pull request request after it, the job page, Slack messages and thread replies, Gmail replies, and Outlook replies.
-- [ ] M4-T07 Sync engine: cursors, pagination, backoff, rate limits, token refresh, revocation, health panel.
+- [ ] M4-T07 Sync engine: cursors, pagination, backoff, rate limits, token refresh, revocation, health panel. Part 1 done: the engine and the store for items in core, not yet run by the daemon.
 - [ ] M4-T08 Contract tests with recorded, scrubbed fixtures for every connector, plus failure modes.
 - [ ] M4-T09 Ask (F13) context sources for each connector, with citations; re-run F13 isolation, AI-off, injection tests.
 Exit: connectors sync into a workspace, health visible, no writes possible without approval.
