@@ -11,7 +11,9 @@ import { App } from "./App.tsx";
 import {
   type ConnectorsState,
   ConnectorsView,
+  connectedNotice,
   connectorErrorText,
+  disconnectQuestion,
   factsOf,
   needsConnecting,
   standing,
@@ -29,6 +31,7 @@ const connector = (
   provider: "post",
   label: "Post office",
   auth: "token",
+  has_secret: true,
   effective: ["read"],
   health: { status: "ok" },
   config: { enabled: true },
@@ -55,10 +58,12 @@ const failed = (
 const render = (p: Partial<ConnectorsState>, paused = false): string =>
   renderToString(
     <ConnectorsView
-      state={{ connectors: [], problems: [], busy: null, error: null, ...p }}
+      state={{ connectors: [], problems: [], busy: null, error: null, notice: null, ...p }}
       workspaceId="w"
       paused={paused}
       onSync={() => {}}
+      onConnect={async () => true}
+      onDisconnect={() => {}}
     />,
   );
 
@@ -93,6 +98,48 @@ describe("standing", () => {
   });
 });
 
+describe("connecting", () => {
+  it("a good check after a refusal counts, an older one does not", () => {
+    const checked = (minutes: number) =>
+      connector(failed("unauthorized"), { health: { status: "ok", checked_at: at(minutes) } });
+    expect(standing(checked(0)).label).toBe("Up to date");
+    expect(standing(checked(-2)).label).toBe("Not connected");
+    // It says nothing about another failure.
+    const broken = connector(failed("error"), { health: { status: "ok", checked_at: at(0) } });
+    expect(standing(broken).label).toBe("Not working");
+  });
+
+  it("says how it went", () => {
+    const checked = (status: string, message?: string, enabled = true) => ({
+      id: "mail",
+      health: { status, ...(message ? { message } : {}) },
+      config: { enabled },
+    });
+    expect(connectedNotice(checked("ok"), false)).toEqual({
+      id: "mail",
+      tone: "ok",
+      text: "Connected.",
+    });
+    expect(connectedNotice(checked("ok"), true).text).toContain("once automation is resumed");
+    expect(connectedNotice(checked("unauthorized", "Refused"), false)).toMatchObject({
+      tone: "warn",
+      text: "Saved, but it does not work yet: Refused",
+    });
+    expect(connectedNotice(checked("unknown", undefined, false), false).text).toContain(
+      "turned off",
+    );
+  });
+
+  it("says what disconnecting deletes", () => {
+    expect(disconnectQuestion("token", 0)).toBe(
+      "Delete the stored token? Nothing changes at the service.",
+    );
+    expect(disconnectQuestion("address", 1)).toBe(
+      "Delete the stored address and the 1 item kept from it? Nothing changes at the service.",
+    );
+  });
+});
+
 describe("factsOf", () => {
   it("says when it was synced, what is kept, and what comes next", () => {
     expect(factsOf(connector(), false, NOW)).toBe(
@@ -110,8 +157,38 @@ describe("factsOf", () => {
 });
 
 describe("ConnectorsView", () => {
-  it("shows a message as plain text, and how to connect", () => {
-    const html = render({ connectors: [connector(failed("unauthorized", "<b>Expired</b>"))] });
+  it("asks for what connects one, hidden, and offers to disconnect only what is stored", () => {
+    const none = { has_secret: false };
+    const fresh = render({ connectors: [connector(failed("unauthorized"), none)] });
+    expect(fresh).toMatch(/<input[^>]*type="password"/);
+    expect(fresh).toContain("Token</span>");
+    expect(fresh).not.toContain("Disconnect");
+    expect(fresh).not.toContain("connect --");
+    const address = connector(failed("unauthorized"), { ...none, auth: "address" });
+    expect(render({ connectors: [address] })).toContain("Secret address</span>");
+    const good = render({ connectors: [connector()] });
+    expect(good).not.toContain("<input");
+    expect(good).toContain("Replace token");
+    expect(good).toContain("Disconnect");
+    const off = render({ connectors: [connector({}, { config: { enabled: false } })] });
+    expect(off).not.toContain("Replace token");
+    expect(off).toContain("Disconnect");
+    const folder = render({ connectors: [connector({}, { ...none, auth: "none" })] });
+    expect(folder).not.toContain("Disconnect");
+  });
+
+  it("shows what came of it at that connector", () => {
+    const notice = { id: "mail", tone: "danger" as const, text: "It was refused." };
+    expect(render({ connectors: [connector()], notice })).toContain("It was refused.");
+    expect(render({ connectors: [connector()], notice: { ...notice, id: "other" } })).not.toContain(
+      "It was refused.",
+    );
+  });
+
+  it("shows a message as plain text, and the command for one that signs in", () => {
+    const html = render({
+      connectors: [connector(failed("unauthorized", "<b>Expired</b>"), { auth: "sign_in" })],
+    });
     expect(html).toContain("&lt;b&gt;Expired&lt;/b&gt;");
     expect(html).toContain("connect -- w mail");
     expect(html).not.toMatch(/\sstyle="/);
@@ -169,6 +246,10 @@ describe("connectorErrorText", () => {
     expect(text(409, "not_read")).toContain("turned off");
     expect(text(404, "unknown_connector")).toContain("Reload");
     expect(text(0, "network")).toContain("did not answer");
+    expect(text(400, "bad_request")).toContain("without spaces");
+    expect(connectorErrorText(new DaemonError(409, "secrets_unavailable", "No key."))).toBe(
+      "No key.",
+    );
     expect(text(500, "odd")).toBe("Request failed (odd).");
     expect(connectorErrorText(new Error("x"))).toBe("Request failed.");
   });
@@ -186,4 +267,24 @@ it("asks the daemon for a sync", async () => {
   });
   await client.syncConnector("w", "a/b");
   expect(seen).toEqual(["POST /api/workspaces/w/connectors/a%2Fb/sync"]);
+});
+
+it("sends a token once, and removes it", async () => {
+  const seen: unknown[] = [];
+  const client = new DaemonClient({
+    baseUrl: "",
+    token: "t",
+    fetch: (async (url: string, init: RequestInit) => {
+      seen.push([init.method, url, init.body]);
+      return Response.json({ connector: connector() });
+    }) as typeof fetch,
+  });
+  const checked = await client.setConnectorToken("w", "a/b", "abc");
+  expect(checked).toMatchObject({ id: "mail", health: { status: "ok" } });
+  await client.setConnectorToken("w", "a/b", null);
+  const path = "/api/workspaces/w/connectors/a%2Fb/token";
+  expect(seen).toEqual([
+    ["PUT", path, JSON.stringify({ token: "abc" })],
+    ["DELETE", path, undefined],
+  ]);
 });

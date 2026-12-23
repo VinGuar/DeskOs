@@ -19,6 +19,7 @@ import {
   type ConnectorInfo,
   ConnectorSync,
   ConversationStore,
+  CorruptSecretsError,
   chatContextSourcePoint,
   DEFAULT_CHAT_MODEL,
   type EventBus,
@@ -744,6 +745,16 @@ export class WorkspaceRuntime {
   /** Syncs a connector now. False: it is not one that is read. */
   syncNow(id: string): Promise<boolean> {
     return this.#schedule.soon(id);
+  }
+
+  /** Whether anything the owner gave it is stored. Opens nothing. A store that cannot be read has none to show. */
+  async hasConnectorSecret(id: string): Promise<boolean> {
+    try {
+      return (await this.secrets.names(`connector/${id}`)).length > 0;
+    } catch (err) {
+      if (err instanceof CorruptSecretsError) return false;
+      throw err;
+    }
   }
 
   /** Asks a connector how it is, unless the config turns it off. */

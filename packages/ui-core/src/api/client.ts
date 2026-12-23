@@ -417,13 +417,25 @@ export const connectorViewSchema = z.looseObject({
   label: z.string(),
   /** How it is connected: `none` when there is nothing to do. */
   auth: z.string(),
+  /** Something that connects it is stored: a token, an address, a sign-in, or values. */
+  has_secret: z.boolean(),
   /** What it can be used for now. */
   effective: z.array(z.string()),
-  health: z.looseObject({ status: z.string(), message: z.string().optional() }),
+  health: z.looseObject({
+    status: z.string(),
+    message: z.string().optional(),
+    checked_at: z.string().nullable().optional(),
+  }),
   config: z.looseObject({ enabled: z.boolean() }),
   sync: syncStatusSchema,
 });
 export type ConnectorView = z.output<typeof connectorViewSchema>;
+
+/** How a connector is, asked right after what connects it changed. */
+const checkedSchema = z.object({
+  connector: connectorViewSchema.pick({ id: true, health: true, config: true }),
+});
+export type CheckedConnectorView = z.output<typeof checkedSchema>["connector"];
 
 /** A connector in the config that could not be used, and why. */
 export const connectorProblemSchema = z.looseObject({
@@ -903,10 +915,27 @@ export class DaemonClient {
   async syncConnector(workspaceId: string, connectorId: string): Promise<void> {
     await this.#call(
       "POST",
-      `${ws(workspaceId)}/connectors/${encodeURIComponent(connectorId)}/sync`,
+      `${connector(workspaceId, connectorId)}/sync`,
       z.object({ started: z.literal(true) }),
       {},
     );
+  }
+
+  /**
+   * Stores a token or a secret address, or removes it with null and with it what the connector
+   * brought in. Answers how the connector is then. The daemon never sends the secret back.
+   */
+  async setConnectorToken(
+    workspaceId: string,
+    connectorId: string,
+    token: string | null,
+  ): Promise<CheckedConnectorView> {
+    const path = `${connector(workspaceId, connectorId)}/token`;
+    const r =
+      token === null
+        ? await this.#call("DELETE", path, checkedSchema)
+        : await this.#call("PUT", path, checkedSchema, { token });
+    return r.connector;
   }
 
   /** What the owner pasted into this connector, the latest first. */
@@ -996,8 +1025,12 @@ function mode(workspaceId: string, id: string): string {
   return `${ws(workspaceId)}/modes/${encodeURIComponent(id)}`;
 }
 
+function connector(workspaceId: string, id: string): string {
+  return `${ws(workspaceId)}/connectors/${encodeURIComponent(id)}`;
+}
+
 function pastes(workspaceId: string, connectorId: string): string {
-  return `${ws(workspaceId)}/connectors/${encodeURIComponent(connectorId)}/pastes`;
+  return `${connector(workspaceId, connectorId)}/pastes`;
 }
 
 function job(workspaceId: string, jobId: string): string {

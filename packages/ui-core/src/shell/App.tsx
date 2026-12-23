@@ -178,6 +178,7 @@ export function App(props: AppProps): ReactNode {
     client,
     stream,
     workspaceId: current,
+    paused,
     onUnauthorized: fail,
     ...(init.connectors ? { initial: init.connectors } : {}),
   });
@@ -784,6 +785,8 @@ export function App(props: AppProps): ReactNode {
         workspaceId={currentWorkspace.id}
         paused={paused}
         onSync={(id) => void connectors.sync(id)}
+        onConnect={connectors.connect}
+        onDisconnect={(id) => void connectors.disconnect(id)}
       />
     );
   } else if (view === "approvals") {

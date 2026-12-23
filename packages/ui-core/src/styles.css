@@ -3570,6 +3570,34 @@ select.dk-input {
   font-size: 12.5px;
 }
 
+.dk-connector-text > .dk-callout {
+  margin: 4px 0;
+}
+
+.dk-connector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dk-connect-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.dk-connect-form .dk-field {
+  flex: 1 1 220px;
+}
+
+.dk-connect-form .dk-connector-facts {
+  flex-basis: 100%;
+}
+
 /* Pastes */
 .dk-pastes {
   display: grid;

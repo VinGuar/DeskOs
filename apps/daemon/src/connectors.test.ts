@@ -341,7 +341,12 @@ describe("connector tokens", () => {
     const put = (token: string) =>
       call("PUT", "side/connectors/gh/token", JSON.stringify({ token }));
     const info = () => workspace("side").connectors.get("gh");
+    const hasSecret = async () =>
+      (await call("GET", "side/connectors")).json.connectors[0].has_secret;
+    expect(await hasSecret()).toBe(false);
     await put(fakeToken("old"));
+    // Refused, but stored: there is something to remove.
+    expect(await hasSecret()).toBe(true);
     expect(info()).toMatchObject({ health: { status: "unauthorized" }, effective: [] });
     await put(GOOD[1] as string);
     expect(info()).toMatchObject({ health: { status: "ok" }, effective: ["read", "draft"] });
@@ -353,6 +358,7 @@ describe("connector tokens", () => {
     });
     expect(github.calls).toHaveLength(before);
     expect(await workspace("side").secrets.names()).toEqual([]);
+    expect(await hasSecret()).toBe(false);
   });
 
   it("does not call the source for a connector that is turned off", async () => {
@@ -367,6 +373,8 @@ describe("connector tokens", () => {
     const body = JSON.stringify({ token: GOOD[0] });
     expect((await call("PUT", "side/connectors/gh/token", body)).status).toBe(409);
     expect((await call("DELETE", "side/connectors/gh/token")).status).toBe(409);
+    const list = await call("GET", "side/connectors");
+    expect(list.json.connectors).toMatchObject([{ id: "gh", has_secret: false }]);
   });
 
   it("refuses bad bodies without quoting them, and unknown connectors", async () => {

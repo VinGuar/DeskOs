@@ -912,6 +912,16 @@
 - One that is not connected shows the `connect` command. Forms and the sign-in button are part 3b.
 - No new dependencies.
 
+## 2026-12-23: Connecting from the Connectors view (M4-T07, part 3b-1)
+- Part 3b is split: 3b-1 is a pasted token or secret address, with Disconnect; 3b-2 the browser sign-in and the values for MCP servers. Until then those two still show the `connect` command.
+- The field is the browser's own (no React state) and is emptied the moment it is sent, also when the source refuses it: paste again. A password field with `autocomplete="off"` and no name; a browser may still offer to save it.
+- `GET connectors` has `has_secret`: something is stored under the connector's name. It reads names only and opens nothing. Without it the view could not offer Disconnect for a refused token. A store that cannot be read counts as none; saving then says what is wrong.
+- A refused token stays stored, as with the command: a source can refuse for a passing reason, and Disconnect removes it.
+- A good check made after an `unauthorized` sync failure overrules it in the view. Before, a new token looked refused until the next sync, which while paused never came. Other failures are not overruled.
+- "Replace token" keeps what came in (same rule as the command), so the form says to disconnect first for another account. Alternative: always delete; rejected, tokens expire and a renewed one would read everything again.
+- Disconnect confirms inline, naming how many items go. Nothing is revoked at the service: these are secrets DeskOS did not make.
+- No new dependencies.
+
 ## 2026-12-23: Syncs on a schedule (M4-T07, part 2)
 - `SyncSchedule` in the daemon: one task in core's `Scheduler` per connector that may be read (kind `connector.sync`). So the kill switch stops syncs, and a restart neither repeats nor forgets one. Schedules of connectors that are gone from the config or turned off are dropped; what they had brought in stays until part 4.
 - Minutes between syncs: 5 for Google, Microsoft, folders, and mail files; 10 for GitHub and Slack (many requests a round); 30 for calendar addresses and files (the whole calendar is downloaded) and MCP servers (each sync runs somebody's program); 60 for pastes, which are synced when added or removed; 15 for any other. Not in the config until somebody needs it.
