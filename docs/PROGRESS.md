@@ -1,7 +1,7 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 8)
 
 ## Status
-- Current milestone: M3 (T01 done; T03 Windows adapter, T05 contract runs, T06 Modes UI, and T07 checklist all code done and waiting on a CI run with all six jobs green; T02 mac and T04 Linux next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M3 (T01, T03 Windows adapter, T06 Modes UI, T07 checklist done: CI run 51211260072 green on all six jobs; T05 waits on the mac and Linux adapters; T02 mac and T04 Linux next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 1290 passed and 4 opt-in skipped locally on Windows; Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
@@ -48,7 +48,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M3-T03, T05, T06, T07: waiting on a CI run with all six jobs green (macOS keeps getting no hosted runner: runs 51199137452 and 51203492992 were five green, macOS cancelled). See `docs/HANDOFF.md`.
+- M3-T02 `os-mac`: research and design. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -86,11 +86,11 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 - Windows modes: the windows a mode placed are remembered in memory only, so after a daemon restart the first run of a mode opens new web pages and terminals instead of reusing the old ones (apps and folders are still found): low. Persist the remembered windows (by process start time, not pid alone).
 - Windows modes: no virtual desktops (no documented API to create or switch them) and no DeskOS views as targets (needs one-time sign-in links): spec deviations, low.
-- macOS CI job keeps getting cancelled with no runner (GitHub capacity): medium, because it blocks flipping tasks. If it keeps happening, try `macos-15-intel` (DECISIONS.md entry).
+- macOS CI job sometimes gets no hosted runner and is cancelled (three runs on 2026-12-22, then green again): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. Check CI for the Windows adapter commit. A failure there comes first. All six green: flip M3-T03, M3-T05, M3-T06, M3-T07.
-2. M3-T02 `os-mac` and M3-T04 `os-linux` (research first; the owner's machines for the final check).
+1. M3-T02 `os-mac` (research first; CI's mac runner and the owner's mac for the final check).
+2. M3-T04 `os-linux` best effort. With both in, M3-T05 is done.
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
 ## Open questions for the owner
@@ -104,6 +104,7 @@
 - Did: M3-T07 checklist written (`448e103`). M3-T03, `packages/adapters/os-windows`: a Windows PowerShell helper compiling a small C# class (Win32 calls only), a client for its JSON lines, and the adapter that decides what to start, which window is the new one, where it goes, and when to reuse one. `registerHotkey` became async and adapters can `close()`; `createSystemOsAdapter` picks the Windows adapter on Windows; the daemon closes the adapter it made.
 - Verified by: `pnpm check` (1290 tests, 4 opt-in skipped), `pnpm test:e2e` 20/20, the contract suite on the real adapter, `DESKOS_DESK_TESTS=1` real-desk tests, and an end-to-end run of a real daemon on this desk (TESTING.md D1 to D11, Windows column). Found and fixed on the way: hotkey messages said "Meta" instead of "Win".
 - Decisions: DECISIONS.md "Windows adapter (M3-T03)" and its spec deviation and dependency lines (Windows PowerShell 5.1 and .NET Framework 4, part of Windows; `fast-check` as an os-windows dev dependency).
+- CI: run 51211260072 on `1ff3eba` green on all six jobs (macOS got a runner again), so M3-T03, M3-T06, and M3-T07 flipped. The demo daemon now runs the new code with three harmless modes (folders, terminal, Notepad, one web page; Project desk on Ctrl+Alt+Shift+1).
 
 ### 2026-12-22 session 8 (UI redesign)
 - Did: the owner's UI redesign. Left sidebar instead of the top bar; Home is the full-page chat (the Chat view is gone, the panel stays); "Agent" switch replaces "Make this a job"; a safe markdown renderer (React elements only); tool steps described as sentences and grouped; job page with a status card holding the decision and tabs Conversation, Changes, Details; grouped jobs list; approval cards; new stylesheet with light and dark tokens and inline SVG icons. Ask prompt now says agents cannot run commands or tests. Note view drops a first heading that repeats the title.
