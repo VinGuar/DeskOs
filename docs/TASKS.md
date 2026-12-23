@@ -56,7 +56,7 @@ Exit: F13 AC met for notes, work items, and jobs. Met: AC1 to AC7 tests (TESTING
 Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (owner verifies).
 
 ## M4: Connectors (read-only first, then drafts)
-- [ ] M4-T01 GitHub connector. Part 1 (read-only client) and part 2 (`health`, `fetchSince`) done in `packages/connectors/github`; left: part 3, config and token wiring.
+- [x] M4-T01 (CI run 51255043347) GitHub connector: read-only client, `health` and `fetchSince`, config and token wiring. Not yet tried with a real token (owner).
 - [ ] M4-T02 Google connector (Calendar, Gmail, Drive/Docs read).
 - [ ] M4-T03 Slack connector.
 - [ ] M4-T04 Microsoft Graph connector (Outlook mail and calendar read).
