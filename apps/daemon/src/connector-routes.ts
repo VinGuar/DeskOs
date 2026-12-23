@@ -164,6 +164,10 @@ export function registerConnectorRoutes(
   api.put(
     "/workspaces/:ws/connectors/:id/client-secret",
     route(signsIn, async (c, w, id) => {
+      if (!w.signIns.takesClientSecret(id)) {
+        const detail = "this connector signs in without a client secret";
+        return c.json({ error: "no_client_secret", detail }, 409);
+      }
       const body = await readBody(c, clientSecretBody);
       if (!body.ok) return badSecret(c, "client_secret");
       await w.signIns.setClientSecret(id, body.value.client_secret, OWNER);

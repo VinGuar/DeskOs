@@ -21,8 +21,8 @@ export interface ConnectorSignIn {
   /** Holds the sign-in the session reads. */
   readonly stored: SecretSlot;
   readonly clientSecret: SecretSlot;
-  /** Sign-ins with the same grant end together at the service when one is revoked. */
-  readonly grant: string;
+  /** Sign-ins with the same grant end together at the service when one is revoked. Null: they do not. */
+  readonly grant: string | null;
 }
 
 export interface SignInStatus {
@@ -32,6 +32,8 @@ export interface SignInStatus {
   /** Why it failed. */
   readonly detail: string | null;
   readonly has_client_secret: boolean;
+  /** False when the service refuses one, so the owner must not be asked for it. */
+  readonly takes_client_secret: boolean;
 }
 
 /** The sign-in could not even start. The message is for the owner. */
@@ -84,12 +86,18 @@ export class SignIns {
     return this.#methods.has(connectorId);
   }
 
+  takesClientSecret(id: string): boolean {
+    return this.#method(id).client.provider.noSecret === undefined;
+  }
+
   async status(id: string): Promise<SignInStatus> {
-    const has_client_secret = (await this.#method(id).clientSecret.get()) !== null;
+    const { clientSecret } = this.#method(id);
+    const has_client_secret = (await clientSecret.get()) !== null;
+    const secret = { has_client_secret, takes_client_secret: this.takesClientSecret(id) };
     const attempt = this.#attempts.get(id);
-    if (!attempt) return { attempt: 0, state: "none", detail: null, has_client_secret };
+    if (!attempt) return { attempt: 0, state: "none", detail: null, ...secret };
     const { number, state, detail } = attempt;
-    return { attempt: number, state, detail, has_client_secret };
+    return { attempt: number, state, detail, ...secret };
   }
 
   /** Starts one and returns the page to open. It goes on until `status` says otherwise. */
@@ -134,10 +142,10 @@ export class SignIns {
     running?.abort.abort();
     await running?.finished;
     if (this.#attempts.get(id) === running) this.#attempts.delete(id);
-    const { name } = method.client.provider;
+    const { name, revokeUrl } = method.client.provider;
     // One that does not open is still there to be removed.
     const had = (await method.stored.get().catch(() => "")) !== null;
-    const shared = this.#opts.grantUses(method.grant) > 1;
+    const shared = method.grant !== null && this.#opts.grantUses(method.grant) > 1;
     let revoked = false;
     try {
       revoked = await method.session.signOut({ revoke: !shared });
@@ -156,6 +164,9 @@ export class SignIns {
     await this.#opts.checkHealth(id);
     if (!had) return "There was no sign-in to remove.";
     if (revoked) return "Signed out.";
+    if (revokeUrl === null) {
+      return `Signed out here. DeskOS stays listed in your ${name} account until you remove it there.`;
+    }
     const why = shared
       ? `another connector uses the same ${name} project`
       : `${name} did not confirm the end of it`;

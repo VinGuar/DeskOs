@@ -30,9 +30,9 @@ async function main(): Promise<void> {
   const how = await howToConnect(target);
   if (how.auth === "sign_in") {
     if (values.remove) return console.log(await signOutConnector(target));
-    const secret = how.hasClientSecret
-      ? ""
-      : await ask(`Client secret for ${connector} (not shown, Enter if there is none): `);
+    const secret = how.asksForSecret
+      ? await ask(`Client secret for ${connector} (not shown, Enter if there is none): `)
+      : "";
     const show = (url: string) =>
       console.log(`Open this page in your browser to sign in (within 5 minutes):\n\n${url}\n`);
     const clientSecret = secret === "" ? null : secret;

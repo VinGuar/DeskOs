@@ -751,6 +751,14 @@
 - Known gaps: only the main calendar (others need `/me/calendars/{id}/calendarView`, and Microsoft documents changes for the main one only); `iCalUID` differs per occurrence, so joining a repeating meeting with its copy in a Google calendar needs another key; an owner invited under another address or through a group is not marked `self`.
 - No new outside dependencies. Nothing tried against Microsoft yet: check there first that whole-day events come as midnight UTC, that `$select` works on `calendarView`, and what a deleted event's id answers.
 
+## 2026-12-23: Outlook in the daemon (M4-T04, part 4)
+- Provider `microsoft`, kinds `email` and `calendar`, `client_id` (a GUID), optional `tenant` (default `common`). Each is a connector with a sign-in of its own, like Google's, so each holds only the scope it needs. One new workspace dependency for the daemon, none from outside.
+- `grantOf` stays Google's: it says which sign-ins end together when one is revoked, and Microsoft has no revoke. `ConnectorSignIn.grant` is null there. Signing out says that DeskOS stays listed at Microsoft, not that Microsoft "did not confirm".
+- `connect` does not ask for a client secret where the service refuses one: the sign-in status has `takes_client_secret`. Sending one anyway is refused with 409 `no_client_secret`, so a secret that is never used is not kept.
+- Not built: a `folders` setting for mail that rules file away. It needs a listing of the owner's folders and a way to match their names; worth it once a real account shows how much is missed.
+- Known gap for M4-T07: signing in with another account keeps the cursor, and the connector keeps the first account's folder ids until a restart. The sync engine has to start a connector over after a new sign-in with another account.
+- Where the owner removes DeskOS at Microsoft comes from web search results (a third-party guide for personal accounts, Microsoft's "Edit or revoke application permissions in the My Apps portal" for work accounts), not tried.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

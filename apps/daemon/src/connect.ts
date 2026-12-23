@@ -22,6 +22,7 @@ const signInSchema = z.object({
   state: z.enum(["none", "waiting", "done", "failed"]),
   detail: z.string().nullable(),
   has_client_secret: z.boolean(),
+  takes_client_secret: z.boolean(),
 });
 const errorSchema = z.object({ error: z.string().optional(), detail: z.string().optional() });
 const oneSchema = z.object({ connector: connectorSchema });
@@ -65,10 +66,10 @@ export async function checkConnector(opts: ConnectTarget): Promise<string> {
   return statusLine((await call("POST", "/check", oneSchema)).connector);
 }
 
-/** How this connector connects, and whether a sign-in still lacks its client secret. */
+/** How this connector connects, and whether to ask for the client secret of a sign-in. */
 export async function howToConnect(
   opts: ConnectTarget,
-): Promise<{ auth: "token" | "address" | "none" } | { auth: "sign_in"; hasClientSecret: boolean }> {
+): Promise<{ auth: "token" | "address" | "none" } | { auth: "sign_in"; asksForSecret: boolean }> {
   const call = await daemonApi(opts);
   const { connectors, problems } = await call("GET", null, listSchema);
   const found = connectors.find((c) => c.id === opts.connector);
@@ -82,7 +83,8 @@ export async function howToConnect(
   }
   if (found.auth !== "sign_in") return { auth: found.auth ?? "token" };
   const { sign_in } = await call("GET", "/sign-in", statusSchema);
-  return { auth: "sign_in", hasClientSecret: sign_in.has_client_secret };
+  const asksForSecret = sign_in.takes_client_secret && !sign_in.has_client_secret;
+  return { auth: "sign_in", asksForSecret };
 }
 
 export interface BrowserSignInOptions extends ConnectTarget {

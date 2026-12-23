@@ -18,7 +18,21 @@ import {
 } from "@deskos/connector-google";
 import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics";
 import { MailFilesConnector } from "@deskos/connector-mail";
-import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
+import {
+  GraphClient,
+  OUTLOOK_CALENDAR_SCOPES,
+  OUTLOOK_MAIL_SCOPES,
+  OutlookCalendarConnector,
+  OutlookConnector,
+} from "@deskos/connector-msgraph";
+import {
+  GOOGLE,
+  microsoft,
+  OAuthClient,
+  type OAuthProvider,
+  OAuthSession,
+  type SecretSlot,
+} from "@deskos/connector-oauth";
 import { PasteConnector } from "@deskos/connector-paste";
 import { MAX_CHANNELS, SlackClient, SlackConnector } from "@deskos/connector-slack";
 import {
@@ -117,6 +131,30 @@ const googleSchema = z
   })
   .strict();
 
+/** Microsoft's services by `kind`, each with a sign-in of its own like Google's. */
+const MICROSOFT_SERVICES = {
+  calendar: { scopes: OUTLOOK_CALENDAR_SCOPES, Service: OutlookCalendarConnector },
+  email: { scopes: OUTLOOK_MAIL_SCOPES, Service: OutlookConnector },
+} as const;
+
+/** Without `tenant` any Microsoft account may sign in, as far as the app allows it. */
+const microsoftSchema = z
+  .object({
+    ...commonSchema.shape,
+    kind: z.enum(["calendar", "email"], 'must be "calendar" or "email" for provider microsoft'),
+    client_id: z.guid(
+      "must be the Application (client) ID, like 00000000-0000-0000-0000-000000000000",
+    ),
+    tenant: z
+      .string()
+      .refine(
+        isTenant,
+        'must be "common", "organizations", "consumers", or an organization\'s id or domain',
+      )
+      .optional(),
+  })
+  .strict();
+
 /** Without `file` it reads a web address, which is a secret: it is stored like a token, never here. */
 const icsSchema = z
   .object({
@@ -159,7 +197,8 @@ const slackSchema = z
 
 /**
  * Which sign-ins end together when one is revoked: at Google, all those of one
- * Cloud project. Null for connectors without a sign-in or with a broken entry.
+ * Cloud project. Null where that does not happen: Microsoft has no way to
+ * revoke, others have no sign-in, and a broken entry has nothing to end.
  */
 export function grantOf(entry: ConnectorEntry): string | null {
   if (entry.provider !== "google" || typeof entry.client_id !== "string") return null;
@@ -170,6 +209,15 @@ export function grantOf(entry: ConnectorEntry): string | null {
 function isRepositoryName(value: string): boolean {
   try {
     endpoints.repository(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isTenant(value: string): boolean {
+  try {
+    microsoft(value);
     return true;
   } catch {
     return false;
@@ -190,6 +238,23 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     ...timed(ctx),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
+  const browserSignIn = (
+    provider: OAuthProvider,
+    clientId: string,
+    scopes: readonly string[],
+    ctx: ConnectorContext,
+  ): Omit<ConnectorSignIn, "grant"> => {
+    const stored = ctx.secret("oauth");
+    const clientSecret = ctx.secret("client-secret");
+    const client = new OAuthClient({
+      provider,
+      clientId,
+      clientSecret: () => clientSecret.get(),
+      ...online(ctx),
+    });
+    const session = new OAuthSession({ client, scopes, slot: stored, ...timed(ctx) });
+    return { client, scopes, session, stored, clientSecret };
+  };
   const github: ConnectorFactory = (entry, ctx) => {
     const { id, repositories } = githubSchema.parse(entry);
     const client = new GitHubClient({
@@ -201,27 +266,21 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
   const google: ConnectorFactory = (entry, ctx) => {
     const { id, kind, client_id } = googleSchema.parse(entry);
     const { scopes, Service } = GOOGLE_SERVICES[kind];
-    const shared = online(ctx);
-    const stored = ctx.secret("oauth");
-    const clientSecret = ctx.secret("client-secret");
-    const client = new OAuthClient({
-      provider: GOOGLE,
-      clientId: client_id,
-      clientSecret: () => clientSecret.get(),
-      ...shared,
-    });
-    const session = new OAuthSession({ client, scopes, slot: stored, ...shared });
-    const api = new GoogleClient({ token: (o) => session.token(o), ...shared });
+    const signIn = browserSignIn(GOOGLE, client_id, scopes, ctx);
+    const client = new GoogleClient({ token: (o) => signIn.session.token(o), ...online(ctx) });
     return {
-      connector: new Service({ id, client: api, ...timed(ctx) }),
-      signIn: {
-        client,
-        scopes,
-        session,
-        stored,
-        clientSecret,
-        grant: grantOf(entry) ?? client_id,
-      },
+      connector: new Service({ id, client, ...timed(ctx) }),
+      signIn: { ...signIn, grant: grantOf(entry) },
+    };
+  };
+  const microsoftGraph: ConnectorFactory = (entry, ctx) => {
+    const { id, kind, client_id, tenant } = microsoftSchema.parse(entry);
+    const { scopes, Service } = MICROSOFT_SERVICES[kind];
+    const signIn = browserSignIn(microsoft(tenant), client_id, scopes, ctx);
+    const client = new GraphClient({ token: (o) => signIn.session.token(o), ...online(ctx) });
+    return {
+      connector: new Service({ id, client, stateDir: ctx.stateDir, ...timed(ctx) }),
+      signIn: { ...signIn, grant: grantOf(entry) },
     };
   };
   const ics: ConnectorFactory = (entry, ctx) => {
@@ -273,6 +332,7 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     ["google", google],
     ["ics", ics],
     ["mail-files", mailFiles],
+    ["microsoft", microsoftGraph],
     ["paste", paste],
     ["slack", slack],
   ]);

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import path from "node:path";
 import type { HttpFetch } from "@deskos/connector-google";
 import { PackCatalog } from "@deskos/core";
@@ -102,7 +103,7 @@ function fakeGoogle() {
   return google;
 }
 
-async function setup(connectors: Record<string, unknown[]>) {
+async function setup(connectors: Record<string, unknown[]>, service?: HttpFetch) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const configDir = path.join(t.dir, "config");
@@ -124,7 +125,7 @@ async function setup(connectors: Record<string, unknown[]>) {
     catalog: new PackCatalog([]),
     port: 0,
     os: new FakeOsAdapter(),
-    connectorProviders: builtInConnectors({ fetch: google.fetch }),
+    connectorProviders: builtInConnectors({ fetch: service ?? google.fetch }),
     onError: (e) => errors.push(String(e)),
   });
   let stopped = false;
@@ -170,6 +171,7 @@ describe("signing a connector in", () => {
       state: "none",
       detail: null,
       has_client_secret: true,
+      takes_client_secret: true,
     });
     expect(google.calls).toEqual([]);
     const { url } = await start();
@@ -435,7 +437,7 @@ describe("the connect command with a sign-in", () => {
   it("stores the client secret, shows the page, and waits for the end", async () => {
     const { google, target, names } = await setup({ side: [gcal] });
     google.secret = SECRET;
-    expect(await howToConnect(target)).toEqual({ auth: "sign_in", hasClientSecret: false });
+    expect(await howToConnect(target)).toEqual({ auth: "sign_in", asksForSecret: true });
     const line = await signInConnector({
       ...target,
       clientSecret: SECRET,
@@ -443,7 +445,7 @@ describe("the connect command with a sign-in", () => {
       pollMs: 5,
     });
     expect(line).toBe("Signed in. Connector status: ok");
-    expect(await howToConnect(target)).toEqual({ auth: "sign_in", hasClientSecret: true });
+    expect(await howToConnect(target)).toEqual({ auth: "sign_in", asksForSecret: false });
     expect(await signOutConnector(target)).toBe("Signed out.");
     expect(await names()).toEqual([]);
   });
@@ -476,5 +478,148 @@ describe("the connect command with a sign-in", () => {
     await expect(connect({ ...target, connector: "bad", token: "x" })).rejects.toThrow(
       "unknown_connector",
     );
+  });
+});
+
+describe("Microsoft", () => {
+  const MS_CLIENT = "00000000-1111-2222-3333-444444444444";
+  const about = { provider: "microsoft", client_id: MS_CLIENT };
+  const outlook = { id: "outlook", kind: "email", ...about };
+  const ocal = { id: "ocal", kind: "calendar", ...about };
+
+  /** Microsoft's token endpoint and the two addresses `health` asks. */
+  function fakeMicrosoft() {
+    const live = new Map<string, string>();
+    const calls: string[] = [];
+    const forms: URLSearchParams[] = [];
+    const fetchIt: HttpFetch = async (href, init) => {
+      const url = new URL(href);
+      calls.push(url.host + url.pathname);
+      if (url.host === "login.microsoftonline.com") {
+        const form = new URLSearchParams(String(init.body));
+        forms.push(form);
+        // The code is the scope that was asked for.
+        const scope = form.get("code") ?? "";
+        const access = `access-${forms.length}`;
+        live.set(access, scope);
+        return Response.json({
+          access_token: access,
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: `refresh-of-${access}`,
+          scope: `https://graph.microsoft.com/${scope}`,
+        });
+      }
+      const token = new Headers(init.headers).get("authorization")?.replace("Bearer ", "") ?? "";
+      const needed = url.pathname.endsWith("/me/calendar") ? "Calendars.Read" : "Mail.Read";
+      if (live.get(token) !== needed) return Response.json({}, { status: 403 });
+      return Response.json({ id: "it" });
+    };
+    /** The owner allows it. By number: a machine may look up "localhost" as ::1 first. */
+    const approve = async (address: string) => {
+      const q = new URL(address).searchParams;
+      const { host, port } = new URL(q.get("redirect_uri") ?? "");
+      const code = q.get("scope")?.split(" ")[0] ?? "";
+      const back = `/?${new URLSearchParams({ code, state: q.get("state") ?? "" })}`;
+      await new Promise<void>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, path: back, headers: { host } }, (res) => {
+          res.resume();
+          res.on("end", resolve);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    };
+    return { calls, forms, fetch: fetchIt, approve };
+  }
+
+  it.each([
+    { entry: outlook, scope: "Mail.Read", asked: "/v1.0/me/mailFolders/inbox" },
+    { entry: ocal, scope: "Calendars.Read", asked: "/v1.0/me/calendar" },
+  ])("signs $entry.kind in with only $scope and no client secret", async (service) => {
+    const { entry, scope, asked } = service;
+    const ms = fakeMicrosoft();
+    const { target, names, errors } = await setup({ side: [entry] }, ms.fetch);
+    const mine = { ...target, connector: entry.id };
+    // So the command does not ask for one.
+    expect(await howToConnect(mine)).toEqual({ auth: "sign_in", asksForSecret: false });
+    let page = "";
+    const line = await signInConnector({
+      ...mine,
+      clientSecret: null,
+      show: (url) => {
+        page = url;
+        void ms.approve(url);
+      },
+      pollMs: 5,
+    });
+    expect(line).toBe("Signed in. Connector status: ok");
+    expect(new URL(page).pathname).toBe("/common/oauth2/v2.0/authorize");
+    expect(new URL(page).searchParams.get("scope")).toBe(`${scope} offline_access`);
+    expect(ms.forms[0]?.has("client_secret")).toBe(false);
+    expect(ms.calls).toEqual([
+      "login.microsoftonline.com/common/oauth2/v2.0/token",
+      `graph.microsoft.com${asked}`,
+    ]);
+    expect(await names()).toEqual([`connector/${entry.id}/oauth`]);
+    expect(errors).toEqual([]);
+  });
+
+  it("signs in at the tenant from the config", async () => {
+    const ms = fakeMicrosoft();
+    const tenant = "example.onmicrosoft.com";
+    const { start } = await setup({ side: [{ ...outlook, tenant }] }, ms.fetch);
+    const { url } = await start("side/connectors/outlook");
+    expect(url).toMatch(/^https:\/\/login\.microsoftonline\.com\/example\.onmicrosoft\.com\//);
+  });
+
+  it("refuses a client secret and keeps nothing of it", async () => {
+    const { call, names } = await setup({ side: [outlook] }, fakeMicrosoft().fetch);
+    const res = await call("PUT", "side/connectors/outlook/client-secret", {
+      client_secret: SECRET,
+    });
+    expect([res.status, res.json.error]).toEqual([409, "no_client_secret"]);
+    expect(res.text).not.toContain(SECRET);
+    expect(await names()).toEqual([]);
+  });
+
+  it("signs out here only, says so, and leaves the other connector signed in", async () => {
+    const ms = fakeMicrosoft();
+    const { call, start, ended, names, target, daemon } = await setup(
+      { side: [outlook, ocal] },
+      ms.fetch,
+    );
+    for (const id of ["outlook", "ocal"]) {
+      await ms.approve((await start(`side/connectors/${id}`)).url);
+      expect(await ended(`side/connectors/${id}`)).toMatchObject({ sign_in: { state: "done" } });
+    }
+    const before = ms.calls.length;
+    const mine = { ...target, connector: "outlook" };
+    expect(await signOutConnector(mine)).toBe(
+      "Signed out here. DeskOS stays listed in your Microsoft account until you remove it there.",
+    );
+    expect(ms.calls).toHaveLength(before);
+    expect(await names()).toEqual(["connector/ocal/oauth"]);
+    const { health } = (await call("POST", "side/connectors/outlook/check")).json.connector;
+    expect(health).toMatchObject({
+      status: "unauthorized",
+      message: "not signed in to Microsoft",
+    });
+    const other = await daemon.workspace("side")?.connectors.checkHealth("ocal");
+    expect(other?.status).toBe("ok");
+    expect(await signOutConnector(mine)).toBe("There was no sign-in to remove.");
+  });
+
+  it.each([
+    ["a client id that is something else", { client_id: "abc" }, /^client_id: must be the App/],
+    ["a client secret in the config", { client_secret: SECRET }, /client_secret/],
+    ["a tenant that is an address", { tenant: "https://example.com/x" }, /^tenant: must be/],
+    ["a kind Microsoft has not", { kind: "docs" }, /^kind: must be "calendar" or "email"/],
+  ])("%s turns the connector off", async (_name, change, message) => {
+    const { call } = await setup({ side: [{ ...outlook, ...change }] }, fakeMicrosoft().fetch);
+    const { text, json } = await call("GET", "side/connectors");
+    expect(json.connectors).toEqual([]);
+    expect(json.problems[0].problem).toMatch(message);
+    expect(text).not.toContain(SECRET);
   });
 });
