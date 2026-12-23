@@ -110,8 +110,9 @@ export function builtInConnectors(opts: { fetch?: HttpFetch } = {}): ConnectorPr
   };
   const google: ConnectorFactory = (entry, ctx) => {
     const { id, client_id } = googleSchema.parse(entry);
+    const clock = ctx.clock ? { clock: ctx.clock } : {};
     const shared = {
-      ...(ctx.clock ? { clock: ctx.clock } : {}),
+      ...clock,
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     };
     const stored = ctx.secret("oauth");
@@ -126,7 +127,7 @@ export function builtInConnectors(opts: { fetch?: HttpFetch } = {}): ConnectorPr
     const session = new OAuthSession({ client, scopes, slot: stored, ...shared });
     const api = new GoogleClient({ token: (o) => session.token(o), ...shared });
     return {
-      connector: new GoogleCalendarConnector({ id, client: api }),
+      connector: new GoogleCalendarConnector({ id, client: api, ...clock }),
       signIn: {
         client,
         scopes,

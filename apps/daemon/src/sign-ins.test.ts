@@ -166,7 +166,7 @@ describe("signing a connector in", () => {
     const done = await ended();
     expect(done).toMatchObject({
       sign_in: { state: "done", detail: null },
-      connector: { health: { status: "ok" }, effective: [] },
+      connector: { health: { status: "ok" }, effective: ["read"] },
     });
     expect(await names()).toEqual(["connector/gcal/client-secret", "connector/gcal/oauth"]);
     const audit = await call("GET", "side/audit");

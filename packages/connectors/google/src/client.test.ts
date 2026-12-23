@@ -1,6 +1,5 @@
 import { FakeClock } from "@deskos/testkit";
 import { describe, expect, it } from "vitest";
-import { GoogleCalendarConnector } from "./calendar.ts";
 import { GoogleClient, type HttpFetch } from "./client.ts";
 import { endpoints } from "./endpoints.ts";
 
@@ -124,15 +123,5 @@ describe("GoogleClient", () => {
     const stop = AbortSignal.abort(new Error("stopped"));
     await expect(client.get(endpoints.primaryCalendar(), stop)).rejects.toThrow("stopped");
     expect(sent).toHaveLength(1);
-  });
-});
-
-describe("GoogleCalendarConnector", () => {
-  it("is healthy when the main calendar answers, and claims nothing it cannot do", async () => {
-    const { client } = setup([Response.json({ id: "a" })]);
-    const connector = new GoogleCalendarConnector({ id: "gcal", client });
-    expect(await connector.health(signal())).toEqual({ status: "ok" });
-    expect(connector.capabilities).toEqual([]);
-    await expect(connector.fetchSince()).rejects.toThrow(/not built yet/);
   });
 });

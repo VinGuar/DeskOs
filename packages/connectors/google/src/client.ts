@@ -86,7 +86,7 @@ export class GoogleClient {
 
   async #send(endpoint: Endpoint<unknown>, token: string, signal: AbortSignal): Promise<Response> {
     try {
-      return await this.#fetch(GOOGLE_API + endpoint.path, {
+      return await this.#fetch(urlOf(endpoint), {
         method: "GET",
         headers: {
           accept: "application/json",
@@ -136,10 +136,15 @@ export class GoogleClient {
     const why = about.reason === null ? "" : ` (${about.reason})`;
     return new GoogleFailure(
       "error",
-      `Google answered ${httpStatus}${why} for ${endpoint.path}`,
+      `Google answered ${httpStatus}${why} for ${endpoint.label ?? endpoint.path}`,
       about,
     );
   }
+}
+
+function urlOf({ path, query }: Endpoint<unknown>): string {
+  const search = new URLSearchParams(query).toString();
+  return GOOGLE_API + path + (search === "" ? "" : `?${search}`);
 }
 
 /** The error's reason words, from both shapes Google uses. Anything unlike a word is dropped. */
@@ -157,7 +162,7 @@ function parseBody<T>(endpoint: Endpoint<T>, text: string): T {
   if (parsed.success) return parsed.data;
   throw new GoogleFailure(
     "error",
-    `Google sent an answer DeskOS cannot read for ${endpoint.path}: ${where(parsed.error)}`,
+    `Google sent an answer DeskOS cannot read for ${endpoint.label ?? endpoint.path}: ${where(parsed.error)}`,
     { httpStatus: 200 },
   );
 }
