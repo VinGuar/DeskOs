@@ -1,0 +1,163 @@
+import { z } from "zod";
+import {
+  type CombinedStatus,
+  type Commit,
+  combinedStatusSchema,
+  commitSchema,
+  type Deployment,
+  type DeploymentStatus,
+  deploymentSchema,
+  deploymentStatusSchema,
+  type Issue,
+  issueSchema,
+  type PullRequest,
+  pullRequestSchema,
+  type Repository,
+  type Review,
+  repositorySchema,
+  reviewSchema,
+  type User,
+  userSchema,
+  type WorkflowRun,
+  workflowRunSchema,
+} from "./schemas.ts";
+
+/** One GET: where it goes and what comes back. Nothing here can write. */
+export interface Endpoint<T> {
+  readonly path: string;
+  readonly query: Readonly<Record<string, string>>;
+  readonly schema: z.ZodType<T>;
+}
+
+/** GitHub's maximum page size. */
+const PER_PAGE = "100";
+// Managed accounts have an underscore in their login.
+const REPO = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+type StateFilter = "open" | "closed" | "all";
+
+export const endpoints = {
+  viewer(): Endpoint<User> {
+    return { path: "/user", query: {}, schema: userSchema };
+  },
+
+  repository(repo: string): Endpoint<Repository> {
+    return { path: repoPath(repo), query: {}, schema: repositorySchema };
+  },
+
+  /** No `since` filter exists here: sort by `updated`, newest first, and stop at a known time. */
+  pulls(
+    repo: string,
+    opts: { state?: StateFilter; sort?: "created" | "updated" } = {},
+  ): Endpoint<PullRequest[]> {
+    return {
+      path: `${repoPath(repo)}/pulls`,
+      query: {
+        state: opts.state ?? "open",
+        sort: opts.sort ?? "created",
+        direction: "desc",
+        per_page: PER_PAGE,
+      },
+      schema: z.array(pullRequestSchema),
+    };
+  },
+
+  /** Oldest first. */
+  reviews(repo: string, pull: number): Endpoint<Review[]> {
+    return {
+      path: `${repoPath(repo)}/pulls/${positive(pull)}/reviews`,
+      query: { per_page: PER_PAGE },
+      schema: z.array(reviewSchema),
+    };
+  },
+
+  /** Also returns pull requests, marked by `pull_request`. `since` is by update time. */
+  issues(repo: string, opts: { state?: StateFilter; since?: number } = {}): Endpoint<Issue[]> {
+    return {
+      path: `${repoPath(repo)}/issues`,
+      query: {
+        state: opts.state ?? "open",
+        sort: "updated",
+        direction: "asc",
+        per_page: PER_PAGE,
+        ...since(opts.since),
+      },
+      schema: z.array(issueSchema),
+    };
+  },
+
+  /** Newest first, on the default branch. */
+  commits(repo: string, opts: { since?: number } = {}): Endpoint<Commit[]> {
+    return {
+      path: `${repoPath(repo)}/commits`,
+      query: { per_page: PER_PAGE, ...since(opts.since) },
+      schema: z.array(commitSchema),
+    };
+  },
+
+  /**
+   * GitHub Actions runs. The check runs endpoint is not open to fine-grained
+   * tokens, so checks are these runs plus `combinedStatus` (DECISIONS.md).
+   */
+  workflowRuns(repo: string, opts: { headSha?: string } = {}): Endpoint<WorkflowRun[]> {
+    return {
+      path: `${repoPath(repo)}/actions/runs`,
+      query: {
+        exclude_pull_requests: "true",
+        per_page: PER_PAGE,
+        ...(opts.headSha === undefined ? {} : { head_sha: sha(opts.headSha) }),
+      },
+      schema: z
+        .object({ workflow_runs: z.array(workflowRunSchema) })
+        .transform((r) => r.workflow_runs),
+    };
+  },
+
+  /** Statuses set by outside services on one commit. */
+  combinedStatus(repo: string, headSha: string): Endpoint<CombinedStatus> {
+    return {
+      path: `${repoPath(repo)}/commits/${sha(headSha)}/status`,
+      query: { per_page: PER_PAGE },
+      schema: combinedStatusSchema,
+    };
+  },
+
+  deployments(repo: string): Endpoint<Deployment[]> {
+    return {
+      path: `${repoPath(repo)}/deployments`,
+      query: { per_page: PER_PAGE },
+      schema: z.array(deploymentSchema),
+    };
+  },
+
+  deploymentStatuses(repo: string, deployment: number): Endpoint<DeploymentStatus[]> {
+    return {
+      path: `${repoPath(repo)}/deployments/${positive(deployment)}/statuses`,
+      query: { per_page: PER_PAGE },
+      schema: z.array(deploymentStatusSchema),
+    };
+  },
+};
+
+/** Values that end up in a path are checked, so none can point the request somewhere else. */
+function repoPath(repo: string): string {
+  if (!REPO.test(repo)) throw new Error(`not an owner/name pair: ${JSON.stringify(repo)}`);
+  return `/repos/${repo}`;
+}
+
+function sha(value: string): string {
+  if (!SHA.test(value)) throw new Error(`not a full commit id: ${JSON.stringify(value)}`);
+  return value;
+}
+
+function positive(value: number): number {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`not a valid number: ${value}`);
+  return value;
+}
+
+/** GitHub documents whole seconds. Rounding down can repeat an item, never skip one. */
+function since(ms: number | undefined): Record<string, string> {
+  if (ms === undefined) return {};
+  return { since: `${new Date(ms).toISOString().slice(0, 19)}Z` };
+}

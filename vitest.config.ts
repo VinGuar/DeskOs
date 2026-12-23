@@ -5,13 +5,19 @@ export default defineConfig({
     include: [
       "packages/*/src/**/*.test.{ts,tsx}",
       "packages/adapters/*/src/**/*.test.{ts,tsx}",
+      "packages/connectors/*/src/**/*.test.{ts,tsx}",
       "apps/*/src/**/*.test.{ts,tsx}",
       "scripts/**/*.test.ts",
     ],
     testTimeout: 20_000,
     coverage: {
       provider: "v8",
-      include: ["packages/*/src/**", "packages/adapters/*/src/**", "apps/*/src/**"],
+      include: [
+        "packages/*/src/**",
+        "packages/adapters/*/src/**",
+        "packages/connectors/*/src/**",
+        "apps/*/src/**",
+      ],
       // Entry points only wire things together; their parts are tested.
       exclude: [
         "**/*.test.ts",

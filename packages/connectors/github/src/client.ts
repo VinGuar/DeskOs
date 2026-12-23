@@ -1,0 +1,292 @@
+import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
+import type { z } from "zod";
+import type { Endpoint } from "./endpoints.ts";
+
+export const GITHUB_API = "https://api.github.com";
+export const GITHUB_API_VERSION = "2026-03-10";
+
+const MAX_BODY_BYTES = 20 * 1024 * 1024;
+const MAX_ERROR_BYTES = 64 * 1024;
+const MAX_REDIRECTS = 3;
+/** GitHub's advice when a rate limit answer does not say how long to wait. */
+const DEFAULT_RETRY_MS = 60_000;
+/** The primary limit resets hourly. A longer wait would only mean this machine's clock is off. */
+const MAX_RESET_MS = 3_600_000;
+
+export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface GitHubClientOptions {
+  /** Asked before every request, so a replaced token works at once. Empty means not connected. */
+  token: () => Promise<string | null | undefined>;
+  fetch?: HttpFetch;
+  clock?: Clock;
+  /** For GitHub Enterprise Server and tests. https, or http on this machine only. */
+  baseUrl?: string;
+}
+
+export interface FetchOptions {
+  signal: AbortSignal;
+  /** From an earlier `Fetched`. Unchanged content costs nothing against the rate limit. */
+  etag?: string;
+  /** `next` from the previous page of the same endpoint. */
+  page?: string;
+}
+
+export type Fetched<T> =
+  | { readonly changed: false }
+  | {
+      readonly changed: true;
+      readonly data: T;
+      readonly etag: string | null;
+      /** URL of the next page, null on the last one. */
+      readonly next: string | null;
+    };
+
+/** A failed call. Messages never quote the response body, which is untrusted. */
+export class GitHubFailure extends ConnectorFailure {
+  /** Null when there was no usable answer at all. */
+  readonly httpStatus: number | null;
+
+  constructor(
+    status: "unauthorized" | "rate_limited" | "error",
+    message: string,
+    opts: { httpStatus?: number; retryAfterMs?: number } = {},
+  ) {
+    super(
+      status,
+      message,
+      opts.retryAfterMs === undefined ? {} : { retryAfterMs: opts.retryAfterMs },
+    );
+    this.name = "GitHubFailure";
+    this.httpStatus = opts.httpStatus ?? null;
+  }
+}
+
+/**
+ * Read-only GitHub REST client: it can only send GET. The token goes to the
+ * configured origin and nowhere else, whatever a redirect or a page link says.
+ * It never retries: failures say how long to wait and the sync engine decides.
+ */
+export class GitHubClient {
+  readonly #token: GitHubClientOptions["token"];
+  readonly #fetch: HttpFetch;
+  readonly #clock: Clock;
+  readonly #base: URL;
+  /** Asking again while limited can get the owner's account blocked, so we do not. */
+  #limitedUntil = 0;
+
+  constructor(opts: GitHubClientOptions) {
+    this.#token = opts.token;
+    this.#fetch = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.#clock = opts.clock ?? systemClock;
+    this.#base = parseBase(opts.baseUrl ?? GITHUB_API);
+  }
+
+  async get<T>(endpoint: Endpoint<T>, opts: FetchOptions): Promise<Fetched<T>> {
+    opts.signal.throwIfAborted();
+    const wait = this.#limitedUntil - this.#clock.now();
+    if (wait > 0) {
+      throw new GitHubFailure("rate_limited", "GitHub rate limit reached", { retryAfterMs: wait });
+    }
+    const url = opts.page === undefined ? this.#url(endpoint) : this.#sameOrigin(opts.page);
+    const token = await this.#readToken();
+    const headers: Record<string, string> = {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "user-agent": "DeskOS",
+      "x-github-api-version": GITHUB_API_VERSION,
+      ...(opts.etag === undefined ? {} : { "if-none-match": opts.etag }),
+    };
+    const res = await this.#send(url, headers, opts.signal);
+    if (res.status === 304) {
+      await discard(res);
+      return { changed: false };
+    }
+    if (res.status !== 200) throw await this.#failure(res, endpoint.path, opts.signal);
+    return {
+      changed: true,
+      data: parseBody(endpoint, await readText(res, MAX_BODY_BYTES, opts.signal)),
+      etag: res.headers.get("etag"),
+      next: this.#nextPage(res.headers.get("link")),
+    };
+  }
+
+  /** Follows redirects itself: a renamed repository answers with one, and the token must stay here. */
+  async #send(start: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+    let url = start;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      let res: Response;
+      try {
+        res = await this.#fetch(url.href, { method: "GET", headers, signal, redirect: "manual" });
+      } catch (err) {
+        throw networkFailure(err, signal);
+      }
+      if (![301, 302, 307, 308].includes(res.status)) return res;
+      await discard(res);
+      const location = res.headers.get("location");
+      if (location === null) break;
+      url = this.#sameOrigin(location, url);
+    }
+    throw new GitHubFailure("error", "GitHub sent a redirect that leads nowhere");
+  }
+
+  async #readToken(): Promise<string> {
+    const token = (await this.#token())?.trim();
+    if (!token) throw new GitHubFailure("unauthorized", "no GitHub token is set");
+    // Checked here because fetch would quote the whole header in its error.
+    if (!/^[\x21-\x7e]+$/.test(token)) {
+      throw new GitHubFailure("unauthorized", "the GitHub token has characters no token can have");
+    }
+    return token;
+  }
+
+  #url(endpoint: Endpoint<unknown>): URL {
+    // GitHub Enterprise Server keeps its API under a path, so append instead of resolving.
+    const url = new URL(this.#base.href.replace(/\/$/, "") + endpoint.path);
+    for (const [key, value] of Object.entries(endpoint.query)) url.searchParams.set(key, value);
+    return url;
+  }
+
+  #sameOrigin(href: string, relativeTo: URL = this.#base): URL {
+    const url = URL.canParse(href, relativeTo.href) ? new URL(href, relativeTo) : null;
+    if (url?.origin !== this.#base.origin || url.username !== "" || url.password !== "") {
+      throw new GitHubFailure("error", "refused to follow a link away from the GitHub API");
+    }
+    return url;
+  }
+
+  #nextPage(link: string | null): string | null {
+    if (link === null) return null;
+    for (const match of link.matchAll(/<([^<>]*)>([^<]*)/g)) {
+      if (/;\s*rel="?next"?\s*(?:[;,]|$)/.test(match[2] ?? "")) {
+        return this.#sameOrigin(match[1] ?? "").href;
+      }
+    }
+    return null;
+  }
+
+  async #failure(res: Response, path: string, signal: AbortSignal): Promise<GitHubFailure> {
+    const httpStatus = res.status;
+    if (httpStatus === 403 || httpStatus === 429) {
+      const body = await readText(res, MAX_ERROR_BYTES, signal).catch(() => {
+        signal.throwIfAborted();
+        return "";
+      });
+      const retryAfterMs = this.#retryAfter(res, body);
+      if (retryAfterMs !== null) {
+        this.#limitedUntil = this.#clock.now() + retryAfterMs;
+        return new GitHubFailure("rate_limited", "GitHub rate limit reached", {
+          httpStatus,
+          retryAfterMs,
+        });
+      }
+      const needs = res.headers.get("x-accepted-github-permissions") ?? "";
+      const known = /^[a-z_=,; ]{1,200}$/.test(needs) ? ` (needs ${needs})` : "";
+      return new GitHubFailure("error", `the GitHub token may not read ${path}${known}`, {
+        httpStatus,
+      });
+    }
+    await discard(res);
+    switch (httpStatus) {
+      case 401:
+        return new GitHubFailure("unauthorized", "GitHub refused the token: expired or revoked?", {
+          httpStatus,
+        });
+      case 404:
+        return new GitHubFailure("error", `${path} does not exist or the token cannot see it`, {
+          httpStatus,
+        });
+      case 410:
+        return new GitHubFailure(
+          "error",
+          `${path} is gone, or GitHub retired API version ${GITHUB_API_VERSION}`,
+          { httpStatus },
+        );
+      default:
+        return new GitHubFailure("error", `GitHub answered ${httpStatus} for ${path}`, {
+          httpStatus,
+        });
+    }
+  }
+
+  /** Null when a 403 is about permissions, not limits. */
+  #retryAfter(res: Response, body: string): number | null {
+    const seconds = Number(res.headers.get("retry-after") ?? Number.NaN);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.max(1000, Math.ceil(seconds * 1000));
+    if (res.headers.get("x-ratelimit-remaining") === "0") {
+      const reset = Number(res.headers.get("x-ratelimit-reset") ?? Number.NaN);
+      if (!Number.isFinite(reset)) return DEFAULT_RETRY_MS;
+      return Math.min(MAX_RESET_MS, Math.max(1000, reset * 1000 - this.#clock.now()));
+    }
+    if (res.status === 429 || /rate limit/i.test(body)) return DEFAULT_RETRY_MS;
+    return null;
+  }
+}
+
+function parseBase(value: string): URL {
+  const url = new URL(value);
+  const local = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+    throw new Error("the GitHub API address must use https");
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("the GitHub API address must be a plain address");
+  }
+  return url;
+}
+
+function parseBody<T>(endpoint: Endpoint<T>, text: string): T {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new GitHubFailure("error", `GitHub sent something other than JSON for ${endpoint.path}`, {
+      httpStatus: 200,
+    });
+  }
+  const parsed = endpoint.schema.safeParse(json);
+  if (parsed.success) return parsed.data;
+  throw new GitHubFailure(
+    "error",
+    `GitHub changed the shape of ${endpoint.path}: ${where(parsed.error)}`,
+    { httpStatus: 200 },
+  );
+}
+
+/** Field names only, never values. */
+function where(error: z.ZodError): string {
+  const paths = error.issues.map((i) => i.path.map(String).join(".") || "the whole answer");
+  return [...new Set(paths)].slice(0, 3).join(", ");
+}
+
+async function readText(res: Response, maxBytes: number, signal: AbortSignal): Promise<string> {
+  if (!res.body) return "";
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for await (const chunk of res.body) {
+      size += chunk.byteLength;
+      // Leaving the loop cancels the rest of the download.
+      if (size > maxBytes) throw new GitHubFailure("error", "GitHub sent a far too large answer");
+      text += decoder.decode(chunk, { stream: true });
+    }
+  } catch (err) {
+    if (err instanceof GitHubFailure) throw err;
+    throw networkFailure(err, signal);
+  }
+  return text + decoder.decode();
+}
+
+/** Lets the connection go. A body that already failed has nothing left to release. */
+async function discard(res: Response): Promise<void> {
+  await res.body?.cancel().catch(() => {});
+}
+
+/** Only the system's error code is kept: the message could carry request details. */
+function networkFailure(err: unknown, signal: AbortSignal): unknown {
+  if (signal.aborted) return signal.reason;
+  const cause = err instanceof Error ? (err.cause as { code?: unknown } | undefined) : undefined;
+  const code = typeof cause?.code === "string" && /^[A-Z_]{1,40}$/.test(cause.code);
+  return new GitHubFailure("error", `could not reach GitHub${code ? ` (${cause?.code})` : ""}`);
+}
