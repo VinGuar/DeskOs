@@ -1,0 +1,347 @@
+import { createHash } from "node:crypto";
+import {
+  type Clock,
+  type Connector,
+  type FetchPage,
+  type HealthReport,
+  type RawItem,
+  shortLine,
+  systemClock,
+} from "@deskos/core";
+import { type SlackClient, SlackFailure } from "./client.ts";
+import { decodeCursor, type Round, type SlackCursor } from "./cursor.ts";
+import { type Endpoint, endpoints } from "./endpoints.ts";
+import { goneItem, isDeleted, isSpoken, type Place, peopleIn, toItem } from "./message.ts";
+import type { Conversation, Identity, Message, Page } from "./schemas.ts";
+
+const DAY = 86_400;
+/** The first round goes back this far, in seconds. */
+const PAST = 30 * DAY;
+/** Each round looks again at messages this much older, for new replies and edits. */
+const LOOK_BACK = 7 * DAY;
+/** Rounds overlap by this much, in case this machine's clock is ahead of Slack's. */
+const OVERLAP = 5 * 60;
+/** A call starts on nothing further after this many requests, items, or ms. The host allows 60 s. */
+const MAX_REQUESTS = 40;
+const MAX_ITEMS = 500;
+const ENOUGH_MS = 15_000;
+/** Slack failing on one conversation this often: the others go on without it. */
+const MAX_TRIES = 3;
+const NAME_LASTS_MS = DAY * 1000;
+/** The owner left, or it is gone: nothing to report. */
+const NOT_THERE = new Set(["channel_not_found", "not_in_channel"]);
+
+export interface SlackConnectorOptions {
+  id: string;
+  client: SlackClient;
+  /** Channels to read, by name or id. Direct and group messages are always read. */
+  channels: readonly string[];
+  clock?: Clock;
+}
+
+/** What one round reads. Kept in memory, asked for again after a restart. */
+interface Scene {
+  readonly upto: string;
+  readonly identity: Identity;
+  /** By id. */
+  readonly chats: readonly Conversation[];
+  readonly scope: string;
+}
+
+/** What one call has so far. */
+interface Work {
+  readonly scene: Scene;
+  readonly items: RawItem[];
+  readonly started: number;
+  readonly signal: AbortSignal;
+  requests: number;
+  /** Things finished. Without any, the call must not stop early, or it would never get on. */
+  steps: number;
+  at: Round;
+}
+
+/**
+ * Direct messages, group messages, and the selected channels, with their
+ * threads. Slack has no list of changes, so each round asks every conversation
+ * what is new, and looks at the last week again for new replies and edits.
+ * Design: DECISIONS.md "Slack connector (M4-T03, part 2)".
+ */
+export class SlackConnector implements Connector {
+  readonly id: string;
+  readonly kind = "chat";
+  readonly provider = "slack";
+  readonly capabilities = ["read"] as const;
+  readonly #client: SlackClient;
+  readonly #clock: Clock;
+  readonly #channels: readonly string[];
+  #scene: Scene | null = null;
+  /** Selected channels that the last listing did not have. */
+  #missing = 0;
+  readonly #names = new Map<string, { name: string; until: number }>();
+  /** By conversation: how often Slack failed on it in a row. */
+  readonly #failures = new Map<string, number>();
+  /** Conversations passed over, and from when on their messages are still wanted. */
+  readonly #owed = new Map<string, string>();
+
+  constructor(opts: SlackConnectorOptions) {
+    this.id = opts.id;
+    this.#client = opts.client;
+    this.#clock = opts.clock ?? systemClock;
+    this.#channels = [...new Set(opts.channels.map(channelKey))].filter(Boolean).sort();
+  }
+
+  /** Failures are thrown: the host turns them into a status. */
+  async health(signal: AbortSignal): Promise<HealthReport> {
+    await this.#client.get(endpoints.identity(), signal);
+    const problems = [
+      ...(this.#missing > 0
+        ? [`${count(this.#missing, "selected channel")} not found among those you are in`]
+        : []),
+      ...(this.#owed.size > 0 ? [`Slack failed on ${count(this.#owed.size, "conversation")}`] : []),
+    ];
+    if (problems.length === 0) return { status: "ok" };
+    return { status: "degraded", message: problems.join("; ") };
+  }
+
+  async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {
+    const cursor = decodeCursor(raw);
+    const started = this.#clock.now();
+    const now = Math.floor(started / 1000);
+    const upto = cursor?.round?.upto ?? slackTimeOf(now);
+    const scene = await this.#open(upto, signal);
+    const known = cursor !== null && cursor.scope === scene.scope;
+    const base: SlackCursor = {
+      v: 1,
+      scope: scene.scope,
+      since: known ? cursor.since : slackTimeOf(now - PAST),
+    };
+    const at = (known ? cursor.round : undefined) ?? { upto };
+    const work: Work = { scene, items: [], started, signal, requests: 0, steps: 0, at };
+
+    for (const chat of scene.chats) {
+      if (work.at.chat !== undefined && chat.id < work.at.chat) continue;
+      if (work.at.chat !== chat.id) work.at = { upto, chat: chat.id };
+      if (!(await this.#visit(chat, base.since, work))) {
+        return {
+          items: work.items,
+          next: JSON.stringify({ ...base, round: work.at }),
+          more: true,
+        };
+      }
+      work.steps++;
+    }
+    const next = { ...base, since: earlier(upto, OVERLAP) };
+    return { items: work.items, next: JSON.stringify(next), more: false };
+  }
+
+  /** Who the owner is and which conversations count, once per round. */
+  async #open(upto: string, signal: AbortSignal): Promise<Scene> {
+    if (this.#scene?.upto === upto) return this.#scene;
+    const identity = await this.#client.get(endpoints.identity(), signal);
+    const all = new Map<string, Conversation>();
+    let page: string | undefined;
+    do {
+      const got: Page<Conversation> = await this.#client.get(endpoints.conversations(page), signal);
+      for (const chat of got.items) all.set(chat.id, chat);
+      page = got.next ?? undefined;
+    } while (page !== undefined);
+
+    const found = new Set<string>();
+    const chats = [...all.values()].filter((chat) => {
+      if (isDirect(chat)) return true;
+      const keys = [channelKey(chat.id), channelKey(chat.name)];
+      const chosen = keys.filter((key) => this.#channels.includes(key));
+      for (const key of chosen) found.add(key);
+      return chosen.length > 0;
+    });
+    this.#missing = this.#channels.length - found.size;
+    const present = new Set(chats.map((chat) => chat.id));
+    for (const id of this.#owed.keys()) if (!present.has(id)) this.#forget(id);
+    const scope = createHash("sha256")
+      .update(JSON.stringify([identity.team_id, identity.user_id, this.#channels]))
+      .digest("base64url")
+      .slice(0, 22);
+    chats.sort((a, b) => (a.id < b.id ? -1 : 1));
+    this.#scene = { upto, identity, chats, scope };
+    return this.#scene;
+  }
+
+  /** One conversation. False: the call has done enough, or met a failure that the next one will meet first. */
+  async #visit(chat: Conversation, usual: string, work: Work): Promise<boolean> {
+    const since = this.#owed.get(chat.id) ?? usual;
+    try {
+      if (!(await this.#read(chat, since, work))) return false;
+      this.#forget(chat.id);
+      return true;
+    } catch (err) {
+      work.signal.throwIfAborted();
+      if (this.#passOver(chat.id, since, err)) return true;
+      if (work.steps > 0 && err instanceof SlackFailure) return false;
+      throw err;
+    }
+  }
+
+  /** One conversation must not hold up the rest forever. */
+  #passOver(chat: string, since: string, err: unknown): boolean {
+    if (!(err instanceof SlackFailure) || err.status !== "error") return false;
+    if (err.code !== null && NOT_THERE.has(err.code)) {
+      this.#forget(chat);
+      return true;
+    }
+    // Without a word from Slack it is the connection, and a permission is missing for all.
+    if (err.code === "missing_scope" || (err.code === null && err.httpStatus !== 200)) return false;
+    const failures = (this.#failures.get(chat) ?? 0) + 1;
+    this.#failures.set(chat, failures);
+    if (failures < MAX_TRIES) return false;
+    this.#owed.set(chat, since);
+    return true;
+  }
+
+  #forget(chat: string): void {
+    this.#failures.delete(chat);
+    this.#owed.delete(chat);
+  }
+
+  async #read(chat: Conversation, since: string, work: Work): Promise<boolean> {
+    const from = earlier(since, LOOK_BACK);
+    for (;;) {
+      if (this.#enough(work)) return false;
+      if (work.at.done !== undefined && work.at.reply !== undefined) {
+        if (!(await this.#thread(chat, work.at.done, work.at.reply, work))) return false;
+      }
+      const { page, done, again } = work.at;
+      let got: Page<Message>;
+      try {
+        const opts = { after: from, ...(page === undefined ? {} : { page }) };
+        got = await this.#get(endpoints.history(chat.id, opts), work);
+      } catch (err) {
+        const lost = err instanceof SlackFailure && err.code === "invalid_cursor";
+        if (!lost || page === undefined || again) throw err;
+        work.at = { upto: work.at.upto, chat: chat.id, again: true };
+        continue;
+      }
+      const messages = [...got.items].sort((a, b) => (isAfter(a.ts, b.ts) ? -1 : 1));
+      for (const message of messages) {
+        if (done !== undefined && !isAfter(done, message.ts)) continue;
+        if (this.#enough(work)) return false;
+        const edited = message.edited !== undefined && isAfter(message.edited.ts, since);
+        // When something was deleted is not said, so that is told every time.
+        if (isAfter(message.ts, since) || edited || isDeleted(message)) {
+          await this.#hand(message, chat, work);
+        }
+        work.at = { ...work.at, done: message.ts };
+        work.steps++;
+        if (!hasReplyAfter(message, since)) continue;
+        work.at = { ...work.at, reply: since };
+        if (!(await this.#thread(chat, message.ts, since, work))) return false;
+      }
+      if (got.next === null) return true;
+      const { upto } = work.at;
+      work.at = { upto, chat: chat.id, page: got.next, ...(again ? { again } : {}) };
+      work.steps++;
+    }
+  }
+
+  /** The replies after `last`, oldest first. */
+  async #thread(chat: Conversation, root: string, last: string, work: Work): Promise<boolean> {
+    let page: string | undefined;
+    do {
+      if (this.#enough(work)) return false;
+      const opts = { after: last, ...(page === undefined ? {} : { page }) };
+      let got: Page<Message>;
+      try {
+        got = await this.#get(endpoints.replies(chat.id, root, opts), work);
+      } catch (err) {
+        if (!(err instanceof SlackFailure && err.code === "thread_not_found")) throw err;
+        break;
+      }
+      const replies = [...got.items].sort((a, b) => (isAfter(a.ts, b.ts) ? 1 : -1));
+      for (const reply of replies) {
+        // The message that began the thread comes along each time.
+        if (reply.ts === root || !isAfter(reply.ts, work.at.reply ?? last)) continue;
+        if (this.#enough(work)) return false;
+        await this.#hand(reply, chat, work);
+        work.at = { ...work.at, reply: reply.ts };
+        work.steps++;
+      }
+      page = got.next ?? undefined;
+    } while (page !== undefined);
+    const { reply: _, ...rest } = work.at;
+    work.at = rest;
+    return true;
+  }
+
+  async #hand(message: Message, chat: Conversation, work: Work): Promise<void> {
+    if (isDeleted(message)) {
+      work.items.push(goneItem(chat.id, message.ts));
+      return;
+    }
+    if (!isSpoken(message)) return;
+    const names = new Map<string, string>();
+    for (const id of peopleIn(message)) names.set(id, await this.#name(id, work));
+    const { identity } = work.scene;
+    const place: Place = {
+      chat: chat.id,
+      name: await this.#title(chat, work),
+      direct: isDirect(chat),
+      me: identity.user_id,
+      url: identity.url,
+    };
+    const item = toItem(message, place, names);
+    if (item !== null) work.items.push(item);
+  }
+
+  async #title(chat: Conversation, work: Work): Promise<string> {
+    if (chat.is_im) return chat.user === undefined ? "" : this.#name(chat.user, work);
+    // Slack names a group after its members: mpdm-ann--bob--cy-1
+    const group = /^mpdm-(.+)-\d+$/.exec(chat.name)?.[1];
+    return group === undefined ? chat.name : group.split("--").join(", ");
+  }
+
+  /** A person's name, or the id when Slack does not give one. */
+  async #name(id: string, work: Work): Promise<string> {
+    const known = this.#names.get(id);
+    if (known && known.until > this.#clock.now()) return known.name;
+    let name = "";
+    if (/^[UW][A-Z0-9]{2,30}$/.test(id)) {
+      try {
+        const { name: account, profile } = await this.#get(endpoints.user(id), work);
+        name =
+          [profile.display_name, profile.real_name, account].map(shortLine).find(Boolean) ?? "";
+      } catch (err) {
+        // A person Slack will not show must not cost their messages.
+        const refused = err instanceof SlackFailure && err.status === "error" && err.code !== null;
+        if (!refused || err.code === "missing_scope") throw err;
+      }
+    }
+    this.#names.set(id, { name: name || id, until: this.#clock.now() + NAME_LASTS_MS });
+    return name || id;
+  }
+
+  #get<T>(endpoint: Endpoint<T>, work: Work): Promise<T> {
+    work.requests++;
+    return this.#client.get(endpoint, work.signal);
+  }
+
+  #enough(work: Work): boolean {
+    if (work.steps === 0) return false;
+    if (work.requests >= MAX_REQUESTS || work.items.length >= MAX_ITEMS) return true;
+    return this.#clock.now() - work.started >= ENOUGH_MS;
+  }
+}
+
+const isDirect = (chat: Conversation): boolean => chat.is_im || chat.is_mpim;
+const channelKey = (channel: string): string => channel.trim().replace(/^#/, "").toLowerCase();
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+const slackTimeOf = (seconds: number): string => `${Math.max(0, seconds)}.000000`;
+const earlier = (ts: string, seconds: number): string =>
+  slackTimeOf(Number(ts.split(".")[0]) - seconds);
+/** As text: a number would lose digits. */
+const isAfter = (a: string, b: string): boolean => a.padStart(19, "0") > b.padStart(19, "0");
+
+function hasReplyAfter({ ts, thread_ts, reply_count, latest_reply }: Message, since: string) {
+  if (thread_ts !== undefined && thread_ts !== ts) return false;
+  if (latest_reply !== undefined) return isAfter(latest_reply, since);
+  return (reply_count ?? 0) > 0;
+}

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type MailMessage, readContent, readMail, sourceId } from "@deskos/connector-mail";
-import { cutText, type RawItem, shortLine, tidyText } from "@deskos/core";
+import { type ChatMessageData, cutText, type RawItem, shortLine, tidyText } from "@deskos/core";
 import { z } from "zod";
 
 const MAX_TEXT = 20_000;
@@ -33,13 +33,7 @@ export class PasteError extends Error {
 }
 
 /** What a pasted `chat.message` item holds. It can be a whole conversation: nothing is split. All of it is untrusted. */
-export interface ChatMessage {
-  readonly id: string;
-  readonly from?: { readonly name: string };
-  readonly channel?: string;
-  readonly text: string;
-  /** `text` is only the beginning. */
-  readonly text_cut?: true;
+export interface ChatMessage extends ChatMessageData {
   readonly manual_source: true;
 }
 

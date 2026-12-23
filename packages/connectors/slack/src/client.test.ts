@@ -235,10 +235,11 @@ describe("endpoints", () => {
       Response.json({ ok: true, messages: [bot, { ...parent, reactions: [] }], has_more: false }),
       Response.json({ ok: true, messages: [parent], response_metadata: { next_cursor: "n" } }),
     ]);
+    const none = { hidden: false, attachments: [], blocks: [], files: [] };
     expect(await get(endpoints.history("C01", { after: "1482960000.000100" }))).toEqual({
       items: [
-        { ...bot, text: "", edited: { ts: "1483125340.000000" }, hidden: false },
-        { ...parent, hidden: false },
+        { ...bot, text: "", edited: { ts: "1483125340.000000" }, ...none },
+        { ...parent, ...none },
       ],
       next: null,
     });

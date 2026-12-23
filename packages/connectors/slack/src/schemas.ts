@@ -39,6 +39,35 @@ export const conversationSchema = z.object({
 });
 export type Conversation = z.output<typeof conversationSchema>;
 
+/** Parts that are not as expected are left out: they must not cost the whole page. */
+const list = <T>(item: z.ZodType<T>) =>
+  z
+    .array(item.nullable().catch(null))
+    .nullish()
+    .catch(null)
+    .transform((v) => (v ?? []).filter((x) => x !== null));
+/** Slack writes text as a string in some places and as `{ text }` in others. */
+const anyText = z
+  .union([z.string(), z.object({ text: z.string() }).transform((v) => v.text)])
+  .nullish()
+  .catch(null)
+  .transform((v) => v ?? "");
+
+const attachmentSchema = z.object({
+  pretext: anyText,
+  title: anyText,
+  text: anyText,
+  /** Plain words for programs that cannot show the rest. */
+  fallback: anyText,
+  /** Set on previews Slack adds for links in the text. */
+  from_url: anyText,
+});
+const blockSchema = z.object({
+  text: anyText,
+  fields: list(anyText),
+  elements: list(z.object({ text: anyText })),
+});
+
 export const messageSchema = z.object({
   type: z.string(),
   /** Missing on an ordinary message; `channel_join`, `bot_message`, and others. */
@@ -56,6 +85,10 @@ export const messageSchema = z.object({
   latest_reply: slackTime.optional(),
   edited: z.object({ ts: slackTime }).optional(),
   hidden: flag,
+  /** Bots put what they say here, at times with an empty `text`. */
+  attachments: list(attachmentSchema),
+  blocks: list(blockSchema),
+  files: list(z.object({ name: anyText })),
 });
 export type Message = z.output<typeof messageSchema>;
 

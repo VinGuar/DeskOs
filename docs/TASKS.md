@@ -58,7 +58,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 ## M4: Connectors (read-only first, then drafts)
 - [x] M4-T01 (CI run 51255043347) GitHub connector: read-only client, `health` and `fetchSince`, config and token wiring. Not yet tried with a real token (owner).
 - [x] M4-T02 (CI run 51304329244) Google connector (Calendar, Gmail, Drive/Docs read). Part 1 done: sign-in package, daemon wiring, `connect` command, calendar `health`. Part 2a done: Calendar `fetchSince`. Part 2b-1 done: reader for iCalendar files. Part 2b-2a done: the calendar feed and file connector. Part 2b-2b done: its config, daemon wiring, and `connect`. Part 3a done: the Gmail connector on a scripted mailbox. Part 3b done: its config and daemon wiring. Part 4a done: the Google Docs connector on a scripted Drive. Part 4b done: its config and daemon wiring. Part 5a done: documents from a local folder, the docs fallback SPEC section 8 requires. Part 5b-1 done: reader for exported mail files (`.eml`, mbox). Part 5b-2 done: the connector over an import folder, with config and daemon wiring. Part 5b-3a done: paste-in for email and chat, connector and daemon routes. Part 5b-3b done: the UI for it. Not yet tried with a real Google account (owner).
-- [ ] M4-T03 Slack connector. Part 1 done: docs check and read-only client. Left: part 2 the connector (`fetchSince`), part 3 config and connecting.
+- [ ] M4-T03 Slack connector. Part 1 done: docs check and read-only client. Part 2 done: the connector on a scripted Slack. Left: part 3 config and connecting.
 - [ ] M4-T04 Microsoft Graph connector (Outlook mail and calendar read).
 - [ ] M4-T05 MCP bridge connector.
 - [ ] M4-T06 Draft support per connector. Send/act implemented but disabled by default and gated.

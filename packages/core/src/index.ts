@@ -165,6 +165,7 @@ export {
   WorkItemsContextSource,
 } from "./chat/sources.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
+export type { ChatMessageData } from "./connectors/chat-message.ts";
 export {
   type ActRequest,
   type ActResult,
