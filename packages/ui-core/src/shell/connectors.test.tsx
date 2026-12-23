@@ -241,6 +241,7 @@ describe("ConnectorsView", () => {
     expect(signsIn(null)).not.toContain("<input");
     expect(signsIn(false)).toContain("Client secret</span>");
     expect(signsIn(false)).not.toContain("required");
+    expect(signsIn(false)).toContain("Leave it empty if there is none.");
     expect(signsIn(true)).toContain("Client secret (stored)</span>");
     const good = connector({}, { auth: "sign_in", has_client_secret: true });
     expect(render({ connectors: [good] })).toContain("Sign in again</button>");

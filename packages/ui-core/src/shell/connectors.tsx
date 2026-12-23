@@ -67,6 +67,8 @@ interface Way {
   replacing: string | null;
   /** What disconnecting does at the service. */
   service: string;
+  /** Says that the field may stay empty. */
+  optional?: boolean;
   /** The form can be sent with nothing in it. */
   canBeEmpty: boolean;
 }
@@ -124,6 +126,7 @@ export function wayOf(c: ConnectorView): Way | null {
               ],
         send: "Sign in",
         change: "Sign in again",
+        optional: c.has_client_secret === false,
         replacing:
           c.has_client_secret === null
             ? "Signing in again deletes what came in and reads it anew."
@@ -557,7 +560,7 @@ function ConnectorRow(props: {
         {signingIn ? (
           <>
             <p className="dk-connector-problem" role="status">
-              Finish signing in in the other tab, within 5 minutes.
+              Sign in on the page in the other tab, within 5 minutes.
             </p>
             <div className="dk-connector-actions">
               <a
@@ -690,6 +693,7 @@ function ConnectForm(props: {
   const { way, isBusy } = props;
   const about = [
     ...(way.fields.length > 0 ? ["Stored encrypted on this computer and not shown again."] : []),
+    ...(way.optional ? ["Leave it empty if there is none."] : []),
     ...(way.send === "Sign in" ? ["The service's own page opens in a new tab."] : []),
     way.fields.length > 0
       ? "Where to get it: docs/RUNBOOK.md."

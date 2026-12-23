@@ -99,7 +99,7 @@ test("signing in happens in a tab of its own", async ({ page, context }) => {
 
   await secret.fill("club-client");
   const [first] = await Promise.all([page.waitForEvent("popup"), signIn.click()]);
-  await expect(row).toContainText("Finish signing in in the other tab");
+  await expect(row).toContainText("Sign in on the page in the other tab");
   await first.getByRole("link", { name: "Decline" }).click();
   await expect(row).toContainText("Not signed in:");
   expect(await first.evaluate(() => window.opener)).toBeNull();

@@ -186,6 +186,7 @@ samp {
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--dk-shadow-sm);
