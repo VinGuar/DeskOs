@@ -1132,12 +1132,21 @@ describe("MCP servers", () => {
     const { call } = await setup({ side: [{ ...entry, env: ["TEST_KEY"] }, gh] });
     const put = (env: unknown) => call("PUT", "side/connectors/wiki/env", JSON.stringify({ env }));
     const twoLines = `${SECRET}${String.fromCharCode(10)}x`;
-    for (const env of [{ OTHER_KEY: SECRET }, { TEST_KEY: twoLines }, { TEST_KEY: "" }, SECRET]) {
+    for (const env of [
+      { OTHER_KEY: SECRET },
+      { TEST_KEY: twoLines },
+      { TEST_KEY: "" },
+      SECRET,
+      {},
+    ]) {
       const { status, text } = await put(env);
       expect(status).toBe(400);
       expect(text).toContain("TEST_KEY");
       expect(text).not.toContain(SECRET);
     }
+    // Nothing was stored, so it is not connected.
+    const { connectors } = (await call("GET", "side/connectors")).json;
+    expect(connectors.find((c: { id: string }) => c.id === "wiki").has_secret).toBe(false);
     expect((await call("GET", "side/connectors/gh/env")).status).toBe(409);
     expect((await call("GET", "side/connectors/nope/env")).status).toBe(404);
   });

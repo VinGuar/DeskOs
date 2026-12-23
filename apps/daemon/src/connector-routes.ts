@@ -212,7 +212,9 @@ export function registerConnectorRoutes(
     route(takesValues, async (c, w, id) => {
       const body = await readBody(c, envBody);
       const names = w.servers.get(id)?.values.names ?? [];
-      if (!body.ok || Object.keys(body.value.env).some((name) => !names.includes(name))) {
+      const given = body.ok ? Object.keys(body.value.env) : [];
+      // Nothing given would store an empty secret, and look connected.
+      if (!body.ok || given.length === 0 || given.some((name) => !names.includes(name))) {
         const detail = `env must give one line of text for each of: ${names.join(", ")}`;
         return c.json({ error: "bad_request", detail }, 400);
       }

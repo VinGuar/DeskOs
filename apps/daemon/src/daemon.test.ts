@@ -257,6 +257,30 @@ describe("Daemon HTTP security", () => {
     expect((await request(daemon, "POST", "/api/automation/pause", { auth: false })).status).toBe(
       401,
     );
+    // Every route that touches a connector's secrets, sign-in, or data.
+    const c = "/api/workspaces/ws-a/connectors/x";
+    for (const [method, p] of [
+      ["GET", "/api/workspaces/ws-a/connectors"],
+      ["PUT", `${c}/token`],
+      ["DELETE", `${c}/token`],
+      ["PUT", `${c}/client-secret`],
+      ["GET", `${c}/env`],
+      ["PUT", `${c}/env`],
+      ["DELETE", `${c}/env`],
+      ["POST", `${c}/sign-in`],
+      ["GET", `${c}/sign-in`],
+      ["DELETE", `${c}/sign-in`],
+      ["GET", `${c}/pastes`],
+      ["POST", `${c}/pastes`],
+      ["DELETE", `${c}/pastes/p`],
+      ["POST", `${c}/check`],
+      ["POST", `${c}/sync`],
+      ["DELETE", "/api/workspaces/ws-a/approvals/unsent/u"],
+    ] as const) {
+      expect((await request(daemon, method, p, { auth: false })).status, `${method} ${p}`).toBe(
+        401,
+      );
+    }
   });
 
   it("rejects foreign Host headers (DNS rebinding) even with the token", async () => {
