@@ -232,7 +232,15 @@ describe("McpBridgeConnector", () => {
     expect(asked).toEqual([{ q: "mine", n: 1 }, {}]);
 
     result = { content: [], structuredContent: { open: 2 } };
-    expect(data(await s.next()).map((d) => d.text)).toEqual(Array(2).fill('{\n  "open": 2\n}'));
+    expect(data(await s.next()).map((d) => d.text)).toEqual(Array(2).fill('{"open":2}'));
+    // Deep data indented grows with its depth, on the daemon's only thread: it is not indented.
+    let deep: unknown = Array(200_000).fill(1);
+    for (let i = 0; i < 1000; i++) deep = [deep];
+    result = { content: [], structuredContent: deep };
+    const started = performance.now();
+    const texts = data(await s.next()).map((d) => d.text?.slice(0, 3));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(texts).toEqual(["[[[", "[[["]);
     result = { content: [{ type: "image", data: "AAAA" }] };
     expect(data(await s.next()).map((d) => d.unread)).toEqual(["not_text", "not_text"]);
 

@@ -66,7 +66,8 @@ export function toolContents({ content, structuredContent }: ToolResult): Conten
     .map((part) => part.text ?? (part.resource && textOf(part.resource)))
     .filter((text) => text !== undefined);
   if (texts.length === 0 && structuredContent !== undefined && structuredContent !== null) {
-    return { text: JSON.stringify(structuredContent, null, 2) };
+    // Not indented: indenting grows with the depth, and the server picks the depth.
+    return { text: JSON.stringify(structuredContent) };
   }
   return joined(texts, content.length > 0);
 }
