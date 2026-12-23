@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@deskos/core": "workspace:*"
+    "@deskos/core": "workspace:*",
+    "@deskos/os-windows": "workspace:*"
   },
   "devDependencies": {
     "@deskos/os-contract": "workspace:*"

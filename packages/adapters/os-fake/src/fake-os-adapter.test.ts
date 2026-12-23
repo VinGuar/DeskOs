@@ -62,18 +62,21 @@ describe("FakeOsAdapter", () => {
     });
   });
 
-  it("binds hotkeys by normalized combo and unbinds them once", () => {
+  it("binds hotkeys by normalized combo and unbinds them once", async () => {
     const os = new FakeOsAdapter();
     let hits = 0;
-    const r = os.registerHotkey("alt+ctrl+1", () => hits++);
+    const r = await os.registerHotkey("alt+ctrl+1", () => hits++);
     if (!r.ok) throw new Error(r.message);
     expect(os.press("Ctrl+Alt+1")).toBe(true);
     expect(hits).toBe(1);
-    expect(os.registerHotkey("Ctrl+Alt+1", () => {})).toMatchObject({
+    expect(await os.registerHotkey("Ctrl+Alt+1", () => {})).toMatchObject({
       ok: false,
       message: "Ctrl+Alt+1 is already registered",
     });
-    expect(os.registerHotkey("nonsense", () => {})).toMatchObject({ ok: false, reason: "failed" });
+    expect(await os.registerHotkey("nonsense", () => {})).toMatchObject({
+      ok: false,
+      reason: "failed",
+    });
     r.value.dispose();
     r.value.dispose();
     expect(os.press("Ctrl+Alt+1")).toBe(false);
@@ -91,7 +94,7 @@ describe("FakeOsAdapter", () => {
         windowList: false,
       },
     });
-    expect(os.registerHotkey("Ctrl+1", () => {})).toMatchObject({ reason: "unsupported" });
+    expect(await os.registerHotkey("Ctrl+1", () => {})).toMatchObject({ reason: "unsupported" });
     expect(await os.listMonitors()).toMatchObject({ reason: "unsupported" });
     expect(await os.notify({ title: "Hi" })).toMatchObject({ reason: "unsupported" });
     expect(await os.focusWindow({ id: "w1" })).toMatchObject({ reason: "unsupported" });
@@ -147,6 +150,6 @@ describe("FakeOsAdapter", () => {
     os.failNext("openMode");
     expect(await os.openMode(mode)).toMatchObject({ ok: false, reason: "failed" });
     os.failNext("registerHotkey");
-    expect(os.registerHotkey("Ctrl+2", () => {})).toMatchObject({ ok: false });
+    expect(await os.registerHotkey("Ctrl+2", () => {})).toMatchObject({ ok: false });
   });
 });

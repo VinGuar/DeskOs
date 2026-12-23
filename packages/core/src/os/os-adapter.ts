@@ -125,8 +125,12 @@ export interface OsAdapter {
   capabilities(): OsCapabilities;
   /** Where DeskOS keeps install-level config for this user. */
   configDir(): string;
-  /** Combo as parseHotkey accepts it, for example `Ctrl+Alt+1`. */
-  registerHotkey(combo: string, callback: () => void): OsResult<Disposable>;
+  /**
+   * Combo as parseHotkey accepts it, for example `Ctrl+Alt+1`. Async because
+   * a real desk answers through a helper process: only the OS can say the
+   * combo is free.
+   */
+  registerHotkey(combo: string, callback: () => void): Promise<OsResult<Disposable>>;
   /** Opens and places everything in order. One report per placement. */
   openMode(mode: ResolvedMode): Promise<OsResult<PlacementReport[]>>;
   focusWindow(ref: WindowRef): Promise<OsResult>;
@@ -136,6 +140,11 @@ export interface OsAdapter {
   /** Monitors added, removed, or rearranged. */
   onMonitorsChanged(callback: (monitors: Monitor[]) => void): Disposable;
   notify(notification: OsNotification): Promise<OsResult>;
+  /**
+   * Lets go of what the adapter holds (a helper process, its hotkeys).
+   * Whoever made the adapter calls it, once, when done with it.
+   */
+  close?(): Promise<void>;
 }
 
 export const HOTKEY_MODIFIERS = ["Ctrl", "Alt", "Shift", "Meta"] as const;

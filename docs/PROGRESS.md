@@ -1,13 +1,14 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 8)
 
 ## Status
-- Current milestone: M3 (T01 done; T05 code done, waits on the real adapters; T06 code done, waits on CI; T02 to T04 and T07 next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M3 (T01 done; T03 Windows adapter, T05 contract runs, T06 Modes UI, and T07 checklist all code done and waiting on a CI run with all six jobs green; T02 mac and T04 Linux next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1208 passed and 2 opt-in skipped locally on Windows; Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1290 passed and 4 opt-in skipped locally on Windows; Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Modes UI (M3-T06): Modes view, editor, hotkey recorder, Save current layout, results per window, palette `Mode: <name>`, a bar for hotkey and palette runs over other views: `packages/ui-core/src/shell/modes.test.tsx`, Playwright `apps/web/e2e/modes.spec.ts` on a fake two-screen desk. On this machine every desk action says "not supported" until the platform adapters land.
+- Windows desk adapter (M3-T03): monitors with work area and DPI, open apps (Start menu name, exe, packaged apps), web pages (new browser window), folders, terminals, then place them to the pixel (DPI aware, border compensated, maximize for full), reuse open windows (AC4), global hotkeys, window list for Save current layout, display-change events, toasts. One PowerShell helper per daemon, restarted on loss. Unit tests on a scripted desk on every OS (`packages/adapters/os-windows/src/*.test.ts`), the contract suite against the real adapter (`os-system`), real-helper tests on Windows, opt-in real windows (`DESKOS_DESK_TESTS=1`), and TESTING.md D1 to D11 on this machine.
+- Modes UI (M3-T06): Modes view, editor, hotkey recorder, Save current layout, results per window, palette `Mode: <name>`, a bar for hotkey and palette runs over other views: `packages/ui-core/src/shell/modes.test.tsx`, Playwright `apps/web/e2e/modes.spec.ts` on a fake two-screen desk. macOS and Linux desks say "not supported" until their adapters land.
 - UI redesign (owner's request): sidebar shell, Home as the full-page chat with an Agent switch, safe markdown (`packages/ui-core/src/shell/markdown.test.tsx`), tool steps as sentences (`steps.test.ts`), job page with status card and tabs (`jobs.test.tsx`, `job-chat.test.tsx`), sidebar and views (`render.test.tsx`, `chat.test.tsx`, `home.test.tsx`), Playwright `apps/web/e2e/*.spec.ts` 16/16. Screenshots of every view in light and dark checked by hand.
 - Home assistant (owner's request): "Make this a job" checkbox, one-click Start of a fully written job card, job chat that takes messages while the agent works, Queue form removed: `packages/core/src/chat/chat-proposals.test.ts` ("Make this a job"), `packages/core/src/jobs/job-manager.test.ts` (talk while it works), `apps/daemon/src/chat-safety.test.ts`, `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/home.test.tsx`, Playwright `apps/web/e2e/home.spec.ts`. Local: vitest 1136 passed, 2 skipped; e2e 16/16.
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -36,7 +37,7 @@
 - `ConnectorHost` (tiers, act off by default and per type, act rebuilt from the approval through the gate, bypass hunt, kill switch, health mapping, timeouts, malformed responses, disconnect wipes secrets) with `FakeConnector`: `packages/core/src/connectors/connector-host.test.ts`.
 - Daemon (127.0.0.1 only, token in keychain, bearer auth, Host and Origin checks, no CORS, body caps, hardening headers, static UI serving with traversal tests, approvals, audit, panels, kill switch, WebSocket auth and per-workspace event streams): `apps/daemon/src/*.test.ts`. Real-process smoke run on Windows: shell 200, API without token 401, foreign Host 421.
 - Web UI shell (workspace switcher, dashboard panels, approvals inbox, audit log, command palette, theme, kill switch, live updates): `packages/ui-core/src/**/*.test.ts(x)` and Playwright `apps/web/e2e/shell.spec.ts`.
-- `OsAdapter`, `parseHotkey`, `FakeOsAdapter`, `SystemOsAdapter` (config dir per OS): `packages/core/src/os/`, `packages/adapters/os-*`.
+- `OsAdapter`, `parseHotkey`, `FakeOsAdapter`, `SystemOsAdapter` (config dir per OS), `createSystemOsAdapter` (the platform's adapter): `packages/core/src/os/`, `packages/adapters/os-*`.
 - Job queue (F1): state table, limits parking jobs with an approval request, restart recovery including a real killed process, kill switch, three real worktrees through the daemon: `packages/core/src/jobs/job-manager.test.ts`, `apps/daemon/src/jobs.test.ts`. Reads no longer make atomic writes fail on Windows: `packages/core/src/storage/atomic.test.ts`.
 - Queue and review UI (M2-T04): `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, Playwright `apps/web/e2e/queue.spec.ts`.
 - Post-run tests (M2-T05): `packages/core/src/jobs/test-run.test.ts`, the "post-run tests" suite in `job-manager.test.ts` (cwd, env allowlist, pass, fail, timeout, cannot start, cancel and kill switch mid-test, owner-only command), `packages/core/src/util/resolve-command.test.ts` (Windows lookup rules on every OS, a real `.cmd` on Windows), daemon routes and config, UI, e2e (default command passes, typed command fails with output).
@@ -47,7 +48,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M3-T06 Modes UI: CI for the commit that adds it. Redesign run 51199137452 on `e8f7b64`: five jobs green, macOS cancelled (runner capacity). See `docs/HANDOFF.md`.
+- M3-T03, T05, T06, T07: waiting on a CI run with all six jobs green (macOS keeps getting no hosted runner: runs 51199137452 and 51203492992 were five green, macOS cancelled). See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -83,12 +84,14 @@
 - Home's right column (jobs, pack panels) hides on windows narrower than 1100 px; jobs stay reachable from the sidebar, pack panels do not: low. Fix: show the panels on a narrow window too.
 - The Ask prompt changed in session 8 (agents cannot run commands); the eval report in `docs/evals/` predates it until the owner reruns `pnpm eval`.
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
+- Windows modes: the windows a mode placed are remembered in memory only, so after a daemon restart the first run of a mode opens new web pages and terminals instead of reusing the old ones (apps and folders are still found): low. Persist the remembered windows (by process start time, not pid alone).
+- Windows modes: no virtual desktops (no documented API to create or switch them) and no DeskOS views as targets (needs one-time sign-in links): spec deviations, low.
+- macOS CI job keeps getting cancelled with no runner (GitHub capacity): medium, because it blocks flipping tasks. If it keeps happening, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. Check CI for the Modes UI commit. A failure there comes first. All six green: flip M3-T06.
-2. M3-T07: the real-machine checklist in TESTING.md (modes, hotkeys, monitors, desktops) in `packages/ui-core/src/shell/modes.tsx` (see HANDOFF.md for the plan), e2e, docs.
-3. M3-T07 manual checklist, then M3-T02 to T04 adapters (need real machines for the final check).
-4. Owner: M2 exit demo, real-machine checks in TESTING.md, `pnpm eval` on the real model.
+1. Check CI for the Windows adapter commit. A failure there comes first. All six green: flip M3-T03, M3-T05, M3-T06, M3-T07.
+2. M3-T02 `os-mac` and M3-T04 `os-linux` (research first; the owner's machines for the final check).
+3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -96,6 +99,11 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-22 session 8 (Windows adapter)
+- Did: M3-T07 checklist written (`448e103`). M3-T03, `packages/adapters/os-windows`: a Windows PowerShell helper compiling a small C# class (Win32 calls only), a client for its JSON lines, and the adapter that decides what to start, which window is the new one, where it goes, and when to reuse one. `registerHotkey` became async and adapters can `close()`; `createSystemOsAdapter` picks the Windows adapter on Windows; the daemon closes the adapter it made.
+- Verified by: `pnpm check` (1290 tests, 4 opt-in skipped), `pnpm test:e2e` 20/20, the contract suite on the real adapter, `DESKOS_DESK_TESTS=1` real-desk tests, and an end-to-end run of a real daemon on this desk (TESTING.md D1 to D11, Windows column). Found and fixed on the way: hotkey messages said "Meta" instead of "Win".
+- Decisions: DECISIONS.md "Windows adapter (M3-T03)" and its spec deviation and dependency lines (Windows PowerShell 5.1 and .NET Framework 4, part of Windows; `fast-check` as an os-windows dev dependency).
 
 ### 2026-12-22 session 8 (UI redesign)
 - Did: the owner's UI redesign. Left sidebar instead of the top bar; Home is the full-page chat (the Chat view is gone, the panel stays); "Agent" switch replaces "Make this a job"; a safe markdown renderer (React elements only); tool steps described as sentences and grouped; job page with a status card holding the decision and tabs Conversation, Changes, Details; grouped jobs list; approval cards; new stylesheet with light and dark tokens and inline SVG icons. Ask prompt now says agents cannot run commands or tests. Note view drops a first heading that repeats the title.

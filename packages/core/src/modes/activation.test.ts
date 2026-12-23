@@ -36,7 +36,7 @@ function stub(over: Partial<OsAdapter> & { caps?: Partial<OsCapabilities> } = {}
     platform: "fake",
     capabilities: () => ({ ...ALL, ...caps }),
     configDir: () => "x",
-    registerHotkey: () => unsupported("hotkeys", "fake"),
+    registerHotkey: async () => unsupported("hotkeys", "fake"),
     openMode: async (m) =>
       ok(m.placements.map((_, index): PlacementReport => ({ index, result: ok() }))),
     focusWindow: async () => ok(),

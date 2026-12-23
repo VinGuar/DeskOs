@@ -144,10 +144,32 @@ importers:
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
+      '@deskos/os-windows':
+        specifier: workspace:*
+        version: link:../os-windows
     devDependencies:
       '@deskos/os-contract':
         specifier: workspace:*
         version: link:../os-contract
+
+  packages/adapters/os-windows:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@deskos/os-contract':
+        specifier: workspace:*
+        version: link:../os-contract
+      '@deskos/testkit':
+        specifier: workspace:*
+        version: link:../../testkit
+      fast-check:
+        specifier: ^5.0.1
+        version: 5.0.1
 
   packages/core:
     dependencies:

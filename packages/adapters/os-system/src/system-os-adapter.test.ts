@@ -46,7 +46,7 @@ describe("SystemOsAdapter", () => {
     expect(os.platform).toBe("linux");
     expect(os.configDir()).toBe(path.join(path.resolve("home"), ".config", "deskos"));
     expect(Object.values(os.capabilities()).every((v) => v === false)).toBe(true);
-    expect(os.registerHotkey("Ctrl+1", () => {})).toMatchObject({
+    expect(await os.registerHotkey("Ctrl+1", () => {})).toMatchObject({
       ok: false,
       reason: "unsupported",
     });

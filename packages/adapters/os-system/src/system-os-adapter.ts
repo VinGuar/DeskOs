@@ -14,6 +14,7 @@ import type {
   WindowRef,
 } from "@deskos/core";
 import { unsupported } from "@deskos/core";
+import { WindowsOsAdapter } from "@deskos/os-windows";
 
 /** Maps Node's platform names to DeskOS's. Anything else runs as `linux` (best effort). */
 export function platformOf(nodePlatform: NodeJS.Platform): Exclude<Platform, "fake"> {
@@ -51,9 +52,8 @@ const NONE: OsCapabilities = {
 };
 
 /**
- * The adapter for the machine DeskOS runs on. Until the M3 adapters land it
- * knows paths only and reports every desktop action as unsupported, which
- * callers already handle (never an exception).
+ * Paths only: every desktop action is unsupported, which callers already
+ * handle (never an exception). What runs where no desk adapter exists yet.
  */
 export class SystemOsAdapter implements OsAdapter {
   readonly platform: Exclude<Platform, "fake">;
@@ -82,7 +82,7 @@ export class SystemOsAdapter implements OsAdapter {
     return this.#configDir;
   }
 
-  registerHotkey(_combo: string, _callback: () => void): OsResult<Disposable> {
+  async registerHotkey(_combo: string, _callback: () => void): Promise<OsResult<Disposable>> {
     return unsupported("global hotkeys", this.platform);
   }
 
@@ -111,6 +111,15 @@ export class SystemOsAdapter implements OsAdapter {
   }
 }
 
-export function createSystemOsAdapter(): OsAdapter {
-  return new SystemOsAdapter();
+/**
+ * The adapter for the machine DeskOS runs on: the Windows adapter on
+ * Windows (M3-T03); elsewhere paths only, until M3-T02 and M3-T04.
+ */
+export function createSystemOsAdapter(opts: { onError?: (err: unknown) => void } = {}): OsAdapter {
+  const system = new SystemOsAdapter();
+  if (system.platform !== "windows") return system;
+  return new WindowsOsAdapter({
+    configDir: system.configDir(),
+    ...(opts.onError ? { onError: opts.onError } : {}),
+  });
 }

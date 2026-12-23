@@ -93,7 +93,7 @@ export class FakeOsAdapter implements OsAdapter {
     this.#failNext.add(op);
   }
 
-  registerHotkey(combo: string, callback: () => void): OsResult<Disposable> {
+  async registerHotkey(combo: string, callback: () => void): Promise<OsResult<Disposable>> {
     if (!this.caps.hotkeys) return unsupported("global hotkeys", this.platform);
     let normalized: string;
     try {

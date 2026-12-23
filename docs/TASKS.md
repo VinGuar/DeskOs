@@ -48,9 +48,9 @@ Exit: F13 AC met for notes, work items, and jobs. Met: AC1 to AC7 tests (TESTING
 ## M3: Modes (F2), OS adapters, hotkeys
 - [x] M3-T01 (CI run 51188170916) Layout resolver (pure), monitor degradation, property tests.
 - [ ] M3-T02 `os-mac` adapter.
-- [ ] M3-T03 `os-windows` adapter.
+- [~] M3-T03 `os-windows` adapter. Built and checked on a real Windows 11 desk (TESTING.md D1 to D11); waits on CI.
 - [ ] M3-T04 `os-linux` best-effort adapter.
-- [~] M3-T05 Adapter contract test suite run against every adapter.
+- [~] M3-T05 Adapter contract test suite run against every adapter. Runs on the fake adapter and on the machine's own (`os-system`): the Windows adapter on Windows. Each new adapter joins through `createSystemOsAdapter`.
 - [~] M3-T06 Modes UI: create, edit, save current layout, hotkey binding.
 - [~] M3-T07 Manual test checklist for real machines in `docs/TESTING.md`. Written (D1 to D14); results come with each adapter.
 Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (owner verifies).

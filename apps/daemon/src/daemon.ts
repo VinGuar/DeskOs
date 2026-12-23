@@ -84,6 +84,8 @@ export class Daemon {
   readonly #configDir: string;
   readonly #server: DaemonServer;
   readonly #runtimes: Map<string, WorkspaceRuntime>;
+  /** Set when the daemon made the adapter itself, so it is the one to close it. */
+  readonly #ownOs: OsAdapter | null;
   #paused = false;
 
   private constructor(parts: {
@@ -94,12 +96,14 @@ export class Daemon {
     port: number;
     staticDir: string | undefined;
     os: OsAdapter;
+    ownOs: boolean;
     onError: (err: unknown) => void;
   }) {
     this.#configDir = parts.configDir;
     this.bus = parts.bus;
     this.token = parts.token;
     this.#runtimes = parts.runtimes;
+    this.#ownOs = parts.ownOs ? parts.os : null;
     this.modes = new DeskModes({
       os: parts.os,
       bus: parts.bus,
@@ -159,7 +163,8 @@ export class Daemon {
       runtimes,
       port: opts.port ?? DEFAULT_PORT,
       staticDir: opts.staticDir,
-      os: opts.os ?? createSystemOsAdapter(),
+      os: opts.os ?? createSystemOsAdapter({ onError }),
+      ownOs: opts.os === undefined,
       onError,
     });
     try {
@@ -217,6 +222,7 @@ export class Daemon {
 
   async stop(graceMs = 5000): Promise<void> {
     await this.modes.close();
+    await this.#ownOs?.close?.();
     await this.#server.stop();
     for (const r of this.#runtimes.values()) await r.close(graceMs);
     await rm(path.join(this.#configDir, "daemon.json"), { force: true });

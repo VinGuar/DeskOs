@@ -1,0 +1,21 @@
+{
+  "name": "@deskos/os-windows",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@deskos/core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@deskos/os-contract": "workspace:*",
+    "@deskos/testkit": "workspace:*",
+    "fast-check": "^5.0.1"
+  }
+}

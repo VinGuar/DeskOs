@@ -289,7 +289,7 @@ export class DeskModes {
         continue;
       }
       const { workspace, modeId } = want;
-      const r = this.#os.registerHotkey(combo, () => {
+      const r = await this.#os.registerHotkey(combo, () => {
         // Looked up again on press: the workspace may have closed.
         const w = this.#workspaces().get(workspace.id);
         if (w) this.activate(w, modeId, "hotkey").catch((err: unknown) => this.#onError(err));
