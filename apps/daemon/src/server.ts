@@ -14,6 +14,7 @@ import { type Context, Hono } from "hono";
 import { type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { registerChatRoutes } from "./chat-routes.ts";
+import { registerConnectorRoutes } from "./connector-routes.ts";
 import type { DeskModes } from "./desk-modes.ts";
 import { registerJobRoutes } from "./job-routes.ts";
 import { registerModeRoutes } from "./mode-routes.ts";
@@ -291,6 +292,7 @@ export class DaemonServer {
     registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerChatRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerNoteRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
+    registerConnectorRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerModeRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody, this.#opts.modes);
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));
     api.post("/automation/pause", async (c) => {

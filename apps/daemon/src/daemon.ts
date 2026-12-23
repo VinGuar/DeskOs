@@ -13,6 +13,7 @@ import {
 } from "@deskos/core";
 import { createSystemOsAdapter } from "@deskos/os-system";
 import { z } from "zod";
+import type { ConnectorProviders } from "./connectors.ts";
 import { DeskModes } from "./desk-modes.ts";
 import { isWellFormedToken, newToken } from "./security.ts";
 import { DaemonServer } from "./server.ts";
@@ -41,6 +42,8 @@ export interface DaemonOptions {
   agentRunner?: AgentRunner;
   /** Answers Ask questions in every workspace. Default: the Claude Code CLI on PATH, no tools. */
   chatModel?: ChatModel;
+  /** Connectors a workspace may configure. Default: the ones DeskOS ships. */
+  connectorProviders?: ConnectorProviders;
   /** The desk: monitors, windows, hotkeys. Default: the adapter for this OS. */
   os?: OsAdapter;
   onError?: (err: unknown) => void;
@@ -149,6 +152,7 @@ export class Daemon {
             ...(opts.clock ? { clock: opts.clock } : {}),
             ...(opts.agentRunner ? { agentRunner: opts.agentRunner } : {}),
             ...(opts.chatModel ? { chatModel: opts.chatModel } : {}),
+            ...(opts.connectorProviders ? { connectorProviders: opts.connectorProviders } : {}),
           }),
         );
       } catch (err) {

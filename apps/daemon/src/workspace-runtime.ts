@@ -15,6 +15,7 @@ import {
   ClaudeCodeRunner,
   type Clock,
   ConnectorHost,
+  type ConnectorInfo,
   ConversationStore,
   chatContextSourcePoint,
   DEFAULT_CHAT_MODEL,
@@ -47,6 +48,14 @@ import {
   WorkspaceProposalActions,
 } from "@deskos/core";
 import { z } from "zod";
+import {
+  builtInConnectors,
+  type ConnectorProblem,
+  type ConnectorProviders,
+  connectorEntrySchema,
+  setUpConnector,
+  tokenName,
+} from "./connectors.ts";
 
 export const WORKSPACE_TYPES = [
   "employer",
@@ -71,6 +80,14 @@ export const workspaceConfigSchema = z.object({
   path: z.string().min(1),
   /** Packs to enable, in order. */
   packs: z.array(z.string()).default([]),
+  /** Where data comes from (SPEC 4.7). Tokens are never in here: RUNBOOK "Connectors". */
+  connectors: z
+    .array(connectorEntrySchema)
+    .max(50)
+    .default([])
+    .refine((cs) => new Set(cs.map((c) => c.id)).size === cs.length, {
+      message: "connector ids must be unique",
+    }),
   jobs: z
     .object({
       /** Run in each job's sandbox after a successful agent run, unless the job names its own. */
@@ -139,6 +156,8 @@ export interface WorkspaceRuntimeOptions {
   agentRunner?: AgentRunner;
   /** Answers Ask questions. Default: the Claude Code CLI on PATH, no tools. */
   chatModel?: ChatModel;
+  /** Connectors the config may name. Default: the ones DeskOS ships. */
+  connectorProviders?: ConnectorProviders;
   /** Open with the kill switch on: no job starts until resume. */
   paused?: boolean;
   onError?: (err: unknown) => void;
@@ -155,6 +174,8 @@ export class WorkspaceRuntime {
   readonly scheduler: Scheduler;
   readonly secrets: SecretStore;
   readonly connectors: ConnectorHost;
+  /** Connectors in the config that are off because they could not be set up. */
+  readonly connectorProblems: readonly ConnectorProblem[];
   readonly packs: PackHost;
   readonly notes: NoteSchemaRegistry;
   /** The workspace folder: notes on disk, path-guarded to this folder. */
@@ -182,6 +203,7 @@ export class WorkspaceRuntime {
     scheduler: Scheduler;
     secrets: SecretStore;
     connectors: ConnectorHost;
+    connectorProblems: ConnectorProblem[];
     packs: PackHost;
     notes: NoteSchemaRegistry;
     vault: Vault;
@@ -201,6 +223,7 @@ export class WorkspaceRuntime {
     this.scheduler = parts.scheduler;
     this.secrets = parts.secrets;
     this.connectors = parts.connectors;
+    this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.packs = parts.packs;
     this.notes = parts.notes;
     this.vault = parts.vault;
@@ -270,6 +293,21 @@ export class WorkspaceRuntime {
       },
       ...withClock,
     });
+    // Before the packs, so features that need a connector find it.
+    const connectorProblems: ConnectorProblem[] = [];
+    for (const entry of config.connectors) {
+      const problem = await setUpConnector(
+        entry,
+        connectors,
+        opts.connectorProviders ?? builtInConnectors(),
+        { token: () => secrets.get(tokenName(entry.id)), ...withClock },
+      );
+      if (!problem) continue;
+      connectorProblems.push(problem);
+      onError(
+        new Error(`workspace ${workspaceId}: connector ${entry.id} is off: ${problem.problem}`),
+      );
+    }
     const packs = new PackHost({
       workspaceId,
       catalog: opts.catalog,
@@ -374,6 +412,7 @@ export class WorkspaceRuntime {
       scheduler,
       secrets,
       connectors,
+      connectorProblems,
       packs,
       notes,
       vault,
@@ -426,6 +465,27 @@ export class WorkspaceRuntime {
 
   reject(pendingId: string, note?: string): Promise<Rejection> {
     return this.#inbox.reject(pendingId, { by: OWNER, ...(note === undefined ? {} : { note }) });
+  }
+
+  /**
+   * Stores a connector's token, or removes it with null, then asks the
+   * connector how it is: a refused token had turned it off.
+   */
+  async setConnectorToken(
+    id: string,
+    token: string | null,
+    by: AuditActor,
+  ): Promise<ConnectorInfo | undefined> {
+    if (token === null) await this.secrets.delete(tokenName(id));
+    else await this.secrets.set(tokenName(id), token);
+    await this.audit.record({
+      actor: by,
+      action: token === null ? "connector.token_removed" : "connector.token_set",
+      outcome: "ok",
+      target: id,
+    });
+    if (this.connectors.get(id)?.config.enabled) await this.connectors.checkHealth(id);
+    return this.connectors.get(id);
   }
 
   /** Kill switch for this workspace: blocks acts, stops scheduled work, stops agents. */

@@ -2,10 +2,10 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { PackCatalog } from "@deskos/core";
-import { OsKeychain } from "@deskos/keychain";
 import { createSystemOsAdapter } from "@deskos/os-system";
 import { swePack } from "@deskos/pack-swe";
 import { Daemon, DEFAULT_PORT } from "./daemon.ts";
+import { installKeychain } from "./install.ts";
 
 /** The web UI build, if `pnpm build` has run. */
 const WEB_DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
@@ -25,10 +25,7 @@ async function main(): Promise<void> {
   mkdirSync(configDir, { recursive: true });
   const daemon = await Daemon.start({
     configDir,
-    // DESKOS_KEYCHAIN_SERVICE keeps dev and smoke runs away from the real entries.
-    keychain: new OsKeychain(
-      process.env.DESKOS_KEYCHAIN_SERVICE ? { service: process.env.DESKOS_KEYCHAIN_SERVICE } : {},
-    ),
+    keychain: installKeychain(),
     // Packs a workspace may enable by id in config.json (`"packs": ["swe"]`).
     catalog: new PackCatalog([swePack]),
     port,

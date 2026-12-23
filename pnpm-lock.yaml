@@ -32,6 +32,9 @@ importers:
 
   apps/daemon:
     dependencies:
+      '@deskos/connector-github':
+        specifier: workspace:^
+        version: link:../../packages/connectors/github
       '@deskos/core':
         specifier: workspace:*
         version: link:../../packages/core

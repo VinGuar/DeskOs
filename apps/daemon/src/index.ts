@@ -1,4 +1,12 @@
 export {
+  builtInConnectors,
+  type ConnectorContext,
+  type ConnectorEntry,
+  type ConnectorFactory,
+  type ConnectorProblem,
+  type ConnectorProviders,
+} from "./connectors.ts";
+export {
   DAEMON_VERSION,
   Daemon,
   type DaemonConfig,

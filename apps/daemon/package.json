@@ -8,9 +8,11 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "start": "node --experimental-strip-types src/main.ts"
+    "start": "node --experimental-strip-types src/main.ts",
+    "connect": "node --experimental-strip-types src/connect.ts"
   },
   "dependencies": {
+    "@deskos/connector-github": "workspace:^",
     "@deskos/core": "workspace:*",
     "@deskos/keychain": "workspace:*",
     "@deskos/os-system": "workspace:^",
