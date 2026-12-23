@@ -619,6 +619,7 @@
 
 ## 2026-12-23: Google Docs in the daemon (M4-T02, part 4b)
 - Decision: `kind: "docs"` for provider `google`, built like Gmail in part 3b: its own sign-in, only `drive.readonly`, the client secret asked for again. No new dependencies. Nothing tried against Google yet.
+- T02 stays open: SPEC section 8 requires a fallback for each connector, and only the calendar has one (part 2b). Part 5 adds them: 5a documents from a local folder, 5b email and chat by paste or file import, shared with Slack (T03).
 
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
