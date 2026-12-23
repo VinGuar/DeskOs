@@ -1,10 +1,10 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 10)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 12)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, the Gmail connector done but not configurable yet, then docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, then docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1786 passed and 36 skipped locally on Windows (overnight pass 10; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1819 passed and 36 skipped locally on Windows (overnight pass 12; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
 - Calendar feeds and files (M4-T02 part 2b): `packages/connectors/ics/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). By hand: a file and a public Google holiday feed through the real daemon and `connect`. No secret address, Outlook, or iCloud feed tried.
@@ -111,6 +111,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 12
+- Did: M4-T02 part 3b (`8e7f7a7`): Gmail can be configured (provider `google`, kind `email`) with a sign-in of its own next to the calendar's; RUNBOOK steps. Then `f161f29`: `zoneRect` gave -0 for an edge that rounds to zero from below; a random-input test found it on CI. Fixed with a pinned test that fails without the fix.
+- Verified by: before `8e7f7a7`: `pnpm check` 1819 passed, 36 skipped; e2e 20/20. Before `f161f29`: the full run lost two vitest workers (0xC0000409, the known local flake) in `modes.test.ts` (daemon) and `sign-in.test.ts` (oauth); no test failed, and both files passed when rerun. CI run 51277322253 on `8e7f7a7` failed on ubuntu (the -0 bug); run 51279485268 on `f161f29` green on all six jobs including macOS. Run 51276778993 on `c5e8f95` was also green on all six, the first macOS result since `aa44265`. Nothing tried against Google.
+- Left off at: M4-T02 part 4 (Drive and Docs).
+- Decisions: DECISIONS.md "Gmail in the daemon (M4-T02, part 3b)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 11
 - Did: M4-T02 part 3a (`d7c0095`): `GmailConnector`, read only, on a scripted mailbox: the last 30 days, then changes by history id; messages as plain text with people, thread, labels, and attachment names. Part 3 was split; the daemon wiring is 3b. `GoogleClient` now takes a fixed address per endpoint.
