@@ -508,6 +508,18 @@
 - `pnpm --filter @deskos/daemon connect` (`connect-main.ts`, parts in `connect.ts`) asks for the token without showing it, never takes it as an argument (shell history, process lists), and sends it to the running daemon. Alternative: writing `secrets.json` directly; rejected, because two processes would write the same file and the audit log. It checks that the pid in `daemon.json` is alive before sending anything. A form in the UI comes with the health panel (M4-T07).
 - No new outside dependencies.
 
+## 2026-12-23: OAuth sign-in package (M4-T02, part 1a)
+- Decision: `packages/connectors/oauth` (`@deskos/connector-oauth`), shared by the connectors that sign in through a browser. `client.ts` (code exchange, refresh, revoke), `callback.ts` (the redirect listener), `sign-in.ts` (one sign-in), `session.ts` (a connector's stored sign-in), `providers.ts` (addresses; only Google so far). No new outside dependencies.
+- M4-T02 part 1 is split: 1a is this package, 1b wires it into the daemon and the `connect` command.
+- Redirect: `http://127.0.0.1:<free port>`, no path, open only during a sign-in (5 minutes at most). It checks the Host header, the method, and `state`. A request without the right `state` is refused and the wait goes on, so another page or program can neither hand in its own code nor cancel the sign-in. The pages it answers with are fixed plain text.
+- PKCE is always S256. A client secret is optional and sent when there is one: Google's page calls it optional for desktop apps, but from memory its token endpoint answers `invalid_request` without it. That answer gets a message naming the secret. To settle with the owner's real client.
+- Codes and tokens travel in POST bodies to the provider's own https addresses only; redirects are refused. Messages hold our words and a standard error code, never the service's text.
+- Every scope asked for is needed: a sign-in where the owner unticked one fails and stores nothing, so an earlier sign-in survives a failed new one.
+- A sign-in is one sealed value (tokens, end time, scopes, client id). A changed client id or a new scope in the connector means "sign in again".
+- Refresh starts 2 minutes before the end, one at a time per connector. The new tokens are saved before use, because some services replace the refresh token. A refresh ignores the caller's abort for the same reason. In those last 2 minutes an outage falls back to the token that still works. A refresh token the service refused is not tried again until restart.
+- Signing out deletes the local copy first. Revoking is the caller's choice: at Google it ends every sign-in of that account to the same Cloud project, so removing the calendar connector would also end mail. 1b should revoke only when no other connector in any workspace uses that client id, and say so otherwise.
+- Alternatives: `openid-client` or `google-auth-library` (large for three POSTs, and they time things on their own instead of with our `Clock`); one Google sign-in shared by calendar, mail, and docs (fewer consents, but every connector would hold every scope, against "minimum scopes" in SPEC 8).
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".
@@ -550,6 +562,16 @@
 - `fast-check` (core and os-windows dev, ^5.0.1, MIT, one dependency `pure-rand`, Node >= 22.12): property tests for the layout resolver (SPEC F2 tests, M3-T01). Alternatives: a hand-written seeded generator in testkit (no shrinking, so failures are hard to read); `jsverify` (unmaintained).
 
 ## Verified external facts (what, source, date verified)
+- Google OAuth for desktop apps (read 2026-12-23 through a page-reading helper, from developers.google.com `/identity/protocols/oauth2`, `/identity/protocols/oauth2/native-app`, `/identity/protocols/oauth2/web-server`, `/identity/protocols/oauth2/scopes`, `/workspace/gmail/api/auth/scopes`, `/workspace/drive/api/guides/api-specific-auth`, `/workspace/calendar/api/auth`; nothing tried against Google yet):
+  - Addresses: `https://accounts.google.com/o/oauth2/v2/auth`, `https://oauth2.googleapis.com/token`, `https://oauth2.googleapis.com/revoke` (form field `token`, access or refresh; 200, or 400 with an error code).
+  - Redirect for desktop clients: `http://127.0.0.1:<port>` or `http://[::1]:<port>`, a random free port. `localhost` works but may hit firewalls. The 2022 loopback deprecation leaves desktop clients alone.
+  - PKCE: verifier 43 to 128 characters, S256 recommended. `client_secret` is marked optional for exchange and refresh.
+  - "Refresh tokens are always returned for installed applications." `access_type=offline` and `prompt=consent` are described on the web-server page only; sent anyway.
+  - People can allow only some scopes: compare the answer's `scope`. No incremental authorization for installed apps.
+  - A refresh token ends after 7 days when the project's consent screen is External and in "Testing" (unless only name, email, and profile are asked), after 6 months unused, on a password change when it has Gmail scopes, when revoked, and beyond 100 per account and client id (the oldest goes silently).
+  - Revoking removes all scopes granted to the project and ends the tokens of all its clients.
+  - Error codes on the sign-in page include `access_denied`, `admin_policy_enforced`, `org_internal`, `redirect_uri_mismatch`, `deleted_client`; `invalid_grant` on refresh means sign in again.
+  - Read scopes (prefix `https://www.googleapis.com/auth/`): `calendar.readonly` (narrower: `calendar.events.readonly`, `calendar.calendarlist.readonly`), `gmail.readonly` (restricted), `drive.readonly` and `drive.metadata.readonly` (restricted; `drive.file` is not, but covers only files picked for the app), `documents.readonly` (class not confirmed). Restricted scopes need Google's verification to publish the app.
 - GitHub REST API (read 2026-12-22 from docs.github.com, the pages under /en/rest; schemas then checked against live answers for the public repository `cli/cli` without a token; nothing tried with a token yet):
   - Versions `2026-03-10` (used here) and `2022-11-28` (until March 10, 2028; the default without `X-GitHub-Api-Version`). A retired version answers 410. `User-Agent` is required.
   - Fine-grained token permissions (all read): pulls and reviews "Pull requests", issues "Issues", commits "Contents", `/actions/runs` "Actions", `/commits/{ref}/status` "Commit statuses", deployments and their statuses "Deployments", the repository "Metadata". `GET /user` is open to them. No check runs endpoint appears in either the permissions page or the list of endpoints open to fine-grained tokens.
