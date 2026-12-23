@@ -1,18 +1,27 @@
 import { createHash } from "node:crypto";
 import {
+  type ActRequest,
+  type ActResult,
+  type Approval,
+  type ChatMessageData,
   type Clock,
   type Connector,
+  cutText,
+  type Draft,
+  type DraftRequest,
   type FetchPage,
   type HealthReport,
   type RawItem,
+  refuseRequest,
   shortLine,
   systemClock,
 } from "@deskos/core";
 import { type SlackClient, SlackFailure } from "./client.ts";
 import { decodeCursor, type Round, type SlackCursor } from "./cursor.ts";
-import { type Endpoint, endpoints, SLACK_SCOPES } from "./endpoints.ts";
+import { type Endpoint, endpoints, SLACK_SCOPES, SLACK_WRITE_SCOPES, writes } from "./endpoints.ts";
 import { goneItem, isDeleted, isSpoken, type Place, peopleIn, toItem } from "./message.ts";
 import type { Conversation, Identity, Message, Page } from "./schemas.ts";
+import { type Destination, type MessageToSend, messagePreview, readMessage } from "./send.ts";
 
 /** The most channels one connector reads: each costs a request every round. */
 export const MAX_CHANNELS = 50;
@@ -29,6 +38,8 @@ const MAX_ITEMS = 500;
 const ENOUGH_MS = 15_000;
 /** Slack failing on one conversation this often: the others go on without it. */
 const MAX_TRIES = 3;
+/** How much of the message a reply answers is quoted to the owner. */
+const MAX_QUOTE = 300;
 const NAME_LASTS_MS = DAY * 1000;
 /** The owner left, or it is gone: nothing to report. */
 const NOT_THERE = new Set(["channel_not_found", "not_in_channel"]);
@@ -50,13 +61,16 @@ interface Scene {
   readonly scope: string;
 }
 
+interface Asking {
+  readonly signal: AbortSignal;
+  requests: number;
+}
+
 /** What one call has so far. */
-interface Work {
+interface Work extends Asking {
   readonly scene: Scene;
   readonly items: RawItem[];
   readonly started: number;
-  readonly signal: AbortSignal;
-  requests: number;
   /** Things finished. Without any, the call must not stop early, or it would never get on. */
   steps: number;
   at: Round;
@@ -66,13 +80,14 @@ interface Work {
  * Direct messages, group messages, and the selected channels, with their
  * threads. Slack has no list of changes, so each round asks every conversation
  * what is new, and looks at the last week again for new replies and edits.
- * Design: DECISIONS.md "Slack connector (M4-T03, part 2)".
+ * Design: DECISIONS.md "Slack connector (M4-T03, part 2)". Acts: "Slack
+ * messages (M4-T06, part 4)".
  */
 export class SlackConnector implements Connector {
   readonly id: string;
   readonly kind = "chat";
   readonly provider = "slack";
-  readonly capabilities = ["read"] as const;
+  readonly capabilities = ["read", "draft", "act"] as const;
   readonly #client: SlackClient;
   readonly #clock: Clock;
   readonly #channels: readonly string[];
@@ -103,7 +118,12 @@ export class SlackConnector implements Connector {
       return { status: "error", message };
     }
     const { missing } = await this.#conversations(signal);
+    const unable =
+      this.#client.writes && SLACK_WRITE_SCOPES.some((scope) => granted?.has(scope) === false);
     const problems = [
+      ...(unable
+        ? [`the Slack app may not send messages: it lacks ${SLACK_WRITE_SCOPES.join(", ")}`]
+        : []),
       ...(missing > 0
         ? [`${count(missing, "selected channel")} not found among those you are in`]
         : []),
@@ -111,6 +131,68 @@ export class SlackConnector implements Connector {
     ];
     if (problems.length === 0) return { status: "ok" };
     return { status: "degraded", message: problems.join("; ") };
+  }
+
+  /** Only reads from Slack: an id says nothing, so the owner is shown where the message goes. */
+  async draft(req: DraftRequest, signal: AbortSignal): Promise<Draft> {
+    const message = readMessage(req);
+    const destination = await this.#destination(message, signal);
+    return {
+      type: req.type,
+      target: req.target,
+      preview: messagePreview(message, destination),
+      params: { text: message.text },
+    };
+  }
+
+  /** Checks all of it again: the owner may have left the conversation, or changed the config. */
+  async act(req: ActRequest, _approval: Approval, signal: AbortSignal): Promise<ActResult> {
+    const message = readMessage(req);
+    const { chat, text, thread } = message;
+    await this.#destination(message, signal);
+    const posted = await this.#client.post(writes.message(chat, text, thread), signal);
+    return posted === null ? {} : { ref: `message:${posted.channel}:${posted.ts}` };
+  }
+
+  /** Refuses conversations this connector does not read, and answers to what is not there. */
+  async #destination(
+    { chat: id, thread }: MessageToSend,
+    signal: AbortSignal,
+  ): Promise<Destination> {
+    const { chats } = await this.#conversations(signal);
+    const chat = chats.find((c) => c.id === id);
+    if (chat === undefined) {
+      throw refuseRequest(
+        "nothing was sent: that conversation is not a direct one or a selected channel you are in",
+      );
+    }
+    const asking: Asking = { signal, requests: 0 };
+    const title = shortLine(await this.#title(chat, asking)) || chat.id;
+    const name = isDirect(chat) ? title : `#${title}`;
+    if (thread === undefined) return { name };
+
+    const page = await this.#get(endpoints.message(id, thread), asking).catch((err: unknown) => {
+      if (err instanceof SlackFailure && err.code === "thread_not_found") return null;
+      throw err;
+    });
+    const root = page?.items.find((m) => m.ts === thread);
+    if (root === undefined || isDeleted(root)) {
+      throw refuseRequest("nothing was sent: the message to answer is no longer there");
+    }
+    if (root.thread_ts !== undefined && root.thread_ts !== thread) {
+      throw refuseRequest("nothing was sent: answer the first message of a thread, not a reply");
+    }
+    const names = await this.#namesIn(root, asking);
+    const place: Place = { chat: id, name: "", direct: false, me: "", url: undefined };
+    const said = toItem(root, place, names)?.data as ChatMessageData | undefined;
+    const quote = shortLine(said?.text ?? "");
+    return {
+      name,
+      answers: {
+        from: said?.from?.name ?? "a message",
+        text: quote.length > MAX_QUOTE ? `${cutText(quote, MAX_QUOTE)}...` : quote,
+      },
+    };
   }
 
   async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {
@@ -292,8 +374,7 @@ export class SlackConnector implements Connector {
       return;
     }
     if (!isSpoken(message)) return;
-    const names = new Map<string, string>();
-    for (const id of peopleIn(message)) names.set(id, await this.#name(id, work));
+    const names = await this.#namesIn(message, work);
     const { identity } = work.scene;
     const place: Place = {
       chat: chat.id,
@@ -306,7 +387,13 @@ export class SlackConnector implements Connector {
     if (item !== null) work.items.push(item);
   }
 
-  async #title(chat: Conversation, work: Work): Promise<string> {
+  async #namesIn(message: Message, work: Asking): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    for (const id of peopleIn(message)) names.set(id, await this.#name(id, work));
+    return names;
+  }
+
+  async #title(chat: Conversation, work: Asking): Promise<string> {
     if (chat.is_im) return chat.user === undefined ? "" : this.#name(chat.user, work);
     // Slack names a group after its members: mpdm-ann--bob--cy-1
     const group = /^mpdm-(.+)-\d+$/.exec(chat.name)?.[1];
@@ -314,7 +401,7 @@ export class SlackConnector implements Connector {
   }
 
   /** A person's name, or the id when Slack does not give one. */
-  async #name(id: string, work: Work): Promise<string> {
+  async #name(id: string, work: Asking): Promise<string> {
     const known = this.#names.get(id);
     if (known && known.until > this.#clock.now()) return known.name;
     let name = "";
@@ -333,7 +420,7 @@ export class SlackConnector implements Connector {
     return name || id;
   }
 
-  #get<T>(endpoint: Endpoint<T>, work: Work): Promise<T> {
+  #get<T>(endpoint: Endpoint<T>, work: Asking): Promise<T> {
     work.requests++;
     return this.#client.get(endpoint, work.signal);
   }

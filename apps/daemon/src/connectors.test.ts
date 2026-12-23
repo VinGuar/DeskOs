@@ -806,6 +806,44 @@ describe("Slack", () => {
     expect(await say({ channels: undefined }, tokenOf("ANN"))).toMatch(/status: ok$/);
   });
 
+  it("sends only where the config turns messages on", async () => {
+    const on = { capabilities: ["read", "draft", "act"], act_types: ["message"] };
+    const slack = fakeSlack();
+    const { workspace, call } = await setup(
+      {
+        off: [entry],
+        half: [{ ...entry, capabilities: on.capabilities }],
+        on: [{ ...entry, ...on }],
+      },
+      { fetch: slack.fetch },
+    );
+    const sent: string[] = [];
+    for (const id of ["off", "half", "on"]) {
+      await call("PUT", `${id}/connectors/slack/token`, JSON.stringify({ token: tokenOf("ANN") }));
+      const w = workspace(id);
+      const draft = await w.connectors.draft("slack", {
+        type: "message",
+        target: "D01",
+        params: { text: "Hi" },
+      });
+      expect(draft.preview).toBe("Message in Slack to sam:\n\nHi");
+      const pending = await w.approvals.submit({
+        title: "Message",
+        summary: draft.preview,
+        action: w.connectors.actionSpec("slack", draft),
+        requested_by: { type: "user", id: "owner" },
+        source: "test",
+      });
+      const approval = await w.approve(pending.id);
+      const before = slack.calls.length;
+      await w.connectors.act(approval).catch(() => {});
+      sent.push(...slack.calls.slice(before).map((c) => `${id} ${c.method}`));
+    }
+    expect(sent.filter((c) => c.includes("chat."))).toEqual(["on chat.postMessage"]);
+    // Nothing is even looked up where sending is off.
+    expect(sent.every((c) => c.startsWith("on "))).toBe(true);
+  });
+
   it("goes by the clock it is given", async () => {
     const asked: string[] = [];
     const slack = fakeSlack();
@@ -849,6 +887,7 @@ describe("Slack", () => {
     [{ channels: "#plans" }, "channels: "],
     [{ channels: Array.from({ length: 51 }, (_, i) => `c${i}`) }, "channels: "],
     [{ kind: "email" }, 'kind must be "chat"'],
+    [{ act_types: ["mesage"] }, "act_types.0"],
     [{ token: "pasted-here" }, "token"],
   ])("refuses the entry %j", async (more, problem) => {
     const { call } = await setup({ side: [{ ...entry, ...more }] }, { fetch: fakeSlack().fetch });

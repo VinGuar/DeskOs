@@ -37,7 +37,12 @@ import {
   type SecretSlot,
 } from "@deskos/connector-oauth";
 import { PasteConnector } from "@deskos/connector-paste";
-import { MAX_CHANNELS, SlackClient, SlackConnector } from "@deskos/connector-slack";
+import {
+  MAX_CHANNELS,
+  SLACK_ACT_TYPES,
+  SlackClient,
+  SlackConnector,
+} from "@deskos/connector-slack";
 import {
   type Clock,
   CONNECTOR_ID_PATTERN,
@@ -214,6 +219,7 @@ const slackSchema = z
       .array(z.string().regex(/^#?[^\s#]{1,80}$/, "must be a channel's name or id, without spaces"))
       .max(MAX_CHANNELS)
       .default([]),
+    act_types: z.array(z.enum(SLACK_ACT_TYPES)).default([]),
   })
   .strict();
 
@@ -384,10 +390,11 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     return { connector, auth: "none", pastes: connector };
   };
   const slack: ConnectorFactory = (entry, ctx) => {
-    const { id, channels } = slackSchema.parse(entry);
+    const { id, channels, capabilities, act_types } = slackSchema.parse(entry);
     const client = new SlackClient({
       // A pasted token has no replacement: a refused one comes again, and that ends it.
       token: () => ctx.secret("token").get(),
+      writes: capabilities.includes("act") && act_types.length > 0,
       ...online(ctx),
     });
     return { connector: new SlackConnector({ id, channels, client, ...timed(ctx) }) };

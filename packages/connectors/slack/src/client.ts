@@ -1,6 +1,6 @@
 import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
 import { z } from "zod";
-import type { Endpoint } from "./endpoints.ts";
+import type { Endpoint, Write } from "./endpoints.ts";
 
 /** The only address a token is ever sent to. */
 const SLACK_API = "https://slack.com/api/";
@@ -17,6 +17,8 @@ const TOKEN_ERRORS = new Set([
 ]);
 /** Bot, app, workflow, and refresh tokens: none of them reads as the owner. */
 const OTHER_TOKEN = /^(?:xoxe\.)?(?:xoxb|xapp|xwfp|xoxe)-/;
+/** With these Slack does not rule out that it was done. */
+const UNSURE_ERRORS = new Set(["fatal_error", "internal_error", "service_unavailable"]);
 const LIMIT_ERRORS = new Set(["ratelimited", "rate_limited"]);
 
 export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -29,6 +31,8 @@ export interface SlackClientOptions {
   token: (opts: { refused?: string }) => Promise<string | null>;
   fetch?: HttpFetch;
   clock?: Clock;
+  /** Lets `post` send. Off by default: the client can then only read, whoever asks. */
+  writes?: boolean;
 }
 
 /** A failed call. Messages never quote the response body, which is untrusted. */
@@ -41,39 +45,44 @@ export class SlackFailure extends ConnectorFailure {
   constructor(
     status: "unauthorized" | "rate_limited" | "error",
     message: string,
-    opts: { httpStatus?: number; code?: string | null; retryAfterMs?: number } = {},
+    opts: {
+      httpStatus?: number;
+      code?: string | null;
+      retryAfterMs?: number;
+      uncertain?: boolean;
+    } = {},
   ) {
-    super(
-      status,
-      message,
-      opts.retryAfterMs === undefined ? {} : { retryAfterMs: opts.retryAfterMs },
-    );
+    const { httpStatus: _, code: __, ...rest } = opts;
+    super(status, message, rest);
     this.name = "SlackFailure";
     this.httpStatus = opts.httpStatus ?? null;
     this.code = opts.code ?? null;
   }
 }
 
+type Call = Endpoint<unknown> | Write<unknown>;
+
+interface Refusal {
+  readonly ok: false;
+  readonly httpStatus: number;
+  readonly code: string | null;
+  readonly retryAfter: string | null;
+}
 /** One answer of Slack's: what it says, or the word for why not. */
-type Answer =
-  | { readonly ok: true; readonly body: unknown }
-  | {
-      readonly ok: false;
-      readonly httpStatus: number;
-      readonly code: string | null;
-      readonly retryAfter: string | null;
-    };
+type Answer = { readonly ok: true; readonly body: unknown } | Refusal;
 
 /**
- * Read-only client for Slack's Web API: it can only send GET, only to
- * slack.com, and follows no redirects. A refused token is replaced once.
- * Nothing else is retried: failures say how long to wait and the sync engine
- * decides.
+ * Client for Slack's Web API. It can only send GET, unless it was made with
+ * `writes`, only to slack.com, and follows no redirects. When reading, a
+ * refused token is replaced once. Nothing else is retried: failures say how
+ * long to wait and the sync engine decides.
  */
 export class SlackClient {
   readonly #token: SlackClientOptions["token"];
   readonly #fetch: HttpFetch;
   readonly #clock: Clock;
+  /** Whether `post` sends anything. */
+  readonly writes: boolean;
   /** Slack counts each method on its own, so one that is limited does not hold up the others. */
   readonly #limitedUntil = new Map<string, number>();
   #granted: ReadonlySet<string> | null = null;
@@ -82,6 +91,7 @@ export class SlackClient {
     this.#token = opts.token;
     this.#fetch = opts.fetch ?? ((url, init) => fetch(url, init));
     this.#clock = opts.clock ?? systemClock;
+    this.writes = opts.writes ?? false;
   }
 
   /** The permissions Slack named with its last good answer. Null when it named none. */
@@ -90,11 +100,7 @@ export class SlackClient {
   }
 
   async get<T>(endpoint: Endpoint<T>, signal: AbortSignal): Promise<T> {
-    signal.throwIfAborted();
-    const wait = (this.#limitedUntil.get(endpoint.method) ?? 0) - this.#clock.now();
-    if (wait > 0) throw rateLimited(endpoint, wait);
-    const token = await this.#token({});
-    if (token === null) throw new SlackFailure("unauthorized", "not connected to Slack");
+    const token = await this.#ready(endpoint, signal);
     let answer = await this.#ask(endpoint, token, signal);
     if (!answer.ok && isRefusal(answer)) {
       const other = await this.#token({ refused: token });
@@ -104,7 +110,38 @@ export class SlackClient {
     return parseBody(endpoint, answer.body);
   }
 
-  async #ask(endpoint: Endpoint<unknown>, token: string, signal: AbortSignal): Promise<Answer> {
+  /**
+   * Sends one write, once: never again after a failure. Null when Slack did it
+   * but its answer cannot be read. Only `Connector.act` may call this, with
+   * what the owner approved.
+   */
+  async post<T>(write: Write<T>, signal: AbortSignal): Promise<T | null> {
+    if (!this.writes) {
+      throw new SlackFailure("error", "writing to Slack is turned off for this connector");
+    }
+    const token = await this.#ready(write, signal);
+    let answer: Answer;
+    try {
+      answer = await this.#ask(write, token, signal);
+    } catch (err) {
+      // An unusable token is found before anything is sent. All else can come after it.
+      throw err instanceof SlackFailure && err.status === "error" ? unsure(err) : err;
+    }
+    if (answer.ok) return write.schema.safeParse(answer.body).data ?? null;
+    const failure = this.#failure(answer, write);
+    throw maybeDone(answer) ? unsure(failure) : failure;
+  }
+
+  async #ready(call: Call, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
+    const wait = (this.#limitedUntil.get(call.method) ?? 0) - this.#clock.now();
+    if (wait > 0) throw rateLimited(call, wait);
+    const token = await this.#token({});
+    if (token === null) throw new SlackFailure("unauthorized", "not connected to Slack");
+    return token;
+  }
+
+  async #ask(call: Call, token: string, signal: AbortSignal): Promise<Answer> {
     // Checked here because fetch would quote the whole header in its error.
     if (!/^[\x21-\x7e]+$/.test(token)) {
       throw new SlackFailure("unauthorized", "the Slack token has characters no token can have");
@@ -115,22 +152,26 @@ export class SlackClient {
         "this is not a user token: use the one that starts with xoxp-",
       );
     }
-    const search = new URLSearchParams(endpoint.query).toString();
+    const headers = {
+      accept: "application/json",
+      authorization: `Bearer ${token}`,
+      "user-agent": "DeskOS",
+    };
+    const search = "body" in call ? "" : new URLSearchParams(call.query).toString();
+    const url = `${SLACK_API}${call.method}${search === "" ? "" : `?${search}`}`;
     let res: Response;
     try {
-      res = await this.#fetch(
-        `${SLACK_API}${endpoint.method}${search === "" ? "" : `?${search}`}`,
-        {
-          method: "GET",
-          headers: {
-            accept: "application/json",
-            authorization: `Bearer ${token}`,
-            "user-agent": "DeskOS",
-          },
-          redirect: "manual",
-          signal,
-        },
-      );
+      res = await this.#fetch(url, {
+        ...("body" in call
+          ? {
+              method: "POST",
+              headers: { ...headers, "content-type": "application/json; charset=utf-8" },
+              body: JSON.stringify(call.body),
+            }
+          : { method: "GET", headers }),
+        redirect: "manual",
+        signal,
+      });
     } catch (err) {
       throw networkFailure(err, signal);
     }
@@ -144,7 +185,7 @@ export class SlackClient {
     );
     const body = parseJson(text);
     const said = z.object({ ok: z.boolean(), error: z.unknown().optional() }).safeParse(body);
-    if (good && !said.success) throw unreadable(endpoint, "ok");
+    if (good && !said.success) throw unreadable(call, "ok");
     if (good && said.data?.ok) {
       this.#granted = readScopes(res.headers.get("x-oauth-scopes"));
       return { ok: true, body };
@@ -157,7 +198,7 @@ export class SlackClient {
     };
   }
 
-  #failure(answer: Extract<Answer, { ok: false }>, endpoint: Endpoint<unknown>): SlackFailure {
+  #failure(answer: Refusal, endpoint: Call): SlackFailure {
     const { httpStatus, code } = answer;
     const about = { httpStatus, code };
     if (isRefusal(answer)) {
@@ -187,8 +228,24 @@ function isRefusal(answer: { httpStatus: number; code: string | null }): boolean
   return answer.httpStatus === 401 || (answer.code !== null && TOKEN_ERRORS.has(answer.code));
 }
 
+/** Whether a refused write may have been done: Slack broke off, or gave no reason. */
+function maybeDone({ httpStatus, code }: Refusal): boolean {
+  if (code === null) return httpStatus >= 500 || httpStatus < 300;
+  return httpStatus >= 500 || UNSURE_ERRORS.has(code);
+}
+
+/** The message may be there before things went wrong. Sending it again could do it twice. */
+function unsure(failure: SlackFailure): SlackFailure {
+  const { message, httpStatus, code } = failure;
+  return new SlackFailure(
+    "error",
+    `${message}. It may have been sent anyway: look in Slack before trying again`,
+    { uncertain: true, code, ...(httpStatus === null ? {} : { httpStatus }) },
+  );
+}
+
 function rateLimited(
-  endpoint: Endpoint<unknown>,
+  endpoint: Call,
   retryAfterMs: number,
   about: { httpStatus?: number; code?: string | null } = {},
 ): SlackFailure {
@@ -217,7 +274,7 @@ function parseBody<T>(endpoint: Endpoint<T>, body: unknown): T {
   throw unreadable(endpoint, [...new Set(paths)].slice(0, 3).join(", "));
 }
 
-function unreadable(endpoint: Endpoint<unknown>, where: string): SlackFailure {
+function unreadable(endpoint: Call, where: string): SlackFailure {
   return new SlackFailure(
     "error",
     `Slack sent an answer DeskOS cannot read for ${endpoint.method}: ${where}`,

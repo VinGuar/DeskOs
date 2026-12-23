@@ -22,6 +22,8 @@ export class FakeSlack {
   perPage = 200;
   /** Every request: the method and its query. */
   readonly calls: { method: string; query: Record<string, string> }[] = [];
+  /** What was sent, word for word. */
+  readonly posts: Json[] = [];
   /** Answers instead of the data, by method. Undefined: answer as usual. */
   readonly refuse = new Map<string, (query: URLSearchParams) => Response | undefined>();
 
@@ -40,13 +42,19 @@ export class FakeSlack {
     );
   }
 
-  readonly fetch: HttpFetch = async (href) => {
+  readonly fetch: HttpFetch = async (href, init) => {
     const url = new URL(href);
     const q = url.searchParams;
     const method = url.pathname.replace("/api/", "");
     this.calls.push({ method, query: Object.fromEntries(q) });
     const refused = this.refuse.get(method)?.(q);
     if (refused) return refused;
+    if (init.method === "POST") {
+      if (method !== "chat.postMessage") return failed("unknown_method");
+      const post = JSON.parse(String(init.body)) as Json;
+      this.posts.push(post);
+      return Response.json({ ok: true, channel: post.channel, ts: "1700009999.000100" });
+    }
     if (method === "auth.test") {
       const url = "https://acme.slack.com/";
       const headers = this.scopes === null ? {} : { "x-oauth-scopes": this.scopes };

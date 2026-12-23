@@ -123,3 +123,7 @@ export const conversationPageSchema = z
 export const messagePageSchema = z
   .object({ messages: z.array(messageSchema), response_metadata: nextCursor })
   .transform((r): Page<Message> => ({ items: r.messages, next: r.response_metadata }));
+
+/** What Slack says about a message it took. */
+export const postedSchema = z.object({ channel: conversationId, ts: slackTime });
+export type Posted = z.output<typeof postedSchema>;

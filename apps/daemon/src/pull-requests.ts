@@ -1,4 +1,4 @@
-import { HIDDEN, MAX_TEXT_CHARS, MAX_TITLE_CHARS, OPEN_PULL } from "@deskos/connector-github";
+import { MAX_TEXT_CHARS, MAX_TITLE_CHARS, OPEN_PULL } from "@deskos/connector-github";
 import {
   type AuditActor,
   type Clock,
@@ -7,6 +7,7 @@ import {
   type ConnectorRequestsOptions,
   type DeliveryMode,
   type EventBus,
+  HIDDEN_CHARACTERS,
   type Job,
   type JobRepository,
   jobStateTopic,
@@ -232,7 +233,7 @@ export class JobPullRequests {
  */
 export function pullText(job: Pick<Job, "title" | "last_run">): { title: string; text: string } {
   const clean = (text: string) =>
-    redactSecrets(text.replace(new RegExp(HIDDEN, "gu"), "")).text.trim();
+    redactSecrets(text.replace(new RegExp(HIDDEN_CHARACTERS, "gu"), "")).text.trim();
   return {
     title: cut(clean(job.title).replace(/\s+/g, " "), MAX_TITLE_CHARS),
     text: cut(clean(job.last_run?.result ?? ""), MAX_TEXT_CHARS),

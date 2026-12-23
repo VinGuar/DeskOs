@@ -8,17 +8,27 @@ import {
   type Message,
   messagePageSchema,
   type Page,
+  type Posted,
+  postedSchema,
   slackTime,
   type User,
   userId,
   userSchema,
 } from "./schemas.ts";
 
-/** One GET: which method, and what comes back. Nothing here can write. */
+/** One GET: which method, and what comes back. For writing, see `Write`. */
 export interface Endpoint<T> {
   readonly method: string;
   readonly query: Readonly<Record<string, string>>;
   /** The permissions it takes, for the message when one is missing. */
+  readonly scopes: readonly string[];
+  readonly schema: z.ZodType<T>;
+}
+
+/** One POST: what is sent where. Only a client made with `writes` takes it. */
+export interface Write<T> {
+  readonly method: string;
+  readonly body: Readonly<Record<string, unknown>>;
   readonly scopes: readonly string[];
   readonly schema: z.ZodType<T>;
 }
@@ -29,10 +39,13 @@ const LIST_SCOPES = ["channels:read", "groups:read", "im:read", "mpim:read"];
 const READ_SCOPES = ["channels:history", "groups:history", "im:history", "mpim:history"];
 const PEOPLE_SCOPES = ["users:read"];
 
+/** What sending takes on top. Asked for only when the config turns it on. */
+export const SLACK_WRITE_SCOPES: readonly string[] = ["chat:write"];
+
 /** Everything the endpoints below need. No search, no email addresses, nothing that writes. */
 export const SLACK_SCOPES: readonly string[] = [...LIST_SCOPES, ...READ_SCOPES, ...PEOPLE_SCOPES];
 
-/** Everything DeskOS asks Slack for. */
+/** Everything DeskOS reads from Slack. */
 export const endpoints = {
   /** Who the token belongs to. */
   identity: (): Endpoint<Identity> => ({
@@ -92,6 +105,18 @@ export const endpoints = {
     schema: messagePageSchema,
   }),
 
+  /** One message that is in no thread or began one, as the first of its thread. */
+  message: (conversation: string, ts: string): Endpoint<Page<Message>> => ({
+    method: "conversations.replies",
+    query: {
+      channel: valid(conversationId, conversation, "conversation id"),
+      ts: valid(slackTime, ts, "message time"),
+      limit: "1",
+    },
+    scopes: READ_SCOPES,
+    schema: messagePageSchema,
+  }),
+
   user: (id: string): Endpoint<User> => ({
     method: "users.info",
     query: { user: valid(userId, id, "user id") },
@@ -99,6 +124,31 @@ export const endpoints = {
     schema: z.object({ user: userSchema }).transform((r) => r.user),
   }),
 };
+
+/** Everything DeskOS can send to Slack. */
+export const writes = {
+  /**
+   * A message as the owner, or a reply in the thread `thread` began. The text
+   * is shown as it is: it cannot notify anyone or hide where a link leads, and
+   * Slack adds no previews of links.
+   */
+  message: (conversation: string, text: string, thread?: string): Write<Posted> => ({
+    method: "chat.postMessage",
+    body: {
+      channel: valid(conversationId, conversation, "conversation id"),
+      text: escapeText(text),
+      ...(thread === undefined ? {} : { thread_ts: valid(slackTime, thread, "message time") }),
+      unfurl_links: false,
+      unfurl_media: false,
+    },
+    scopes: SLACK_WRITE_SCOPES,
+    schema: postedSchema,
+  }),
+};
+
+/** Slack reads commands and links from `<...>`, so these three are written another way. */
+export const escapeText = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 function valid(schema: z.ZodType<string>, value: string, what: string): string {
   if (!schema.safeParse(value).success) {
