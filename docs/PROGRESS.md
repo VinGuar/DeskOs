@@ -1,13 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 18)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 19)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done in the daemon, its UI left; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; next is T03, Slack). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1934 passed and 37 skipped locally on Windows (overnight pass 18; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1948 passed and 37 skipped locally on Windows (overnight pass 19; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Paste-in for email and chat (M4-T02 part 5b-3a): `packages/connectors/paste/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). API only, no UI yet.
+- Paste-in for email and chat (M4-T02 part 5b-3a): `packages/connectors/paste/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). UI (part 5b-3b): `packages/ui-core/src/shell/pastes.test.tsx`, Playwright `apps/web/e2e/pastes.spec.ts`; screenshots in light and dark checked.
 - Mail from an import folder (M4-T02 parts 5b-1 and 5b-2): `packages/connectors/mail/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md), on hand-written files in real temp folders. No real export tried.
 - Documents from a local folder (M4-T02 part 5a): `packages/connectors/folder/src/connector.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md), on real temp folders. By hand: only the listing, on this repository in OneDrive. Files kept only in the cloud not tried.
 - Reading Google Docs and Slides (M4-T02 part 4): `packages/connectors/google/src/drive.test.ts` and `apps/daemon/src/sign-ins.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
@@ -115,6 +115,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 19
+- Did: M4-T02 part 5b-3b (`163bb64`): the Pastes view (paste, list, delete with confirm), client methods for connectors and pastes, a palette command, RUNBOOK steps. M4-T02 flipped to done.
+- Verified by: lint, typecheck, boundary, em dash, and secret checks, `pnpm test:coverage` (1948 passed, 37 skipped, floors met), Playwright 23/23 (run as two halves). CI run 51304329244 on `163bb64`: green on all six jobs including macOS. Run 51302620478 on `f22332f` went green on all six, so 5b-3a is proven on macOS.
+- Left off at: M4-T03, Slack.
+- Decisions: DECISIONS.md "The UI for pasting (M4-T02, part 5b-3b)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 18
 - Did: M4-T02 part 5b-3a (`dbfcb5c`): a connector for pasted email and chat (provider `paste`), with config, daemon routes to add, list, and delete, audit without content, and RUNBOOK steps. Part 5b-3 is split; the UI is 5b-3b.
