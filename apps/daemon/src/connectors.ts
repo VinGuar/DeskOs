@@ -6,7 +6,13 @@ import {
   type HttpFetch,
   MAX_REPOSITORIES,
 } from "@deskos/connector-github";
-import { CALENDAR_SCOPES, GoogleCalendarConnector, GoogleClient } from "@deskos/connector-google";
+import {
+  CALENDAR_SCOPES,
+  GMAIL_SCOPES,
+  GmailConnector,
+  GoogleCalendarConnector,
+  GoogleClient,
+} from "@deskos/connector-google";
 import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics";
 import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
 import {
@@ -79,9 +85,19 @@ const githubSchema = z
 /** The number is the Google Cloud project's. */
 const GOOGLE_CLIENT_ID = /^(\d+)(?:-[a-z0-9_]+)?\.apps\.googleusercontent\.com$/;
 
+/**
+ * Google's services by `kind`. Each is a connector with a sign-in of its own,
+ * so it holds only the scopes it needs.
+ */
+const GOOGLE_SERVICES = {
+  calendar: { scopes: CALENDAR_SCOPES, Service: GoogleCalendarConnector },
+  email: { scopes: GMAIL_SCOPES, Service: GmailConnector },
+} as const;
+
 const googleSchema = z
   .object({
     ...commonSchema.shape,
+    kind: z.enum(["calendar", "email"], 'must be "calendar" or "email" for provider google'),
     client_id: z
       .string()
       .max(200)
@@ -139,7 +155,8 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     return { connector: new GitHubConnector({ id, repositories, client, ...clock }) };
   };
   const google: ConnectorFactory = (entry, ctx) => {
-    const { id, client_id } = googleSchema.parse(entry);
+    const { id, kind, client_id } = googleSchema.parse(entry);
+    const { scopes, Service } = GOOGLE_SERVICES[kind];
     const clock = ctx.clock ? { clock: ctx.clock } : {};
     const shared = {
       ...clock,
@@ -153,11 +170,10 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
       clientSecret: () => clientSecret.get(),
       ...shared,
     });
-    const scopes = CALENDAR_SCOPES;
     const session = new OAuthSession({ client, scopes, slot: stored, ...shared });
     const api = new GoogleClient({ token: (o) => session.token(o), ...shared });
     return {
-      connector: new GoogleCalendarConnector({ id, client: api, ...clock }),
+      connector: new Service({ id, client: api, ...clock }),
       signIn: {
         client,
         scopes,

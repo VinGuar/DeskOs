@@ -596,6 +596,13 @@
 - `GoogleClient` now sends to two fixed addresses, named per endpoint. `dailyLimitExceeded` counts as a rate limit.
 - No new outside dependencies. Nothing tried against Google yet.
 
+## 2026-12-23: Gmail in the daemon (M4-T02, part 3b)
+- Decision: provider `google` has one connector per service, picked by `kind`: `calendar` or `email`. Same settings (`client_id`), but each has its own sign-in and only its own scopes. Any other kind turns that connector off with a message naming the two.
+- Alternative: providers `google-calendar` and `gmail`; rejected, `kind` already says it and existing configs would break.
+- The client secret is stored per connector, so the second Google connector asks for it again. Alternative: share it between connectors of one client id; left out, it would need its own rules for who deletes it. The RUNBOOK says to keep it.
+- Signing one out leaves the other signed in: they share a Cloud project, so nothing is revoked at Google (rule from part 1b).
+- No new dependencies. Nothing tried against Google yet.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

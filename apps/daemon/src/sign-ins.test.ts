@@ -20,17 +20,18 @@ const SECRET = ["fake", "client", "value"].join("-");
 
 const clientId = (project: number, name = "abc") => `${project}-${name}.apps.googleusercontent.com`;
 const gcal = { id: "gcal", kind: "calendar", provider: "google", client_id: clientId(1) };
+const gmail = { id: "gmail", kind: "email", provider: "google", client_id: clientId(1) };
 const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
 
-/** Google's sign-in and calendar, as far as DeskOS uses them. */
+/** Google's sign-in, calendar, and mail, as far as DeskOS uses them. */
 function fakeGoogle() {
   const google = {
     calls: [] as string[],
     /** What the token endpoint wants. Null: a client without a secret. */
     secret: null as string | null,
     revokeStatus: 200,
-    /** Access tokens the calendar accepts. */
-    live: new Set<string>(),
+    /** Access tokens that work, and the scopes each one has. */
+    live: new Map<string, string>(),
     /** The token endpoint never answers, until the caller gives up. */
     hang: false,
     issued: [] as string[],
@@ -68,9 +69,11 @@ function fakeGoogle() {
         if (!refresh && (!grant || grant.challenge !== hash.digest("base64url"))) {
           return Response.json({ error: "invalid_grant" }, { status: 400 });
         }
+        const scope = grant?.scope ?? scopes.get(form.get("refresh_token") ?? "") ?? "";
         const access = `access-${google.issued.length + 1}`;
+        if (grant) scopes.set(`refresh-of-${access}`, scope);
         google.issued.push(access);
-        google.live.add(access);
+        google.live.set(access, scope);
         return Response.json({
           access_token: access,
           token_type: "Bearer",
@@ -79,11 +82,18 @@ function fakeGoogle() {
         });
       }
       const token = new Headers(init.headers).get("authorization")?.replace("Bearer ", "") ?? "";
-      if (!google.live.has(token)) return Response.json({}, { status: 401 });
-      return Response.json({ id: "me@example.com" });
+      const allowed = google.live.get(token);
+      if (allowed === undefined) return Response.json({}, { status: 401 });
+      const mail = url.host === "gmail.googleapis.com";
+      if (!allowed.includes(mail ? "/gmail." : "/calendar.")) {
+        return Response.json({}, { status: 403 });
+      }
+      return Response.json(mail ? { historyId: "1000" } : { id: "me@example.com" });
     }) as HttpFetch,
   };
   const codes = new Map<string, { challenge: string | null; scope: string }>();
+  /** By refresh token. */
+  const scopes = new Map<string, string>();
   return google;
 }
 
@@ -217,6 +227,31 @@ describe("signing a connector in", () => {
     expect(health?.status).toBe("ok");
   });
 
+  it("signs calendar and mail in separately, each with its own scopes", async () => {
+    const { google, start, ended, signedIn, call, names, daemon } = await setup({
+      side: [gcal, gmail],
+    });
+    await signedIn();
+    const mail = "side/connectors/gmail";
+    expect((await call("POST", `${mail}/check`)).json.connector.health).toEqual(
+      expect.objectContaining({ status: "unauthorized", message: "not signed in to Google" }),
+    );
+    const { url } = await start(mail);
+    expect(new URL(url).searchParams.get("scope")).toBe(
+      "https://www.googleapis.com/auth/gmail.readonly",
+    );
+    await google.approve(url);
+    expect(await ended(mail)).toMatchObject({
+      sign_in: { state: "done" },
+      connector: { health: { status: "ok" }, effective: ["read"] },
+    });
+    expect(google.calls.at(-1)).toBe("gmail.googleapis.com/gmail/v1/users/me/profile");
+    expect(await names()).toEqual(["connector/gcal/oauth", "connector/gmail/oauth"]);
+    // Neither sign-in took the place of the other.
+    const health = await daemon.workspace("side")?.connectors.checkHealth("gcal");
+    expect(health?.status).toBe("ok");
+  });
+
   it("starting again ends the one before", async () => {
     const { google, start, ended, call } = await setup({ side: [gcal] });
     const first = await start();
@@ -291,7 +326,7 @@ describe("signing a connector in", () => {
     ["a client id that is something else", { client_id: "abc" }, /client_id: must look like/],
     ["no client id", { client_id: undefined }, /client_id/],
     ["a client secret in the config", { client_secret: SECRET }, /client_secret/],
-    ["a kind that is not built yet", { kind: "email" }, /kind must be "calendar"/],
+    ["a kind that is not built yet", { kind: "docs" }, /^kind: must be "calendar" or "email"/],
   ])("%s turns the connector off", async (_name, change, message) => {
     const { call } = await setup({ side: [{ ...gcal, ...change }] });
     const { text, json } = await call("GET", "side/connectors");
@@ -333,6 +368,18 @@ describe("signing out", () => {
     expect(revoked(google.calls)).toBe(0);
     expect(await names()).toEqual([]);
     const health = await daemon.workspace("other")?.connectors.checkHealth("gcal");
+    expect(health?.status).toBe("ok");
+  });
+
+  it("keeps mail going when the calendar on the same client id is signed out", async () => {
+    const { google, call, signedIn, names, daemon } = await setup({ side: [gcal, gmail] });
+    await signedIn();
+    await signedIn("side/connectors/gmail");
+    const { detail } = (await call("DELETE", "side/connectors/gcal/sign-in")).json;
+    expect(detail).toMatch(/another connector uses the same Google project/);
+    expect(revoked(google.calls)).toBe(0);
+    expect(await names()).toEqual(["connector/gmail/oauth"]);
+    const health = await daemon.workspace("side")?.connectors.checkHealth("gmail");
     expect(health?.status).toBe("ok");
   });
 
