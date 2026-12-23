@@ -8,6 +8,7 @@ export {
   type MailPart,
   type MailPerson,
   type MailSource,
+  mailPeople,
   readContent,
   sourceId,
 } from "./message.ts";

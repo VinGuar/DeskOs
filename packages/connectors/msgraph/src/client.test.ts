@@ -27,7 +27,7 @@ function setup(answers: (Response | Error)[], tokens: (string | null)[] = ["t1",
     return (opts.refused === undefined ? tokens[0] : tokens[1]) ?? null;
   };
   const client = new GraphClient({ token, fetch, clock });
-  const get = () => client.get(endpoints.inbox(), signal());
+  const get = () => client.get(endpoints.mailFolder("inbox"), signal());
   return { clock, sent, asked, client, get };
 }
 
@@ -145,7 +145,7 @@ describe("GraphClient", () => {
     const { get, client, sent } = setup([down]);
     await expect(get()).rejects.toThrow(/^could not reach Microsoft \(ENOTFOUND\)$/);
     const stop = AbortSignal.abort(new Error("stopped"));
-    await expect(client.get(endpoints.inbox(), stop)).rejects.toThrow("stopped");
+    await expect(client.get(endpoints.mailFolder("inbox"), stop)).rejects.toThrow("stopped");
     expect(sent).toHaveLength(1);
   });
 });
@@ -163,8 +163,6 @@ describe("messages", () => {
             "@odata.etag": "ignored",
             id: "m1",
             subject: null,
-            from: { emailAddress: { name: "Dana", address: "dana@example.com" } },
-            body: { contentType: "text", content: "Hello" },
           },
         ],
       }),
@@ -174,37 +172,19 @@ describe("messages", () => {
       }),
     ]);
     const first = await client.get(endpoints.messages("in/box", since), signal());
-    expect(first).toEqual({
-      next: link("two"),
-      items: [
-        {
-          id: "m1",
-          subject: null,
-          from: { emailAddress: { name: "Dana", address: "dana@example.com" } },
-          body: { contentType: "text", content: "Hello" },
-        },
-      ],
-    });
+    expect(first).toEqual({ next: link("two"), items: [{ id: "m1" }] });
     const second = await client.get(endpoints.moreMessages(first.next ?? ""), signal());
-    expect(second).toEqual({
-      delta: link("done"),
-      items: [{ id: "m0", "@removed": { reason: "deleted" } }],
-    });
+    expect(second).toEqual({ delta: link("done"), items: [{ id: "m0" }] });
 
     const url = new URL(sent[0]?.url ?? "");
     expect(url.pathname).toBe("/v1.0/me/mailFolders/in%2Fbox/messages/delta");
     expect(url.searchParams.get("$filter")).toBe("receivedDateTime ge 2026-12-01T00:00:00.000Z");
     expect(url.searchParams.get("$orderby")).toBe("receivedDateTime desc");
-    const fields = url.searchParams.get("$select")?.split(",");
-    expect(fields).toContain("body");
-    expect(fields).not.toContain("id");
-    expect(fields).not.toContain("@removed");
+    expect(url.searchParams.get("$select")).toBe("subject,receivedDateTime,isRead,isDraft");
     // Page links are used as they came. The wishes are not in them.
     expect(sent[1]?.url).toBe(link("two"));
     for (const { headers } of sent) {
-      expect(headers.get("prefer")).toBe(
-        'IdType="ImmutableId", odata.maxpagesize=50, outlook.body-content-type="text"',
-      );
+      expect(headers.get("prefer")).toBe('IdType="ImmutableId", odata.maxpagesize=50');
     }
   });
 

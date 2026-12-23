@@ -49,34 +49,43 @@ const personSchema = z
   .nullish();
 const peopleSchema = z.array(personSchema).nullish();
 
+/** At most what fits in an item's source id. */
+const id = z.string().min(1).max(500);
+
 /**
- * A message as a delta query gives it. After the first round it may hold only
- * what changed, and a removed one holds only its id and `@removed`.
+ * What a delta query says about a message is used only as "look at this one":
+ * a change may hold just some fields, and `@removed` also means moved.
  */
-const messageSchema = z.object({
-  id: z.string().min(1).max(1024),
-  /** Deleted, or moved to another folder: Graph says "deleted" for both. */
-  "@removed": z.object({ reason: text }).optional(),
+export const messagePageSchema = deltaPage(z.object({ id }));
+
+/** A message read by itself. */
+export const messageSchema = z.object({
+  id,
+  parentFolderId: text,
   conversationId: text,
   internetMessageId: text,
+  /** Only for received mail, and only when asked for by name. */
+  internetMessageHeaders: z.array(z.object({ name: text, value: text })).nullish(),
   subject: text,
   from: personSchema,
   toRecipients: peopleSchema,
   ccRecipients: peopleSchema,
   replyTo: peopleSchema,
   receivedDateTime: text,
-  sentDateTime: text,
   isDraft: z.boolean().nullish(),
   isRead: z.boolean().nullish(),
+  /** False when there are only pictures inside the text. */
   hasAttachments: z.boolean().nullish(),
   bodyPreview: text,
   body: z.object({ contentType: text, content: text }).nullish(),
-  webLink: text,
 });
 export type GraphMessage = z.output<typeof messageSchema>;
-/** What to ask for: Graph sends the id anyway, and `@removed` is no property. */
-export const MESSAGE_FIELDS = Object.keys(messageSchema.shape).filter(
-  (name) => name !== "id" && !name.startsWith("@"),
-);
+export type GraphPerson = z.output<typeof personSchema>;
+export const MESSAGE_FIELDS = Object.keys(messageSchema.shape);
 
-export const messagePageSchema = deltaPage(messageSchema);
+const attachmentSchema = z.object({ name: text, contentType: text, size: z.number().nullish() });
+export type GraphAttachment = z.output<typeof attachmentSchema>;
+export const ATTACHMENT_FIELDS = Object.keys(attachmentSchema.shape);
+export const attachmentsSchema = z
+  .object({ value: z.array(attachmentSchema) })
+  .transform((page) => page.value);

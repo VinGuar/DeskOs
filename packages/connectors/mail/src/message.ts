@@ -48,7 +48,10 @@ export interface MailContent {
 export interface MailMessage extends MailContent {
   readonly id: string;
   readonly thread_id?: string;
-  /** Gmail's label ids: `INBOX`, `UNREAD`, `SENT`, `CATEGORY_PROMOTIONS`, or `Label_...` for the owner's own. */
+  /**
+   * Gmail's label ids: `INBOX`, `UNREAD`, `SENT`, `CATEGORY_PROMOTIONS`, or
+   * `Label_...` for the owner's own. Outlook mail gets the first three.
+   */
   readonly labels: readonly string[];
   /** From a file or a paste, not from a mail service: nothing vouches for its sender or its date. */
   readonly manual_source?: true;
@@ -155,20 +158,14 @@ export function readPeople(
   value: string,
   decode: (text: string) => string = (text) => text,
 ): { list: MailPerson[]; more: boolean } {
-  const list: MailPerson[] = [];
+  const found: { email: string; name: string }[] = [];
   let name = "";
   let address: string | null = null;
   let quoted = false;
   let comment = 0;
   let inside = false;
-  let more = value.length > MAX_ADDRESSES;
   const end = () => {
-    const email = line(address ?? name);
-    if (/^[^\s@]+@[^\s@]+$/.test(email) && email.length <= 320) {
-      const known = address === null ? "" : short(decode(name));
-      if (list.length < MAX_PEOPLE) list.push({ email, ...(known === "" ? {} : { name: known }) });
-      else more = true;
-    }
+    found.push({ email: address ?? name, name: address === null ? "" : decode(name) });
     name = "";
     address = null;
     inside = false;
@@ -199,5 +196,22 @@ export function readPeople(
     else name += c;
   }
   end();
-  return { list, more };
+  const { list, more } = mailPeople(found);
+  return { list, more: more || value.length > MAX_ADDRESSES };
+}
+
+/** People a service hands out one by one. Entries without a usable address are dropped. */
+export function mailPeople(found: Iterable<{ email: string; name: string }>): {
+  list: MailPerson[];
+  more: boolean;
+} {
+  const list: MailPerson[] = [];
+  for (const person of found) {
+    const email = line(cut(person.email, MAX_ADDRESSES));
+    if (!/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 320) continue;
+    if (list.length >= MAX_PEOPLE) return { list, more: true };
+    const name = short(person.name);
+    list.push({ email, ...(name === "" ? {} : { name }) });
+  }
+  return { list, more: false };
 }
