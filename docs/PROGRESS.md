@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 12)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 13)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, then docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs readable but not configurable yet; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1819 passed and 36 skipped locally on Windows (overnight pass 12; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1834 passed and 36 skipped locally on Windows (overnight pass 13; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Reading Google Docs and Slides (M4-T02 part 4a): `packages/connectors/google/src/drive.test.ts` (see TESTING.md). Against a scripted Drive, not the real Google, and not in the daemon yet.
 - Calendar feeds and files (M4-T02 part 2b): `packages/connectors/ics/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). By hand: a file and a public Google holiday feed through the real daemon and `connect`. No secret address, Outlook, or iCloud feed tried.
 - Reading Google Calendar events (M4-T02 part 2a): `packages/connectors/google/src/calendar.test.ts` (see TESTING.md). Against scripted calendars, not the real Google.
 - Google sign-in in the daemon (M4-T02 part 1b): `apps/daemon/src/sign-ins.test.ts`, `packages/connectors/google/src/client.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
@@ -57,7 +58,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T02: Gmail's config and daemon wiring (part 3b), then Drive and Docs (part 4) are left (HANDOFF.md "Next, in order").
+- M4-T02: the config and daemon wiring of the Google Docs connector (part 4b) is left (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -101,7 +102,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T02 part 3b: config and daemon wiring of the Gmail connector (HANDOFF.md).
+1. M4-T02 part 4b: config and daemon wiring of the Google Docs connector (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -111,6 +112,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 13
+- Did: M4-T02 part 4a (`eb7ea51`): `DriveConnector`, read only, on a scripted Drive: Google Docs and Slides edited in the last 90 days, then changes by Drive's change list, as plain text with owners, last editor, and link. Part 4 was split; the daemon wiring is 4b.
+- Verified by: lint, typecheck, boundary, em dash, secret scan, and `pnpm test:coverage` (1834 passed, 36 skipped, floors met). e2e not run locally (no UI or daemon change). CI run 51281078346 on `eb7ea51`: green on all six jobs including macOS. Nothing tried against Google. Drive API facts read from Google's pages.
+- Left off at: M4-T02 part 4b.
+- Decisions: DECISIONS.md "Reading Google Docs (M4-T02, part 4a)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 12
 - Did: M4-T02 part 3b (`8e7f7a7`): Gmail can be configured (provider `google`, kind `email`) with a sign-in of its own next to the calendar's; RUNBOOK steps. Then `f161f29`: `zoneRect` gave -0 for an edge that rounds to zero from below; a random-input test found it on CI. Fixed with a pinned test that fails without the fix.
