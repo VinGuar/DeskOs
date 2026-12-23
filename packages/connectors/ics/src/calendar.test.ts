@@ -197,13 +197,29 @@ describe("a file that cannot be used", () => {
     expect(readText(whole.replace("END:VCALENDAR", ""))).toThrow("ends too early");
   });
 
-  it("is refused when it asks for too much work, soon", () => {
+  it("stops repeating what asks for too much work, soon, and reads the rest", () => {
     const lines = Array.from({ length: 3000 }, (_, i) =>
       event(`UID:e${i}`, "DTSTART:10000101T100000Z", "RRULE:FREQ=DAILY;COUNT=1000000"),
     ).flat();
     const began = performance.now();
-    expect(() => read(lines)).toThrow("repeats too many events");
+    const result = read([
+      ...event("UID:good", "DTSTART:20260305T100000Z", "RRULE:FREQ=WEEKLY;COUNT=3"),
+      ...lines,
+    ]);
     expect(performance.now() - began).toBeLessThan(10_000);
+    expect(result.unrepeated).toBe(3000);
+    expect(result.doubtful.has("e1")).toBe(true);
+    expect(result.events.filter((e) => e.iCalUID === "good")).toHaveLength(3);
+  });
+
+  it("one event that repeats from long ago does not cost the others theirs", () => {
+    const old = (uid: string) =>
+      event(`UID:${uid}`, "DTSTART:19700101T100000Z", "RRULE:FREQ=DAILY;COUNT=30000");
+    const result = read([
+      ...Array.from({ length: 10 }, (_, i) => old(`old${i}`)).flat(),
+      ...event("UID:good", "DTSTART:20260305T100000Z", "RRULE:FREQ=WEEKLY;COUNT=3"),
+    ]);
+    expect(result.events.filter((e) => e.iCalUID === "good")).toHaveLength(3);
   });
 });
 

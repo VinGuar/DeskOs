@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Budget, DAY, expand, parseRule, type Rule } from "./recurrence.ts";
+import { Budget, BudgetSpent, DAY, expand, parseRule, type Rule } from "./recurrence.ts";
 import {
   all,
   type Component,
@@ -96,6 +96,11 @@ const MAX_UID = 255;
 export const MADE_UP = "deskos-";
 /** Days looked at for all repeating events of a file together. A second or so. */
 const MAX_STEPS = 1_000_000;
+/**
+ * Of those, for one series. One that needs more counts as one DeskOS could not
+ * repeat, so a single invitation cannot cost the owner the whole calendar.
+ */
+const MAX_SERIES_STEPS = 200_000;
 
 /**
  * Reads the events of an iCalendar file. Throws `IcsError` when the file as a
@@ -296,7 +301,7 @@ function* occurrences(
     result.unrepeated++;
     result.doubtful.add(main.uid);
   }
-  const walls = new Set([start.wall]);
+  let walls = new Set([start.wall]);
   if (rule && until !== null) {
     // Two days wider than the window, so that no zone can matter. What repeats
     // while it lasts for years is a mistake, and not worth going back that far.
@@ -304,7 +309,17 @@ function* occurrences(
       from: window.from - Math.min(main.duration, 366 * DAY) - 2 * DAY,
       to: window.to + 2 * DAY,
     };
-    for (const wall of expand(rule, start.wall, until, span, budget)) walls.add(wall);
+    try {
+      for (const wall of expand(rule, start.wall, until, span, budget.part(MAX_SERIES_STEPS))) {
+        walls.add(wall);
+      }
+    } catch (err) {
+      if (!(err instanceof BudgetSpent)) throw err;
+      // Its first time stays. What else it would have had is unknown, not deleted.
+      walls = new Set([start.wall]);
+      result.unrepeated++;
+      result.doubtful.add(main.uid);
+    }
   }
   const skipped = new Set<string>();
   for (const { moment, zone: its } of moments(component, "EXDATE", zones, floating)) {

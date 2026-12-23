@@ -30,18 +30,32 @@ export interface Rule {
   readonly weekStart: number;
 }
 
+/** A budget ran out. */
+export class BudgetSpent extends IcsError {
+  constructor() {
+    super("the calendar repeats too many events to read");
+  }
+}
+
 /**
  * How much work one file may cause. A file is untrusted, and a few lines can
- * ask for millions of occurrences.
+ * ask for millions of occurrences. A part spends from the whole as well.
  */
 export class Budget {
   #left: number;
-  constructor(steps: number) {
+  readonly #whole: Budget | null;
+  constructor(steps: number, whole: Budget | null = null) {
     this.#left = steps;
+    this.#whole = whole;
   }
   spend(steps: number): void {
+    this.#whole?.spend(steps);
     this.#left -= steps;
-    if (this.#left < 0) throw new IcsError("the calendar repeats too many events to read");
+    if (this.#left < 0) throw new BudgetSpent();
+  }
+  /** At most `steps` of what is left, for one thing. */
+  part(steps: number): Budget {
+    return new Budget(steps, this);
   }
 }
 
