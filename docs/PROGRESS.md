@@ -1,7 +1,7 @@
 # Progress (last updated: 2026-12-23 by the overnight loop, pass 10)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, mail next, then docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, the Gmail connector done but not configurable yet, then docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 1786 passed and 36 skipped locally on Windows (overnight pass 10; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
@@ -57,7 +57,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T02: Gmail (part 3), then Drive and Docs (part 4) are left (HANDOFF.md "Next, in order").
+- M4-T02: Gmail's config and daemon wiring (part 3b), then Drive and Docs (part 4) are left (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -101,7 +101,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T02 part 2b-2b: config and daemon wiring of the calendar feed and file connector (HANDOFF.md).
+1. M4-T02 part 3b: config and daemon wiring of the Gmail connector (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -111,6 +111,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 11
+- Did: M4-T02 part 3a (`d7c0095`): `GmailConnector`, read only, on a scripted mailbox: the last 30 days, then changes by history id; messages as plain text with people, thread, labels, and attachment names. Part 3 was split; the daemon wiring is 3b. `GoogleClient` now takes a fixed address per endpoint.
+- Verified by: `pnpm check` 1817 passed, 36 skipped. A local `pnpm test:coverage` run lost a vitest worker (0xC0000409, the known local flake) in `isolation.test.ts`, which passed alone; the coverage floors were met on CI's ubuntu. e2e not run locally (no UI or daemon change), green on CI. CI run 51275802358 on `d7c0095`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS still queued for a runner, so not confirmed there. Nothing tried against Google. Gmail API facts read from Google's pages.
+- Left off at: M4-T02 part 3b.
+- Decisions: DECISIONS.md "Reading Gmail (M4-T02, part 3a)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 10
 - Did: M4-T02 part 2b-2b (`0d723b4`): the calendar feed and file connector can be configured (provider `ics`). The feed's address is stored sealed like a token, a file needs nothing; new route that checks any connector's health; `connect` asks for an address or checks the file; RUNBOOK steps for Google, Outlook, and iCloud addresses (menu names from memory, not checked on the live sites).
