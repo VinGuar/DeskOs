@@ -2051,6 +2051,10 @@ select.dk-input {
   overflow-wrap: anywhere;
 }
 
+.dk-status-detail a {
+  color: var(--dk-accent-strong);
+}
+
 .dk-status-card[data-tone="attention"] .dk-status-detail {
   color: var(--dk-warn);
 }

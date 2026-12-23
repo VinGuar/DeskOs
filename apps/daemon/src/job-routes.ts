@@ -158,9 +158,7 @@ export function registerJobRoutes(
   action("reject", (w, id) => w.jobQueue.reject(id, OWNER));
 
   api.get("/workspaces/:ws/jobs/:id/delivery-modes", (c) =>
-    withJob(c, withWorkspace, async (w, id) =>
-      c.json({ modes: await w.jobQueue.deliveryModes(id) }),
-    ),
+    withJob(c, withWorkspace, async (w, id) => c.json({ modes: await w.deliveryModes(id) })),
   );
 
   api.post("/workspaces/:ws/jobs/:id/approve", (c) =>

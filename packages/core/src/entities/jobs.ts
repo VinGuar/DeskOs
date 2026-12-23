@@ -150,6 +150,19 @@ export const jobSchema = z.looseObject({
       /** The request in Approvals. Null: it could not be made; `error` says why. */
       request: z.string().nullable(),
       at: z.iso.datetime({ offset: true }),
+      /** What was asked, as the owner reads it in Approvals. */
+      title: z.string().optional(),
+      /** How it ended. Absent while it waits. */
+      result: z
+        .object({
+          /** `failed`: nothing was sent. `uncertain`: it may have been. */
+          kind: z.enum(["sent", "rejected", "expired", "failed", "uncertain"]),
+          at: z.iso.datetime({ offset: true }),
+          reason: z.string().optional(),
+          /** Where the result can be seen. */
+          url: z.string().optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

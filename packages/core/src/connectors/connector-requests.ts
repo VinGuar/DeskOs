@@ -1,5 +1,6 @@
 import type { Approval, ApprovalGate, PendingAction } from "../approvals/approval-gate.ts";
 import type { AuditActor } from "../audit/audit-log.ts";
+import type { ActResult } from "./connector.ts";
 import { type ActBlock, type ConnectorHost, mayHaveHappened } from "./connector-host.ts";
 import type { UnsentStore } from "./unsent-store.ts";
 
@@ -10,8 +11,16 @@ export interface ConnectorRequestsOptions {
   unsent: UnsentStore;
   /** Requests in the inbox with this source are this object's to carry out. One object per source. */
   source: string;
+  /** How a request ended, once the unsent list knows it too. Errors go to `onError`. */
+  onEnd?: (request: PendingAction, end: RequestEnd) => void | Promise<void>;
   onError?: (err: unknown) => void;
 }
+
+/** `failed`: nothing was sent. `uncertain`: it may have been. */
+export type RequestEnd =
+  | { kind: "sent"; result: ActResult }
+  | { kind: "rejected" | "expired" }
+  | { kind: "failed" | "uncertain"; reason: string };
 
 export interface ConnectorRequestInput {
   /** Shown to the owner in the inbox. */
@@ -100,7 +109,13 @@ export class ConnectorRequests {
     void this.#o.approvals
       .awaitDecision(request.id)
       .then(async (decision) => {
-        if (decision.kind !== "approval" || this.#closed) return;
+        if (decision.kind !== "approval") {
+          await this.#o.onEnd?.(request, {
+            kind: decision.reason === "expired" ? "expired" : "rejected",
+          });
+          return;
+        }
+        if (this.#closed) return;
         await this.#send(decision, request);
       })
       .catch((err: unknown) => this.#onError(err))
@@ -110,16 +125,20 @@ export class ConnectorRequests {
   async #send(approval: Approval, request: PendingAction): Promise<void> {
     const { connectors, unsent } = this.#o;
     let tried = false;
+    let result: ActResult;
     try {
       await unsent.sending(request);
       tried = true;
-      await connectors.act(approval);
+      result = await connectors.act(approval);
     } catch (err) {
       const reason = err instanceof Error ? err.message || err.name : String(err);
-      await unsent.failed(request.id, reason, tried && mayHaveHappened(err));
+      const uncertain = tried && mayHaveHappened(err);
+      await unsent.failed(request.id, reason, uncertain);
+      await this.#o.onEnd?.(request, { kind: uncertain ? "uncertain" : "failed", reason });
       throw err;
     }
     await unsent.sent(request.id);
+    await this.#o.onEnd?.(request, { kind: "sent", result });
   }
 }
 

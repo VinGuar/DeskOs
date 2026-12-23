@@ -847,6 +847,14 @@
 - A rejected or expired request is not asked again. The branch stays on GitHub.
 - No new outside dependencies.
 
+## 2026-12-23: The pull request on the job page (M4-T06, part 3b-3)
+- How the request ended is written on the job (`follow_up.result`: sent, rejected, expired, failed, or uncertain, with the reason and the pull request's address). Alternative: work it out in the UI from the waiting and unsent lists; rejected, a request in neither list may have been sent, rejected, expired, or dismissed.
+- `ConnectorRequests` got `onEnd` for this. Replies from Ask do not use it.
+- At a start, an approved job whose request no longer waits and has no result gets one: from the unsent list, "expired" when the inbox expired it at this start, else "uncertain" (DeskOS stopped between the decision and the note). It never claims "sent" without knowing.
+- `DeliveryMode.destination` names where a mode sends the work. The daemon adds `next`, a sentence on what follows, to the modes it gives the UI, so the UI and core stay free of domain words.
+- The job page links to the pull request: the first real link in the UI. Only `https` addresses from the connector's answer, checked in the daemon and again in the UI, opened in a new tab without opener or referrer. Links in agent and model text are still not followed.
+- No new dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

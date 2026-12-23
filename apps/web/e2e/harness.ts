@@ -6,14 +6,23 @@
  * is open. Ask (F13) answers come from a scripted fake chat model. The desk
  * is a fake OS adapter with two screens and three open windows, so modes
  * (F2) open, capture, and answer hotkeys without touching the real desk.
+ * GitHub is scripted, with pull requests turned on in one workspace.
  * Test-only; never shipped.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { ClaudeCodeRunner, definePack, PackCatalog, panelPoint } from "@deskos/core";
-import { Daemon, TOKEN_ACCOUNT } from "@deskos/daemon";
+import {
+  ClaudeCodeRunner,
+  type DeliveryScope,
+  definePack,
+  PackCatalog,
+  panelPoint,
+  ScratchSandboxProvider,
+  sandboxProviderPoint,
+} from "@deskos/core";
+import { builtInConnectors, Daemon, OWNER, TOKEN_ACCOUNT } from "@deskos/daemon";
 import { FakeOsAdapter } from "@deskos/os-fake";
 import {
   FakeChatModel,
@@ -62,6 +71,18 @@ writeFileSync(
         name: "Home projects",
         type: "personal",
         path: path.join(root, "home"),
+        packs: ["shed"],
+        connectors: [
+          // Pull requests on (M4-T06), on the scripted GitHub below.
+          {
+            id: "gh",
+            kind: "vcs",
+            provider: "github",
+            repositories: ["acme/garden"],
+            capabilities: ["read", "draft", "act"],
+            act_types: ["pull_request.open"],
+          },
+        ],
         // Post-run tests (M2-T05): checks the file the fake agent writes.
         jobs: {
           test_command: [
@@ -127,6 +148,51 @@ const chatModel = new FakeChatModel((req) => {
     };
   }
   return `You asked: ${question}`;
+});
+
+const PUSHED = "a".repeat(40);
+const DESTINATION = "github.com/acme/garden";
+
+/** A scratch folder whose work can be "pushed": nothing leaves, it only says so. */
+class ShedProvider extends ScratchSandboxProvider {
+  deliveryModes(_sandbox: unknown, scope: DeliveryScope = {}) {
+    return scope.destinations?.includes(DESTINATION)
+      ? [{ id: "push", label: `Push to ${DESTINATION}`, destination: DESTINATION }]
+      : [];
+  }
+  async prepare() {
+    return { params: { head: PUSHED }, summary: `Push the harvest to ${DESTINATION}` };
+  }
+  async deliver() {
+    return {
+      summary: `Pushed the harvest to ${DESTINATION}`,
+      meta: { destination: DESTINATION, branch: "deskos/harvest", pushed: PUSHED, into: "main" },
+    };
+  }
+}
+
+/** Has the one pushed branch, and takes pull requests. */
+const github = async (href: string, init: { method?: string }) => {
+  if (init.method === "POST") {
+    const made = { number: 7, html_url: "https://github.com/acme/garden/pull/7" };
+    return Response.json(made, { status: 201 });
+  }
+  return new URL(href).pathname.includes("/git/ref/")
+    ? Response.json({ object: { sha: PUSHED } })
+    : Response.json({ login: "octo", id: 1 });
+};
+
+/** Its own pack: it adds a way to deliver, and nothing to see. */
+const shed = definePack({
+  manifest: { id: "shed", version: "1.0.0", name: "Shed" },
+  features: [
+    {
+      id: "push",
+      register(ctx) {
+        ctx.contribute(sandboxProviderPoint, "folder", new ShedProvider());
+      },
+    },
+  ],
 });
 
 const garden = definePack({
@@ -203,7 +269,7 @@ keychain.poke(TOKEN_ACCOUNT, token);
 const daemon = await Daemon.start({
   configDir,
   keychain,
-  catalog: new PackCatalog([garden]),
+  catalog: new PackCatalog([garden, shed]),
   port,
   agentRunner: new ClaudeCodeRunner({
     command: fakeAgent.command,
@@ -212,9 +278,12 @@ const daemon = await Daemon.start({
   }),
   chatModel,
   os: desk,
+  connectorProviders: builtInConnectors({ fetch: github }),
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });
+
+await daemon.workspace("home")?.setConnectorToken("gh", "token", OWNER);
 
 const control = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://control");

@@ -205,6 +205,7 @@ export {
   type ConnectorRequestInput,
   ConnectorRequests,
   type ConnectorRequestsOptions,
+  type RequestEnd,
 } from "./connectors/connector-requests.ts";
 export {
   type FolderLimits,

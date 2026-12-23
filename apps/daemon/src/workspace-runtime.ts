@@ -559,6 +559,14 @@ export class WorkspaceRuntime {
     return this.#proposals.blocked(request) ?? this.#pulls.blocked(request);
   }
 
+  /** How a job's work can be delivered, and what follows each way. */
+  async deliveryModes(jobId: string): Promise<{ id: string; label: string; next?: string }[]> {
+    return (await this.jobQueue.deliveryModes(jobId)).map((mode) => {
+      const next = this.#pulls.next(mode);
+      return { id: mode.id, label: mode.label, ...(next === null ? {} : { next }) };
+    });
+  }
+
   /** A request that could not be sent keeps waiting: approving would only use it up. */
   async approve(pendingId: string, note?: string): Promise<Approval> {
     const request = this.pending().find((p) => p.id === pendingId);

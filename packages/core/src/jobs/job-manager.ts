@@ -21,7 +21,13 @@ import type {
   JobState,
 } from "../entities/jobs.ts";
 import { defineTopic, type EventBus, type WorkspaceBus } from "../events/bus.ts";
-import type { DeliveryScope, Sandbox, SandboxDiff, SandboxProvider } from "../sandbox/sandbox.ts";
+import type {
+  DeliveryMode,
+  DeliveryScope,
+  Sandbox,
+  SandboxDiff,
+  SandboxProvider,
+} from "../sandbox/sandbox.ts";
 import { JsonlLog } from "../storage/jsonl-log.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import { assertTransition, canTransition, IllegalTransitionError } from "./job-states.ts";
@@ -303,13 +309,17 @@ export class JobManager {
   }
 
   /** Delivery modes the job's sandbox offers. Empty: approving only marks it approved. */
-  async deliveryModes(id: string): Promise<{ id: string; label: string }[]> {
+  async deliveryModes(id: string): Promise<DeliveryMode[]> {
     const job = await this.#o.jobs.get(id);
     if (!job) throw new NoSuchJobError(id);
     const provider = job.provider ? this.#o.providers(job.provider) : undefined;
     if (!job.sandbox || !provider?.deliveryModes) return [];
     const modes = await provider.deliveryModes(job.sandbox as Sandbox, this.#scope());
-    return modes.map((m) => ({ id: m.id, label: m.label }));
+    return modes.map((m) => ({
+      id: m.id,
+      label: m.label,
+      ...(m.destination === undefined ? {} : { destination: m.destination }),
+    }));
   }
 
   #scope(): DeliveryScope {

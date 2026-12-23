@@ -52,6 +52,8 @@ export interface SandboxDiff {
 export interface DeliveryMode {
   id: string;
   label: string;
+  /** The place outside this machine it sends the work to, as in `DeliveryScope.destinations`. */
+  destination?: string;
 }
 
 /**

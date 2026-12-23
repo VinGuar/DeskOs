@@ -155,9 +155,12 @@ export class WorktreeSandboxProvider implements SandboxProvider {
   async deliveryModes(sandbox: Sandbox, scope: DeliveryScope = {}): Promise<DeliveryMode[]> {
     const into = sandbox.meta?.into;
     if (!into) return [];
-    const modes = [{ id: MERGE_MODE, label: `Merge into ${into}` }];
+    const modes: DeliveryMode[] = [{ id: MERGE_MODE, label: `Merge into ${into}` }];
     const remote = await this.#remote(meta(sandbox, "repo"), scope);
-    if (remote) modes.push({ id: PUSH_MODE, label: `Push to ${remote.destination}` });
+    if (remote) {
+      const { destination } = remote;
+      modes.push({ id: PUSH_MODE, label: `Push to ${destination}`, destination });
+    }
     return modes;
   }
 

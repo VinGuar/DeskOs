@@ -132,6 +132,20 @@ export const jobViewSchema = z.looseObject({
   delivered: z
     .looseObject({ mode: z.string().nullable(), summary: z.string(), at: z.string() })
     .optional(),
+  /** A request made because of the delivery. */
+  follow_up: z
+    .looseObject({
+      request: z.string().nullable(),
+      title: z.string().optional(),
+      result: z
+        .looseObject({
+          kind: z.string(),
+          reason: z.string().optional(),
+          url: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   test_run: z
     .looseObject({
       command: z.array(z.string()),
@@ -163,7 +177,12 @@ export const sandboxDiffSchema = z.looseObject({
 export type SandboxDiffView = z.output<typeof sandboxDiffSchema>;
 
 export const providerSchema = z.looseObject({ id: z.string(), label: z.string() });
-export const deliveryModeSchema = z.looseObject({ id: z.string(), label: z.string() });
+export const deliveryModeSchema = z.looseObject({
+  id: z.string(),
+  label: z.string(),
+  /** What follows once it is delivered, as a sentence. */
+  next: z.string().optional(),
+});
 export type DeliveryModeView = z.output<typeof deliveryModeSchema>;
 export type SandboxProviderView = z.output<typeof providerSchema>;
 

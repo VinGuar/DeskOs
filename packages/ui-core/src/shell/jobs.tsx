@@ -18,6 +18,7 @@ import {
 import { Icon, type IconName } from "./icons.tsx";
 import { JobConversation } from "./job-chat.tsx";
 import {
+  followUpText,
   formatCommand,
   isActive,
   jobActions,
@@ -494,6 +495,7 @@ function StatusCard(props: {
   const [picked, setPicked] = useState("");
   const spec = cardSpec(job, props.labels);
   const allowed = jobActions(job.state);
+  const followUp = job.state === "approved" ? followUpText(job.follow_up) : null;
   const reviewing = job.state === "review" && !job.delivery;
   const mode = picked || modes[0]?.id;
   const chosen = modes.find((m) => m.id === mode);
@@ -566,7 +568,7 @@ function StatusCard(props: {
     );
   } else {
     const buttons: ReactNode[] = [];
-    if (job.pending_approval || job.delivery) {
+    if (job.pending_approval || job.delivery || followUp?.waiting) {
       buttons.push(
         <button key="approvals" type="button" className="dk-btn" onClick={props.onOpenApprovals}>
           Decide in Approvals
@@ -629,12 +631,25 @@ function StatusCard(props: {
       <div className="dk-status-text">
         <p className="dk-status-title">{spec.title}</p>
         {spec.detail ? <p className="dk-status-detail">{spec.detail}</p> : null}
+        {followUp ? (
+          <p className="dk-status-detail" data-testid="follow-up">
+            {followUp.text}
+            {followUp.url ? (
+              <>
+                <br />
+                <a href={followUp.url} target="_blank" rel="noopener noreferrer">
+                  {followUp.url}
+                </a>
+              </>
+            ) : null}
+          </p>
+        ) : null}
       </div>
       {actions ? <div className="dk-status-actions">{actions}</div> : null}
       {reviewing && !ask ? (
         <p className="dk-status-note">
           {chosen
-            ? `Approving asks you to confirm in Approvals, then: ${chosen.label}.`
+            ? `Approving asks you to confirm in Approvals, then: ${chosen.label}.${chosen.next ? ` ${chosen.next}` : ""}`
             : "Approving asks you to confirm in Approvals, then marks it approved. The work stays where it is."}
         </p>
       ) : null}

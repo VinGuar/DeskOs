@@ -93,7 +93,7 @@ describe("pushing a job's branch", () => {
     expect(await ids({ destinations: ["github.com/acme/other"] })).toEqual(["merge"]);
     expect(await s.provider.deliveryModes(box, allowed)).toEqual([
       { id: "merge", label: "Merge into main" },
-      { id: "push", label: `Push to ${PLACE}` },
+      { id: "push", label: `Push to ${PLACE}`, destination: PLACE },
     ]);
     await expect(prepare({})).rejects.toThrow(/names no place/);
     // Asking what is possible reaches nobody.

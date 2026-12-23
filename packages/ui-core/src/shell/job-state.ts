@@ -1,4 +1,4 @@
-import type { JobAction } from "../api/client.ts";
+import type { JobAction, JobView } from "../api/client.ts";
 import { formatUsd } from "./format.ts";
 
 /** Job states in words, and what the owner can do in each. Mirrors the daemon's state table. */
@@ -77,6 +77,42 @@ export function jobActions(state: string): readonly (JobAction | "request-change
 export function replyMode(state: string): "reply" | "working" | "closed" {
   if (state === "review") return "reply";
   return isActive(state) || state === "needs_input" ? "working" : "closed";
+}
+
+export interface FollowUpText {
+  text: string;
+  /** Still in Approvals, for the owner to decide. */
+  waiting: boolean;
+  /** Where the result can be seen: https only. */
+  url: string | null;
+}
+
+/** Where the request made after a delivery stands. Null: there is none. */
+export function followUpText(followUp: JobView["follow_up"]): FollowUpText | null {
+  // Without a request, the job's error says why.
+  if (!followUp || followUp.request === null) return null;
+  const { title = "A second request", result } = followUp;
+  const say = (text: string) => ({ text, waiting: false, url: null });
+  const why = result?.reason ? `: ${result.reason}` : ".";
+  switch (result?.kind) {
+    case undefined:
+      return { text: `Waiting for your decision in Approvals: ${title}`, waiting: true, url: null };
+    case "sent":
+      return {
+        ...say(`Done: ${title}`),
+        url: result?.url?.startsWith("https://") ? result.url : null,
+      };
+    case "rejected":
+      return say(`You rejected this: ${title}`);
+    case "expired":
+      return say(`Expired before you decided: ${title}`);
+    case "failed":
+      return say(`${title}: this did not go through, nothing was sent${why}`);
+    default:
+      return say(
+        `${title}: this may or may not have gone through. Check before you try again${why}`,
+      );
+  }
 }
 
 const LIMIT_LABELS: Record<string, string> = {

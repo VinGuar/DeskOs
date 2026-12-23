@@ -5,12 +5,14 @@ import {
   type ConnectorHost,
   ConnectorRequests,
   type ConnectorRequestsOptions,
+  type DeliveryMode,
   type EventBus,
   type Job,
   type JobRepository,
   jobStateTopic,
   jobUpdatedTopic,
   KeyedLock,
+  type RequestEnd,
   redactSecrets,
   type Subscription,
   systemClock,
@@ -23,6 +25,8 @@ export const PULL_REQUEST_SOURCE = "pull-requests";
 
 const SYSTEM: AuditActor = Object.freeze({ type: "system", id: PULL_REQUEST_SOURCE });
 const HOST = "github.com";
+const MAX_REASON_CHARS = 500;
+const MAX_ADDRESS_CHARS = 2000;
 
 interface PullTarget {
   connector: string;
@@ -51,7 +55,7 @@ export function pullTargets(
   return targets;
 }
 
-export interface JobPullRequestsOptions extends Omit<ConnectorRequestsOptions, "source"> {
+export interface JobPullRequestsOptions extends Omit<ConnectorRequestsOptions, "source" | "onEnd"> {
   workspaceId: string;
   targets: ReadonlyMap<string, PullTarget>;
   jobs: JobRepository;
@@ -79,13 +83,27 @@ export class JobPullRequests {
   constructor(opts: JobPullRequestsOptions) {
     this.#o = opts;
     this.destinations = [...opts.targets.keys()];
-    this.#requests = new ConnectorRequests({ ...opts, source: PULL_REQUEST_SOURCE });
+    this.#requests = new ConnectorRequests({
+      ...opts,
+      source: PULL_REQUEST_SOURCE,
+      onEnd: (request, end) => this.#track(() => this.#ended(request.id, end)),
+    });
     this.#clock = opts.clock ?? systemClock;
     this.#bus = opts.bus.forWorkspace(opts.workspaceId);
     this.#onError = opts.onError ?? (() => {});
   }
 
-  /** Also asks for jobs that were pushed just before DeskOS stopped. Call before jobs start. */
+  /** What approving with this mode leads to after the delivery, as a sentence. Null: nothing. */
+  next(mode: DeliveryMode): string | null {
+    return mode.destination !== undefined && this.#o.targets.has(mode.destination.toLowerCase())
+      ? "After that, a second request in Approvals asks to open a pull request."
+      : null;
+  }
+
+  /**
+   * Also asks for jobs that were pushed just before DeskOS stopped, and notes
+   * how requests ended that it stopped before noting. Call before jobs start.
+   */
   async start(): Promise<void> {
     this.#requests.start();
     this.#subscription = this.#bus.subscribe(jobStateTopic, (event) => {
@@ -94,6 +112,8 @@ export class JobPullRequests {
     // The job manager reports records that cannot be read.
     for (const job of await this.#o.jobs.list({ state: "approved" }, () => {})) {
       this.#follow(job.id);
+      const { request, result } = job.follow_up ?? {};
+      if (request && !result) void this.#track(() => this.#catchUp(job, request));
     }
   }
 
@@ -107,11 +127,61 @@ export class JobPullRequests {
   }
 
   #follow(id: string): void {
-    const work = this.#lock
-      .run(id, () => this.#ask(id))
+    void this.#track(() => this.#lock.run(id, () => this.#ask(id)));
+  }
+
+  /** `close` waits for it. Never rejects. */
+  #track(run: () => Promise<void>): Promise<void> {
+    const work = run()
       .catch((err: unknown) => this.#onError(err))
       .finally(() => this.#work.delete(work));
     this.#work.add(work);
+    return work;
+  }
+
+  async #ended(request: string, end: RequestEnd): Promise<void> {
+    // The job may not name the request yet. This call is not in the set itself.
+    await Promise.all(this.#work);
+    const jobs = await this.#o.jobs.list({ state: "approved" }, () => {});
+    const job = jobs.find((j) => j.follow_up?.request === request);
+    if (job) await this.#note(job, end);
+  }
+
+  /** Writes on the job how its request ended. */
+  async #note(job: Job, end: RequestEnd): Promise<void> {
+    if (!job.follow_up || job.follow_up.result) return;
+    const url = end.kind === "sent" ? webAddress(end.result.data?.url) : null;
+    const reason = "reason" in end ? end.reason.slice(0, MAX_REASON_CHARS) : "";
+    await this.#o.jobs.update(job.id, {
+      follow_up: {
+        ...job.follow_up,
+        result: {
+          kind: end.kind,
+          at: new Date(this.#clock.now()).toISOString(),
+          ...(reason ? { reason } : {}),
+          ...(url ? { url } : {}),
+        },
+      },
+    });
+    await this.#bus.publish(jobUpdatedTopic, { job_id: job.id });
+  }
+
+  /** After a start: a request that no longer waits, on a job that does not say how it ended. */
+  async #catchUp(job: Job, request: string): Promise<void> {
+    if (this.#requests.pending().some((p) => p.id === request)) return;
+    const unsent = this.#o.unsent.list().find((u) => u.id === request);
+    if (unsent) {
+      const kind = unsent.state === "failed" ? "failed" : "uncertain";
+      return this.#note(job, { kind, reason: unsent.reason });
+    }
+    // It may have expired while DeskOS was off: the inbox still knows that.
+    const decision = await this.#o.approvals.awaitDecision(request).catch(() => null);
+    return this.#note(
+      job,
+      decision?.kind === "rejection" && decision.reason === "expired"
+        ? { kind: "expired" }
+        : { kind: "uncertain", reason: "DeskOS stopped before it noted how this ended" },
+    );
   }
 
   async #ask(id: string): Promise<void> {
@@ -122,6 +192,7 @@ export class JobPullRequests {
     const target = this.#o.targets.get(destination.toLowerCase());
     // Turned off since the push. Asked at a later start if it is turned on again.
     if (!target) return;
+    let title = `Open a pull request for "${job.title}"`;
     let request: string | null = null;
     let error: string | undefined;
     try {
@@ -132,7 +203,7 @@ export class JobPullRequests {
       const pending =
         asked ??
         (await this.#requests.submit({
-          title: `Open a pull request for "${job.title}"`,
+          title,
           connector: target.connector,
           type: OPEN_PULL,
           target: target.repository,
@@ -140,13 +211,14 @@ export class JobPullRequests {
           by: SYSTEM,
         }));
       request = pending.id;
+      title = pending.title;
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       error = `${branch} was pushed, but DeskOS could not prepare a pull request for it: ${why}. You can open one on GitHub.`;
       this.#onError(err);
     }
     await this.#o.jobs.update(id, {
-      follow_up: { request, at: new Date(this.#clock.now()).toISOString() },
+      follow_up: { request, title, at: new Date(this.#clock.now()).toISOString() },
       ...(error === undefined ? {} : { error }),
     });
     await this.#bus.publish(jobUpdatedTopic, { job_id: id });
@@ -165,6 +237,13 @@ export function pullText(job: Pick<Job, "title" | "last_run">): { title: string;
     title: cut(clean(job.title).replace(/\s+/g, " "), MAX_TITLE_CHARS),
     text: cut(clean(job.last_run?.result ?? ""), MAX_TEXT_CHARS),
   };
+}
+
+/** An address the job page may link to. */
+function webAddress(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > MAX_ADDRESS_CHARS) return null;
+  const url = URL.parse(value);
+  return url?.protocol === "https:" ? url.href : null;
 }
 
 /** Never leaves half of a character behind. */

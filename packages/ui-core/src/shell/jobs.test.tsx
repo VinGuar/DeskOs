@@ -555,5 +555,42 @@ describe("approve on the job page (M2-T06)", () => {
     );
     expect(done).toContain('<span data-testid="delivered">Published to the shelf as v3</span>');
     expect(done).toContain("Approved");
+    expect(done).not.toContain('data-testid="follow-up"');
+  });
+
+  it("says what follows a delivery, and how that ended", () => {
+    const next = "After that, a second request asks to announce it.";
+    const modes = [{ id: "publish", label: "Publish to the shelf", next }];
+    expect(page(job(), { modes })).toContain(`then: Publish to the shelf. ${next}`);
+
+    const after = (follow_up: JobView["follow_up"]) =>
+      page(
+        job({
+          state: "approved",
+          delivered: { mode: "publish", summary: "Published", at },
+          follow_up,
+        }),
+      );
+    const title = "Announce it";
+    const waiting = after({ request: "p2", title });
+    expect(waiting).toContain("Waiting for your decision in Approvals: Announce it");
+    expect(waiting).toContain("Decide in Approvals");
+
+    const url = "https://example.test/7";
+    const sent = after({ request: "p2", title, result: { kind: "sent", url } });
+    expect(sent).toContain("Done: Announce it");
+    expect(sent).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">`);
+    expect(sent).not.toContain("Decide in Approvals");
+    const odd = { kind: "sent", url: "javascript:alert(1)" };
+    expect(after({ request: "p2", title, result: odd })).not.toContain("javascript:");
+
+    const ended = (kind: string, reason?: string) =>
+      after({ request: "p2", title, result: { kind, ...(reason ? { reason } : {}) } });
+    expect(ended("rejected")).toContain("You rejected this: Announce it");
+    expect(ended("expired")).toContain("Expired before you decided: Announce it");
+    expect(ended("failed", "no such shelf")).toContain("nothing was sent: no such shelf");
+    expect(ended("uncertain")).toContain("may or may not have gone through");
+    // No request could be made: the job's error says why.
+    expect(after({ request: null, title })).not.toContain('data-testid="follow-up"');
   });
 });

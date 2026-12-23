@@ -1,5 +1,5 @@
 /** M4-T06 part 3b-2: from an approved push to an approved pull request, with real git and a scripted GitHub. */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HttpFetch } from "@deskos/connector-github";
@@ -162,7 +162,7 @@ function setup() {
     await w.jobs.update(id, { state: "approved", delivered: delivered(meta) });
     return id;
   };
-  return { open, reviewed, pushed, git, bare, posts, answer };
+  return { space, open, reviewed, pushed, git, bare, posts, answer };
 }
 
 describe("a pull request after a push", () => {
@@ -171,7 +171,14 @@ describe("a pull request after a push", () => {
     const { w, asked } = await s.open();
     await w.setConnectorToken("gh", "token", OWNER);
     const id = await s.reviewed(w);
-    expect((await w.jobQueue.deliveryModes(id)).map((m) => m.id)).toContain("push");
+    expect(await w.deliveryModes(id)).toEqual([
+      { id: "merge", label: "Merge into main" },
+      {
+        id: "push",
+        label: "Push to github.com/acme/app",
+        next: expect.stringMatching(/second request .* pull request/),
+      },
+    ]);
     const push = await w.jobQueue.approve(id, { mode: "push" }, OWNER);
     expect(asked()).toEqual([]);
     await w.approve(push.id);
@@ -194,6 +201,8 @@ describe("a pull request after a push", () => {
     });
     expect(request.summary).toContain(said);
     await expect.poll(async () => (await w.jobQueue.get(id))?.follow_up?.request).toBe(request.id);
+    expect((await w.jobQueue.get(id))?.follow_up).toMatchObject({ title: request.title });
+    expect((await w.jobQueue.get(id))?.follow_up?.result).toBeUndefined();
     expect(s.posts).toEqual([]);
 
     await w.approve(request.id);
@@ -203,6 +212,75 @@ describe("a pull request after a push", () => {
       body: { title: "Tidy up", body: said, head: branch, base: "main" },
     });
     await expect.poll(() => w.unsent.list()).toEqual([]);
+    await expect
+      .poll(async () => (await w.jobQueue.get(id))?.follow_up?.result, { timeout: 10_000 })
+      .toMatchObject({ kind: "sent", url: "https://example.test/7" });
+  });
+
+  it("notes a rejection on the job", async () => {
+    const s = setup();
+    const one = await s.open();
+    const id = await s.pushed(one.w);
+    await one.stop();
+    const { w, asked } = await s.open();
+    // Decided right away, maybe before the job names the request.
+    await expect.poll(() => asked().length, { timeout: 10_000 }).toBe(1);
+    await w.reject(asked()[0]?.id as string);
+    await expect
+      .poll(async () => (await w.jobs.get(id))?.follow_up?.result?.kind, { timeout: 10_000 })
+      .toBe("rejected");
+  });
+
+  it("notes a request that expired while DeskOS was off", async () => {
+    const s = setup();
+    const one = await s.open();
+    const id = await s.pushed(one.w);
+    await one.stop();
+    const two = await s.open();
+    await expect.poll(async () => (await two.w.jobs.get(id))?.follow_up?.request).toBeTruthy();
+    const request = two.asked()[0]?.id as string;
+    await two.stop();
+    const file = path.join(s.space, ".deskos", "approvals", `${request}.json`);
+    const record = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...record, expires_at: "2026-01-01T00:00:00.000Z" }));
+
+    const three = await s.open();
+    await expect
+      .poll(async () => (await three.w.jobs.get(id))?.follow_up?.result?.kind, { timeout: 10_000 })
+      .toBe("expired");
+    expect(three.asked()).toEqual([]);
+  });
+
+  it("notes at the next start what it stopped before noting", async () => {
+    const s = setup();
+    const one = await s.open();
+    const cut = await s.pushed(one.w);
+    const lost = await s.pushed(one.w, { branch: "deskos/two" });
+    const at = "2026-01-01T00:00:00.000Z";
+    await one.w.jobs.update(cut, { follow_up: { request: "cut", at } });
+    await one.w.jobs.update(lost, { follow_up: { request: "lost", at } });
+    await one.w.unsent.sending({
+      id: "cut",
+      workspace_id: "eng",
+      created_at: at,
+      updated_at: at,
+      expires_at: at,
+      payload_hash: "0",
+      title: "Open a pull request",
+      requested_by: { type: "system", id: PULL_REQUEST_SOURCE },
+      source: PULL_REQUEST_SOURCE,
+      action: { type: "pull_request.open", target: "gh:Acme/App", params: {} },
+    });
+    await one.stop();
+    const { w, asked } = await s.open();
+    const result = async (id: string) => (await w.jobs.get(id))?.follow_up?.result;
+    await expect
+      .poll(() => result(cut), { timeout: 10_000 })
+      .toMatchObject({ kind: "uncertain", reason: expect.stringMatching(/being sent/) });
+    await expect
+      .poll(() => result(lost), { timeout: 10_000 })
+      .toMatchObject({ kind: "uncertain", reason: expect.stringMatching(/stopped before/) });
+    expect(asked()).toEqual([]);
   });
 
   it("offers no push while pull requests are off", async () => {
@@ -262,6 +340,9 @@ describe("a pull request after a push", () => {
     await expect
       .poll(() => back.w.unsent.list(), { timeout: 10_000 })
       .toMatchObject([{ id: request.id, state: "failed", summary: request.summary }]);
+    await expect
+      .poll(async () => (await back.w.jobs.get(id))?.follow_up?.result, { timeout: 10_000 })
+      .toMatchObject({ kind: "failed", reason: "could not reach GitHub" });
     expect(s.posts).toEqual([]);
   });
 

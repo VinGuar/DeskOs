@@ -23,7 +23,7 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name });
 async function startJob(
   page: Page,
   title: string,
-  extra: { test_command?: string[]; budget?: { max_cost_usd: number } } = {},
+  extra: { test_command?: string[]; budget?: { max_cost_usd: number }; provider?: string } = {},
 ): Promise<void> {
   const res = await page.request.post("/api/workspaces/home/jobs", {
     headers: { authorization: `Bearer ${token}` },
@@ -179,5 +179,46 @@ test("the job chat follows a running job live, and Stop cancels it", async ({ pa
   await expect(page.getByTestId("job-state")).toHaveText("Cancelled");
   await expect(chat).toContainText("The agent is done");
   await expect(status.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  expect(violations).toEqual([]);
+});
+
+test("after an approved push, the job page follows the pull request", async ({ page }) => {
+  const violations = await open(page);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Home projects" });
+  await startJob(page, "Share the harvest", { provider: "shed.folder" });
+  await expect(page.getByTestId("job-state")).toHaveText("Ready for review", { timeout: 15_000 });
+
+  const status = page.getByRole("region", { name: "Status" });
+  const decide = status.getByRole("button", { name: "Decide in Approvals" });
+  const openJob = async () => {
+    await jobsNav(page).click();
+    await page.getByRole("button", { name: "Share the harvest" }).click();
+  };
+  await expect(status).toContainText("then: Push to github.com/acme/garden. After that,");
+  await status.getByRole("button", { name: "Approve" }).click();
+  await decide.click();
+  const push = page.locator("[data-pending-id]", { hasText: 'Approve "Share the harvest"' });
+  await push.getByRole("button", { name: "Approve" }).click();
+
+  // The second request waits; the job page says so.
+  const pull = page.locator("[data-pending-id]", { hasText: "Open a pull request for" });
+  await expect(pull).toContainText("Counted the harvest.");
+  await openJob();
+  await expect(page.getByTestId("delivered")).toHaveText(
+    "Pushed the harvest to github.com/acme/garden",
+  );
+  const followUp = page.getByTestId("follow-up");
+  await expect(followUp).toContainText("Waiting for your decision in Approvals");
+  await decide.click();
+  await pull.getByRole("button", { name: "Approve" }).click();
+  await expect(pull).toHaveCount(0);
+
+  await openJob();
+  await expect(followUp).toContainText('Done: Open a pull request for "Share the harvest"');
+  await expect(followUp.getByRole("link")).toHaveAttribute(
+    "href",
+    "https://github.com/acme/garden/pull/7",
+  );
+  await expect(decide).toHaveCount(0);
   expect(violations).toEqual([]);
 });
