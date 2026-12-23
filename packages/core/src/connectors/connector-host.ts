@@ -50,6 +50,23 @@ export class ConnectorError extends Error {
   }
 }
 
+/** Why an act cannot run now, before any approval is looked at. */
+export type ActBlock =
+  | "unknown_connector"
+  | "no_gate"
+  | "not_supported"
+  | "disabled"
+  | "unauthorized"
+  | "act_not_enabled"
+  | "type_not_enabled";
+
+/** After a failed act: true unless it is known that nothing was changed at the source. */
+export function mayHaveHappened(err: unknown): boolean {
+  if (err instanceof ApprovalDeniedError) return false;
+  if (ConnectorFailure.is(err)) return err.uncertain;
+  return true;
+}
+
 export interface ConnectorInfo {
   readonly id: string;
   readonly kind: string;
@@ -320,6 +337,19 @@ export class ConnectorHost {
     return { type: req.type, target: `${id}:${req.target}`, params: req.params ?? {} };
   }
 
+  /** Null when an approved act with this type and target would be tried now. */
+  actBlock(action: Pick<ActionSpec, "type" | "target">): ActBlock | null {
+    const entry = this.#entryFor(action.target);
+    if (!entry) return "unknown_connector";
+    if (!this.#approvals) return "no_gate";
+    if (!entry.connector.capabilities.includes("act")) return "not_supported";
+    if (!entry.config.enabled) return "disabled";
+    const { capabilities, act_types: types } = entry.config;
+    if (!capabilities.includes("act") || types.length === 0) return "act_not_enabled";
+    if (!types.includes(action.type)) return "type_not_enabled";
+    return entry.health.status === "unauthorized" ? "unauthorized" : null;
+  }
+
   /**
    * Runs the act an approval was issued for. The request is rebuilt from the
    * approval itself, never from caller input. Denied (and audited) unless the
@@ -328,20 +358,8 @@ export class ConnectorHost {
    */
   async act(approval: Approval): Promise<ActResult> {
     const spec = readSpec(approval);
-    const sep = spec ? spec.target.indexOf(":") : -1;
-    const id = spec && sep > 0 ? spec.target.slice(0, sep) : null;
-    const entry = id === null ? undefined : this.#entries.get(id);
-    const reason = !spec
-      ? "not_issued"
-      : !entry
-        ? "unknown_connector"
-        : !this.#approvals
-          ? "no_gate"
-          : !effective(entry).includes("act")
-            ? "act_not_enabled"
-            : !entry.config.act_types.includes(spec.type)
-              ? "type_not_enabled"
-              : null;
+    const entry = spec ? this.#entryFor(spec.target) : undefined;
+    const reason = spec ? this.actBlock(spec) : "not_issued";
     if (reason !== null || !spec || !entry || !this.#approvals) {
       await this.#audit.record({
         actor: SYSTEM,
@@ -351,14 +369,14 @@ export class ConnectorHost {
         data: { reason, type: spec?.type ?? null },
       });
       throw new ApprovalDeniedError(
-        reason === "act_not_enabled" || reason === "type_not_enabled"
-          ? "not_enabled"
-          : "not_issued",
+        reason === "not_issued" || reason === "unknown_connector" || reason === "no_gate"
+          ? "not_issued"
+          : "not_enabled",
       );
     }
     const req: ActRequest = Object.freeze({
       type: spec.type,
-      target: spec.target.slice(sep + 1),
+      target: spec.target.slice(entry.connector.id.length + 1),
       params: spec.params,
     });
     const actFn = entry.connector.act as NonNullable<Connector["act"]>;
@@ -375,6 +393,12 @@ export class ConnectorHost {
       }
       return parsed.data;
     });
+  }
+
+  /** The connector an act target names: `<connector id>:<address>`. */
+  #entryFor(target: string): Entry | undefined {
+    const sep = target.indexOf(":");
+    return sep > 0 ? this.#entries.get(target.slice(0, sep)) : undefined;
   }
 
   #get(id: string): Entry {
@@ -404,7 +428,9 @@ export class ConnectorHost {
           new ConnectorError(
             entry.connector.id,
             "timeout",
-            `${op} took longer than ${this.#timeoutMs} ms`,
+            `${op} took longer than ${this.#timeoutMs} ms${
+              op === "act" ? ". It may have been done anyway: look there before trying again" : ""
+            }`,
           ),
         );
       }, this.#timeoutMs);

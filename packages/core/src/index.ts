@@ -193,6 +193,7 @@ export {
   validateConnector,
 } from "./connectors/connector.ts";
 export {
+  type ActBlock,
   ConnectorError,
   type ConnectorErrorCode,
   ConnectorHost,
@@ -208,6 +209,13 @@ export {
   isMissing,
   listFolder,
 } from "./connectors/folder-listing.ts";
+export {
+  approvalUnsentTopic,
+  type UnsentAction,
+  UnsentStore,
+  type UnsentStoreOptions,
+  unsentSchema,
+} from "./connectors/unsent-store.ts";
 export {
   type CreateJobInput,
   JOB_LIMITS,

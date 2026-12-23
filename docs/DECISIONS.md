@@ -798,11 +798,20 @@
 - `GitHubClient` can only send GET unless it is made with `writes`, which the daemon sets from that config. So with the default config no code path can write, on top of the checks in `ConnectorHost.act` and the ApprovalGate.
 - Act type `comment`, target `owner/name#12` (issues and pull requests share numbers), params `text` and nothing else. `act` runs the same checks as `draft` on the approved spec and sends the approved text unchanged. Only configured repositories.
 - Text with hidden characters (control, direction override, tag characters) is refused, because the review screen could not show what would be posted. The flags of England, Scotland, and Wales are built from tag characters and are refused with them.
-- A write is sent once. A redirect is not followed (a renamed repository is not the one approved). After a network failure, a 5xx, or an unexpected 2xx the message says that it may have been done anyway. A 201 with an unreadable answer counts as done. A timeout from the host does not say this yet.
+- A write is sent once. A redirect is not followed (a renamed repository is not the one approved). After a network failure, a 5xx, or an unexpected 2xx the message says that it may have been done anyway. A 201 with an unreadable answer counts as done. A timeout from the host says it too since part 2.
 - `act_types` in a GitHub entry takes known types only, so a typo turns the connector off with a reason.
 - The approval's summary keeps its line breaks in the UI, so a draft reads as it will be posted.
-- Known gap: with acts off (the default) an approved draft is denied at `act` and the owner sees nothing in the inbox (audit log and `onError` only). Next part.
+- Known gap, closed in part 2: with acts off (the default) an approved draft was denied at `act` and the owner saw nothing in the inbox.
 - Alternative: drafts stored at the service; rejected as the default, see the first point.
+- No new outside dependencies.
+
+## 2026-12-23: When an approved reply is not sent (M4-T06, part 2)
+- A reply that could not be sent now (acts off for the connector or this type, connector off, removed, or not signed in, automation paused) says why in Approvals, and Approve is off. The daemon refuses it too (409 `blocked`), so the approval is not used up and the draft keeps waiting, until its 7 days are over. Alternative: let the owner approve and report the denial after; rejected, because it loses the draft.
+- One check for both: `ConnectorHost.actBlock`, which `act` runs again itself. Refusing early is a convenience, not the guard. The audit log now names the block more exactly (`disabled`, `unauthorized`, `not_supported` were all `act_not_enabled`).
+- Only requests from Ask (source `chat`) are checked, because only those are sent through `ConnectorHost.act`. Whatever sends others that way later must join `WorkspaceProposalActions.blocked`.
+- A failed send is kept in `.deskos/unsent/` with its text until the owner dismisses it. The record is written before sending: if that fails, nothing is sent, and if DeskOS dies while sending, the next start shows it as uncertain.
+- "Not sent" is said only when it is known: a denial, or a `ConnectorFailure` without `uncertain`. Everything else (the host's timeout, an unreadable result, an unknown error) says that it may have been sent. A connector must set `uncertain: true` on a failed write that may have arrived.
+- No "send again" button: the approval is spent, and after an uncertain send a second one could post twice. The text can be copied.
 - No new outside dependencies.
 
 ## Spec deviations

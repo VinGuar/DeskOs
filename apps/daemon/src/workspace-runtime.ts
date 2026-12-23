@@ -44,6 +44,7 @@ import {
   SecretStore,
   sandboxProviderPoint,
   saveIndexSnapshot,
+  UnsentStore,
   Vault,
   WorkItemsContextSource,
   WorkspaceProposalActions,
@@ -148,6 +149,14 @@ export type WorkspaceConfigInput = z.input<typeof workspaceConfigSchema>;
 /** Extension id of the sandbox provider core ships (an empty folder per job). */
 export const SCRATCH_PROVIDER_ID = "core.scratch";
 
+/** Approving now would send nothing, for a reason the owner can read. */
+export class ApprovalBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ApprovalBlockedError";
+  }
+}
+
 /** The one human who decides approvals on a local install. */
 export const OWNER: AuditActor = Object.freeze({ type: "user", id: "owner" });
 
@@ -181,6 +190,8 @@ export class WorkspaceRuntime {
   readonly config: Readonly<WorkspaceConfig>;
   readonly audit: AuditLog;
   readonly approvals: ApprovalGate;
+  /** Approved replies that did not clearly go through. */
+  readonly unsent: UnsentStore;
   readonly scheduler: Scheduler;
   readonly secrets: SecretStore;
   readonly connectors: ConnectorHost;
@@ -235,12 +246,14 @@ export class WorkspaceRuntime {
     jobQueue: JobManager;
     chat: ChatEngine;
     proposals: WorkspaceProposalActions;
+    unsent: UnsentStore;
     scratch: ScratchSandboxProvider;
     onError: (err: unknown) => void;
   }) {
     this.config = Object.freeze(parts.config);
     this.audit = parts.audit;
     this.approvals = parts.approvals;
+    this.unsent = parts.unsent;
     this.#inbox = parts.inbox;
     this.scheduler = parts.scheduler;
     this.secrets = parts.secrets;
@@ -305,6 +318,13 @@ export class WorkspaceRuntime {
     registerCoreNoteTypes(notes);
     const vault = new Vault({ root: config.path, schemas: notes, ...withClock });
     const { index } = await loadIndex(vault);
+    const unsent = new UnsentStore({
+      internalDir,
+      workspaceId,
+      bus: opts.bus,
+      onError,
+      ...withClock,
+    });
     const jobs = new JobRepository({ internalDir, workspaceId, ...withClock });
     const secrets = new SecretStore({ internalDir, workspaceId, keychain: opts.keychain });
     let runtime: WorkspaceRuntime | null = null;
@@ -437,6 +457,7 @@ export class WorkspaceRuntime {
       sources,
       connectors,
       approvals,
+      unsent,
       startJob,
       onError,
     });
@@ -476,6 +497,7 @@ export class WorkspaceRuntime {
       jobQueue,
       chat,
       proposals,
+      unsent,
       scratch,
       onError,
     });
@@ -486,6 +508,7 @@ export class WorkspaceRuntime {
         onError(err);
       }
     }
+    await unsent.start();
     // Reply drafts still in the inbox from before a restart are sent once approved.
     proposals.start();
     if (opts.paused) await runtime.pause();
@@ -513,7 +536,16 @@ export class WorkspaceRuntime {
     return this.#inbox.list();
   }
 
-  approve(pendingId: string, note?: string): Promise<Approval> {
+  /** Why approving a request would send nothing now. Null: it can be approved. */
+  blocked(request: PendingAction): string | null {
+    return this.#proposals.blocked(request);
+  }
+
+  /** A request that could not be sent keeps waiting: approving would only use it up. */
+  async approve(pendingId: string, note?: string): Promise<Approval> {
+    const request = this.pending().find((p) => p.id === pendingId);
+    const blocked = request ? this.blocked(request) : null;
+    if (blocked !== null) throw new ApprovalBlockedError(blocked);
     return this.#inbox.approve(pendingId, { by: OWNER, ...(note === undefined ? {} : { note }) });
   }
 

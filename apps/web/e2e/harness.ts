@@ -82,6 +82,24 @@ writeFileSync(
   "# Budget plan\n\nThe budget is due Friday. Sam has the numbers.\n",
 );
 
+// An approved reply that an earlier run could not send.
+const unsentDir = path.join(root, "work", ".deskos", "unsent");
+mkdirSync(unsentDir, { recursive: true });
+writeFileSync(
+  path.join(unsentDir, "late-reply.json"),
+  JSON.stringify({
+    id: "late-reply",
+    workspace_id: "work",
+    created_at: "2026-01-01T09:00:00Z",
+    updated_at: "2026-01-01T09:00:00Z",
+    source: "chat",
+    title: "Reply about the compost",
+    summary: "Saturday works.",
+    action: { type: "message.reply", target: "club:compost" },
+    state: "sending",
+  }),
+);
+
 /** Ask's model: cites what it was sent, suggests things, or stalls when asked to. */
 const chatModel = new FakeChatModel((req) => {
   const question = req.messages.at(-1)?.content ?? "";

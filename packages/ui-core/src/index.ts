@@ -7,6 +7,7 @@ export {
   type PackStatusView,
   type PanelView,
   type PendingActionView,
+  type UnsentActionView,
   type WorkspaceSummary,
 } from "./api/client.ts";
 export {

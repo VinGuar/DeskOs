@@ -120,6 +120,44 @@ describe("shell rendering", () => {
       <ApprovalsList pending={[pending]} busy="p1" onApprove={noop} onReject={noop} />,
     );
     expect(busy).toContain("disabled");
+    const why = "Sending is turned off for the connector.";
+    const blocked = renderToString(
+      <ApprovalsList
+        pending={[{ ...pending, blocked: why }]}
+        busy={null}
+        onApprove={noop}
+        onReject={noop}
+      />,
+    );
+    expect(blocked).toContain(why);
+    // Approve is off, Reject is not.
+    expect(blocked.match(/<button[^>]*disabled/g)).toHaveLength(1);
+    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*aria-describedby="blocked-p1"/);
+    const unsent = {
+      id: "u1",
+      title: "Reply to Sam",
+      summary: "Friday works.",
+      updated_at: "2026-01-01T00:00:00Z",
+      action: { type: "message.reply", target: "mail:t-1" },
+      reason: "no answer",
+    };
+    const failed = renderToString(
+      <ApprovalsList
+        pending={[]}
+        unsent={[
+          { ...unsent, state: "failed" },
+          { ...unsent, id: "u2", state: "uncertain" },
+        ]}
+        busy={null}
+        onApprove={noop}
+        onReject={noop}
+      />,
+    );
+    expect(failed).toContain("This was not sent. Reason: no answer");
+    expect(failed).toContain("This may have been sent.");
+    expect(failed).toContain("Friday works.");
+    expect(failed).not.toContain("Nothing waiting for approval.");
+    expectNoInlineStyles(blocked + failed);
     const audit = renderToString(
       <AuditTable
         total={2}

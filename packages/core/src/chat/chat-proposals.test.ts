@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   FakeChatModel,
@@ -10,7 +10,9 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalGate } from "../approvals/approval-gate.ts";
 import { AuditLog } from "../audit/audit-log.ts";
+import type { ConnectorConfigInput } from "../connectors/connector.ts";
 import { ConnectorHost } from "../connectors/connector-host.ts";
+import { UnsentStore } from "../connectors/unsent-store.ts";
 import { registerCoreNoteTypes } from "../entities/notes.ts";
 import { NoteIndex } from "../search/note-index.ts";
 import { SecretStore } from "../secrets/secret-store.ts";
@@ -104,7 +106,9 @@ async function setup(opts: { reply?: boolean; actTypes?: string[] } = {}) {
   const index = new NoteIndex();
   const source = threadSource(opts.reply === false ? { reply: false } : {});
   const errors: unknown[] = [];
+  const unsent = new UnsentStore({ internalDir, workspaceId, clock });
   const actions = new WorkspaceProposalActions({
+    unsent,
     vault,
     index,
     sources: () => [source],
@@ -146,6 +150,7 @@ async function setup(opts: { reply?: boolean; actTypes?: string[] } = {}) {
     mail,
     source,
     actions,
+    unsent,
     errors,
     ask,
     actionsLog,
@@ -279,6 +284,138 @@ describe("Ask proposals: the owner's accept", () => {
     await until(() => s.errors.length === 1);
     expect(s.mail.performed).toEqual([]);
     expect(await s.actionsLog()).toContain("act.denied");
+    expect(s.unsent.list()).toMatchObject([
+      { state: "failed", reason: expect.stringMatching(/not_enabled/) },
+    ]);
+  });
+
+  /** A reply draft waiting in the inbox. */
+  async function waiting(s: Awaited<ReturnType<typeof setup>>) {
+    const { id, mid } = await s.ask();
+    await s.engine.acceptProposal(id, mid, "P4", { body: "Sam, Friday." });
+    const pending = s.inbox.list()[0];
+    if (!pending) throw new Error("nothing in the inbox");
+    return pending;
+  }
+  const by = { type: "user", id: "owner" } as const;
+  const reopen = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const store = new UnsentStore({ internalDir: s.internalDir, workspaceId: "ws-a" });
+    await store.start();
+    return store;
+  };
+
+  it("says before the approval why a reply could not be sent", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    expect(s.actions.blocked(pending)).toBeNull();
+    const on = { capabilities: ["read", "draft", "act"], act_types: ["message.reply"] } as const;
+    const why = async (config: ConnectorConfigInput) => {
+      await s.connectors.configure("mail", config);
+      return s.actions.blocked(pending);
+    };
+    const off = /turned off for the connector "mail".*"message\.reply" to its act_types/;
+    expect(await why({})).toMatch(off);
+    expect(await why({ capabilities: [...on.capabilities], act_types: ["other"] })).toMatch(off);
+    const enabled = { capabilities: [...on.capabilities], act_types: [...on.act_types] };
+    expect(await why({ ...enabled, enabled: false })).toMatch(/"mail" is turned off/);
+    expect(await why(enabled)).toBeNull();
+    s.mail.failNext("health", "unauthorized");
+    await s.connectors.checkHealth("mail");
+    expect(s.actions.blocked(pending)).toMatch(/not signed in/);
+    await s.connectors.checkHealth("mail");
+    s.approvals.pause();
+    expect(s.actions.blocked(pending)).toMatch(/paused/);
+    // Requests from elsewhere are not sent this way, so nothing is said about them.
+    expect(s.actions.blocked({ ...pending, source: "garden/beds" })).toBeNull();
+    s.approvals.resume();
+    await s.connectors.remove("mail");
+    expect(s.actions.blocked(pending)).toMatch(/no connector "mail"/);
+    await s.connectors.add(
+      new FakeConnector({ id: "mail", kind: "email", capabilities: ["read", "draft"] }),
+      enabled,
+    );
+    expect(s.actions.blocked(pending)).toMatch(/cannot send anything/);
+  });
+
+  it("keeps a reply that was not sent, with its text, until it is dismissed", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    s.mail.failNext("act", "error");
+    await s.inbox.approve(pending.id, { by });
+    await until(() => s.errors.length === 1);
+    expect(s.unsent.list()).toMatchObject([
+      {
+        id: pending.id,
+        title: "Reply to Budget question from Sam",
+        summary: pending.summary,
+        state: "failed",
+        reason: "source is down",
+      },
+    ]);
+    // It is still there after a restart, and gone for good once dismissed.
+    expect((await reopen(s)).list()).toEqual(s.unsent.list());
+    expect(await s.unsent.dismiss(pending.id)).toBe(true);
+    expect(await s.unsent.dismiss(pending.id)).toBe(false);
+    expect((await reopen(s)).list()).toEqual([]);
+  });
+
+  it("says when a reply may have been sent: no answer in time, or an unreadable one", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    s.mail.failNext("act", "hang");
+    await s.inbox.approve(pending.id, { by });
+    await until(() => s.mail.calls.some((c) => c.op === "act"));
+    // Being sent is not a failure yet, and cannot be dismissed.
+    expect(s.unsent.list()).toEqual([]);
+    expect(await s.unsent.dismiss(pending.id)).toBe(false);
+    await s.clock.tick(60_000);
+    await until(() => s.unsent.list().length === 1);
+    expect(s.unsent.list()[0]).toMatchObject({
+      state: "uncertain",
+      reason: expect.stringMatching(/may have been done anyway/),
+    });
+    const second = await waiting(s);
+    s.mail.failNext("act", "malformed");
+    await s.inbox.approve(second.id, { by });
+    await until(() => s.unsent.list().length === 2);
+    expect(s.unsent.list().map((u) => u.state)).toEqual(["uncertain", "uncertain"]);
+  });
+
+  it("a send cut off by a crash shows up as uncertain at the next start", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    s.mail.failNext("act", "hang");
+    await s.inbox.approve(pending.id, { by });
+    await until(() => s.mail.calls.some((c) => c.op === "act"));
+    const next = await reopen(s);
+    expect(next.list()).toMatchObject([
+      { id: pending.id, state: "uncertain", reason: "DeskOS stopped while this was being sent" },
+    ]);
+  });
+
+  it("a reply that went through leaves nothing behind", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    await s.inbox.approve(pending.id, { by });
+    await until(() => s.mail.performed.length === 1);
+    const folder = path.join(s.internalDir, "unsent");
+    await until(() => readdirSync(folder).length === 0);
+    expect(s.unsent.list()).toEqual([]);
+  });
+
+  it("does not send when it cannot be tracked, and skips records it cannot read", async () => {
+    const s = await setup();
+    const pending = await waiting(s);
+    writeFileSync(path.join(s.internalDir, "unsent"), "a file, not a folder");
+    await s.inbox.approve(pending.id, { by });
+    await until(() => s.unsent.list().length === 1);
+    expect(s.mail.performed).toEqual([]);
+    expect(s.unsent.list()[0]?.state).toBe("failed");
+
+    const other = await setup();
+    mkdirSync(path.join(other.internalDir, "unsent"), { recursive: true });
+    writeFileSync(path.join(other.internalDir, "unsent", "bad.json"), "{");
+    expect((await reopen(other)).list()).toEqual([]);
   });
 
   it("re-attaches to reply drafts still in the inbox after a restart", async () => {
@@ -287,6 +424,7 @@ describe("Ask proposals: the owner's accept", () => {
     await s.engine.acceptProposal(id, mid, "P4");
     s.actions.close();
     const again = new WorkspaceProposalActions({
+      unsent: s.unsent,
       vault: s.vault,
       index: s.index,
       sources: () => [s.source],

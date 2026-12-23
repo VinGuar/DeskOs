@@ -148,7 +148,10 @@ describe("posting a comment", () => {
     const headers = { location: `${API}/repositories/1/issues/12/comments` };
     for (const status of [301, 307]) {
       const s = setup({ answer: () => new Response(null, { status, headers }) });
-      await expect(act(s)).rejects.toThrow(/nothing was sent: .* has moved/);
+      await expect(act(s)).rejects.toMatchObject({
+        message: expect.stringMatching(/nothing was sent: .* has moved/),
+        uncertain: false,
+      });
       expect(s.sent).toHaveLength(1);
     }
   });
@@ -160,7 +163,10 @@ describe("posting a comment", () => {
       () => Promise.reject(new TypeError("fetch failed")),
     ]) {
       const s = setup({ answer });
-      await expect(act(s)).rejects.toThrow(/may have been done anyway/);
+      await expect(act(s)).rejects.toMatchObject({
+        message: expect.stringMatching(/may have been done anyway/),
+        uncertain: true,
+      });
       expect(s.sent).toHaveLength(1);
     }
   });

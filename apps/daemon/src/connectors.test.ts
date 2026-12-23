@@ -9,7 +9,7 @@ import {
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { HttpFetch } from "@deskos/connector-github";
-import { definePack, PackCatalog, panelPoint } from "@deskos/core";
+import { CHAT_APPROVAL_SOURCE, definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeOsAdapter } from "@deskos/os-fake";
 import { FakeClock, FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
@@ -163,6 +163,67 @@ describe("connectors from config", () => {
       posted.push(...github.calls.slice(before).map((c) => `${id} ${c.path}`));
     }
     expect(posted).toEqual(["on /repos/octo/garden/issues/3/comments"]);
+  });
+
+  it("keeps a reply waiting while posting is off, and shows one that did not clearly go through", async () => {
+    const s = await setup({
+      off: [gh],
+      on: [{ ...gh, capabilities: ["read", "draft", "act"], act_types: ["comment"] }],
+    });
+    const ids: Record<string, string> = {};
+    for (const id of ["off", "on"]) {
+      await s.call("PUT", `${id}/connectors/gh/token`, JSON.stringify({ token: GOOD[0] }));
+      const w = s.workspace(id);
+      const pending = await w.approvals.submit({
+        title: "Reply to the garden",
+        summary: "Hi",
+        action: { type: "comment", target: "gh:octo/garden#3", params: { text: "Hi" } },
+        requested_by: { type: "user", id: "owner" },
+        source: CHAT_APPROVAL_SOURCE,
+      });
+      ids[id] = pending.id;
+    }
+    // A restart picks up what waits in the inbox.
+    await s.stop();
+    const daemon = await Daemon.start({
+      configDir: s.configDir,
+      keychain: s.keychain,
+      catalog: new PackCatalog([board]),
+      port: 0,
+      os: new FakeOsAdapter(),
+      connectorProviders: builtInConnectors({ fetch: s.github.fetch }),
+      onError: () => {},
+    });
+    cleanups.push(() => daemon.stop(0));
+    const call = async (method: string, urlPath: string) => {
+      const res = await fetch(`${daemon.url}/api/workspaces/${urlPath}`, {
+        method,
+        headers: { authorization: `Bearer ${daemon.token}` },
+      });
+      return { status: res.status, json: JSON.parse(await res.text()) };
+    };
+    const before = s.github.calls.length;
+    const refused = await call("POST", `off/approvals/${ids.off}/approve`);
+    expect(refused).toMatchObject({
+      status: 409,
+      json: { error: "blocked", detail: expect.stringMatching(/turned off/) },
+    });
+    expect((await call("GET", "off/approvals")).json).toMatchObject({
+      pending: [{ id: ids.off, blocked: refused.json.detail }],
+      unsent: [],
+    });
+    expect(s.github.calls).toHaveLength(before);
+
+    expect((await call("GET", "on/approvals")).json.pending).toMatchObject([{ blocked: null }]);
+    expect((await call("POST", `on/approvals/${ids.on}/approve`)).status).toBe(200);
+    // The scripted GitHub answers 200, not 201: nobody can say whether it was posted.
+    await expect
+      .poll(async () => (await call("GET", "on/approvals")).json, { timeout: 10_000 })
+      .toMatchObject({ pending: [], unsent: [{ id: ids.on, state: "uncertain", summary: "Hi" }] });
+    expect((await call("DELETE", `off/approvals/unsent/${ids.on}`)).status).toBe(404);
+    expect((await call("DELETE", `on/approvals/unsent/${ids.on}`)).status).toBe(200);
+    expect((await call("DELETE", `on/approvals/unsent/${ids.on}`)).status).toBe(404);
+    expect((await call("GET", "on/approvals")).json).toEqual({ pending: [], unsent: [] });
   });
 
   it.each([

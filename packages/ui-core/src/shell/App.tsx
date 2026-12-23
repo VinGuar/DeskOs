@@ -12,6 +12,7 @@ import {
   type NoteView,
   type PanelView,
   type PendingActionView,
+  type UnsentActionView,
   type Vocabulary,
   type WorkspaceSummary,
 } from "../api/client.ts";
@@ -79,6 +80,7 @@ export interface AppProps {
     view: View;
     panels: PanelView[];
     pending: PendingActionView[];
+    unsent: UnsentActionView[];
     audit: { entries: AuditEntryView[]; total: number };
     paused: boolean;
     paletteOpen: boolean;
@@ -100,6 +102,7 @@ export function App(props: AppProps): ReactNode {
   const [view, setView] = useState<View>(init.view ?? "home");
   const [panels, setPanels] = useState<PanelView[]>(init.panels ?? []);
   const [pending, setPending] = useState<PendingActionView[]>(init.pending ?? []);
+  const [unsent, setUnsent] = useState<UnsentActionView[]>(init.unsent ?? []);
   const [audit, setAudit] = useState(init.audit ?? { entries: [], total: 0 });
   const [auditFilter, setAuditFilter] = useState("");
   const [paused, setPaused] = useState(init.paused ?? false);
@@ -165,7 +168,11 @@ export function App(props: AppProps): ReactNode {
   });
 
   const loadPending = useCallback(
-    (ws: string) => client.approvals(ws).then(setPending, fail),
+    (ws: string) =>
+      client.approvals(ws).then((r) => {
+        setPending(r.pending);
+        setUnsent(r.unsent);
+      }, fail),
     [client, fail],
   );
   const loadPanels = useCallback(
@@ -253,9 +260,11 @@ export function App(props: AppProps): ReactNode {
     (v: NavView) => {
       if (v === "jobs") openReview(null);
       if (v === "pastes") pastes.refresh();
+      // A connector may have been signed in since the list was loaded.
+      if (v === "approvals" && current !== null) void loadPending(current);
       setView(v);
     },
-    [openReview, pastes.refresh],
+    [openReview, pastes.refresh, current, loadPending],
   );
 
   const openJobPage = useCallback(
@@ -362,7 +371,11 @@ export function App(props: AppProps): ReactNode {
     return stream.subscribe(current, LIVE_TOPICS, (event) => {
       if (event.topic.startsWith("approval.")) void loadPending(current);
       if (event.topic.startsWith("pack.")) void loadPanels(current);
-      if (event.topic.startsWith("automation.")) void client.automation().then(setPaused, fail);
+      if (event.topic.startsWith("automation.")) {
+        void client.automation().then(setPaused, fail);
+        // What can be sent depends on it.
+        void loadPending(current);
+      }
       if (event.topic === "job.log") {
         // The open job's transcript follows along; nothing else reloads per entry.
         const p = event.payload as { job_id?: unknown; entry?: unknown } | undefined;
@@ -427,11 +440,28 @@ export function App(props: AppProps): ReactNode {
         else await client.reject(current, id, trimmed || undefined);
         await loadPending(current);
       } catch (err) {
-        fail(err);
+        // The request itself says why it cannot be sent.
+        if (!(err instanceof DaemonError && err.code === "blocked")) fail(err);
         await loadPending(current);
       } finally {
         setBusy(null);
       }
+    },
+    [client, current, fail, loadPending],
+  );
+
+  const dismissUnsent = useCallback(
+    async (id: string) => {
+      if (current === null) return;
+      setBusy(id);
+      try {
+        await client.dismissUnsent(current, id);
+      } catch (err) {
+        // Already gone, for example dismissed in another window.
+        if (!(err instanceof DaemonError && err.code === "unknown_unsent")) fail(err);
+      }
+      await loadPending(current);
+      setBusy(null);
     },
     [client, current, fail, loadPending],
   );
@@ -488,7 +518,7 @@ export function App(props: AppProps): ReactNode {
       id: "approvals",
       label: "Approvals",
       icon: "inbox",
-      count: pending.length,
+      count: pending.length + unsent.length,
       countLabel: "waiting",
     },
     { id: "modes", label: "Modes", icon: "layout" },
@@ -727,7 +757,9 @@ export function App(props: AppProps): ReactNode {
     content = (
       <ApprovalsList
         pending={pending}
+        unsent={unsent}
         busy={busy}
+        onDismiss={(id) => void dismissUnsent(id)}
         onApprove={(id, note) => void decide("approve", id, note)}
         onReject={(id, note) => void decide("reject", id, note)}
       />

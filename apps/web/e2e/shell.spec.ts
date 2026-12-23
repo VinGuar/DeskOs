@@ -88,6 +88,20 @@ test("approve and reject from the inbox, and see both in the audit log", async (
   await expect(page.locator('tr[data-action="approval.rejected"]').first()).toBeVisible();
 });
 
+test("a reply that may not have gone through is shown until dismissed", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: /^Approvals/ }).click();
+  const late = page.locator('[data-unsent-id="late-reply"]');
+  await expect(late).toContainText("Saturday works.");
+  await expect(late).toContainText("This may have been sent.");
+  await late.getByRole("button", { name: "Dismiss" }).click();
+  await expect(late).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: /^Approvals/ }).click();
+  await expect(page.getByRole("heading", { name: "Approvals" })).toBeVisible();
+  await expect(late).toHaveCount(0);
+});
+
 test("a new request appears live, without a reload", async ({ page }) => {
   await open(page);
   await expect(page.getByText("Live", { exact: true })).toBeVisible();

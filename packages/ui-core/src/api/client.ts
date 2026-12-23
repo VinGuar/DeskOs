@@ -22,8 +22,22 @@ export const pendingActionSchema = z.looseObject({
     target: z.string(),
     params: z.record(z.string(), z.unknown()),
   }),
+  /** Why approving it would send nothing now. */
+  blocked: z.string().nullish(),
 });
 export type PendingActionView = z.output<typeof pendingActionSchema>;
+
+/** An approved action that did not clearly go through. */
+export const unsentActionSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  summary: z.string().optional(),
+  updated_at: z.string(),
+  action: z.looseObject({ type: z.string(), target: z.string() }),
+  state: z.enum(["failed", "uncertain"]),
+  reason: z.string(),
+});
+export type UnsentActionView = z.output<typeof unsentActionSchema>;
 
 export const auditEntrySchema = z.looseObject({
   id: z.string(),
@@ -444,13 +458,25 @@ export class DaemonClient {
     return r.workspaces;
   }
 
-  async approvals(workspaceId: string): Promise<PendingActionView[]> {
-    const r = await this.#call(
+  async approvals(
+    workspaceId: string,
+  ): Promise<{ pending: PendingActionView[]; unsent: UnsentActionView[] }> {
+    return this.#call(
       "GET",
       `${ws(workspaceId)}/approvals`,
-      z.object({ pending: z.array(pendingActionSchema) }),
+      z.object({
+        pending: z.array(pendingActionSchema),
+        unsent: z.array(unsentActionSchema).default([]),
+      }),
     );
-    return r.pending;
+  }
+
+  async dismissUnsent(workspaceId: string, id: string): Promise<void> {
+    await this.#call(
+      "DELETE",
+      `${ws(workspaceId)}/approvals/unsent/${encodeURIComponent(id)}`,
+      z.object({ dismissed: z.literal(true) }),
+    );
   }
 
   async approve(workspaceId: string, pendingId: string, note?: string): Promise<void> {

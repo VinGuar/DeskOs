@@ -29,7 +29,7 @@ import {
   tokensEqual,
   WS_PROTOCOL,
 } from "./security.ts";
-import type { WorkspaceRuntime } from "./workspace-runtime.ts";
+import { ApprovalBlockedError, type WorkspaceRuntime } from "./workspace-runtime.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_WS_MESSAGE_BYTES = 64 * 1024;
@@ -224,7 +224,12 @@ export class DaemonServer {
       }),
     );
     api.get("/workspaces/:ws/approvals", (c) =>
-      this.#withWorkspace(c, (w) => c.json({ pending: w.pending() })),
+      this.#withWorkspace(c, (w) =>
+        c.json({
+          pending: w.pending().map((p) => ({ ...p, blocked: w.blocked(p) })),
+          unsent: w.unsent.list(),
+        }),
+      ),
     );
     api.post("/workspaces/:ws/approvals/:id/approve", (c) =>
       this.#withWorkspace(c, async (w) => {
@@ -242,9 +247,19 @@ export class DaemonServer {
           });
         } catch (err) {
           if (err instanceof NotPendingError) return c.json({ error: "not_pending" }, 404);
+          if (err instanceof ApprovalBlockedError) {
+            return c.json({ error: "blocked", detail: err.message }, 409);
+          }
           throw err;
         }
       }),
+    );
+    api.delete("/workspaces/:ws/approvals/unsent/:id", (c) =>
+      this.#withWorkspace(c, async (w) =>
+        (await w.unsent.dismiss(c.req.param("id")))
+          ? c.json({ dismissed: true })
+          : c.json({ error: "unknown_unsent" }, 404),
+      ),
     );
     api.post("/workspaces/:ws/approvals/:id/reject", (c) =>
       this.#withWorkspace(c, async (w) => {

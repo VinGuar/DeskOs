@@ -1,5 +1,10 @@
 import { Component, type ReactNode, useState } from "react";
-import type { AuditEntryView, PanelView, PendingActionView } from "../api/client.ts";
+import type {
+  AuditEntryView,
+  PanelView,
+  PendingActionView,
+  UnsentActionView,
+} from "../api/client.ts";
 import type { PaletteCommand } from "../palette/palette.ts";
 import type { PanelProps, PanelRegistry } from "../panels/registry.ts";
 import { formatTime, formatUntil } from "./format.ts";
@@ -85,10 +90,13 @@ export function PanelGrid(props: {
 
 export function ApprovalsList(props: {
   pending: readonly PendingActionView[];
+  unsent?: readonly UnsentActionView[];
   busy: string | null;
   onApprove: (id: string, note: string) => void;
   onReject: (id: string, note: string) => void;
+  onDismiss?: (id: string) => void;
 }): ReactNode {
+  const unsent = props.unsent ?? [];
   return (
     <section className="dk-page dk-page-narrow" aria-labelledby="approvals-title">
       <PageHeader
@@ -96,7 +104,19 @@ export function ApprovalsList(props: {
         title="Approvals"
         subtitle="Actions waiting for your OK. Nothing runs until you approve it."
       />
-      {props.pending.length === 0 ? (
+      {unsent.length > 0 ? (
+        <ul className="dk-approvals dk-unsent" aria-label="Did not go through">
+          {unsent.map((u) => (
+            <UnsentItem
+              key={u.id}
+              item={u}
+              busy={props.busy === u.id}
+              onDismiss={() => props.onDismiss?.(u.id)}
+            />
+          ))}
+        </ul>
+      ) : null}
+      {props.pending.length === 0 && unsent.length > 0 ? null : props.pending.length === 0 ? (
         <EmptyState icon="inbox" title="All clear">
           Nothing waiting for approval. When something needs your OK, it shows up here.
         </EmptyState>
@@ -117,6 +137,46 @@ export function ApprovalsList(props: {
   );
 }
 
+/** Something the owner approved that did not clearly go through, with its text so it is not lost. */
+function UnsentItem(props: {
+  item: UnsentActionView;
+  busy: boolean;
+  onDismiss: () => void;
+}): ReactNode {
+  const u = props.item;
+  const uncertain = u.state === "uncertain";
+  const what = uncertain
+    ? "This may have been sent. Look there before you send it again."
+    : "This was not sent.";
+  return (
+    <li className="dk-approval" data-unsent-id={u.id}>
+      <div className="dk-approval-text">
+        <h2 className="dk-approval-title">{u.title}</h2>
+        {u.summary ? <p className="dk-approval-summary">{u.summary}</p> : null}
+        <p className="dk-approval-meta">
+          <span>
+            {"Action "}
+            <code>{u.action.type}</code>
+          </span>
+          <span>
+            {"Target "}
+            <code>{u.action.target}</code>
+          </span>
+          <time dateTime={u.updated_at}>{formatTime(u.updated_at)}</time>
+        </p>
+      </div>
+      <p className="dk-callout" data-tone={uncertain ? "warn" : "danger"} role="alert">
+        {`${what} Reason: ${u.reason}`}
+      </p>
+      <div className="dk-approval-foot dk-approval-foot-end">
+        <button type="button" className="dk-btn" disabled={props.busy} onClick={props.onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </li>
+  );
+}
+
 function ApprovalItem(props: {
   item: PendingActionView;
   busy: boolean;
@@ -126,6 +186,7 @@ function ApprovalItem(props: {
   const [note, setNote] = useState("");
   const p = props.item;
   const noteId = `note-${p.id}`;
+  const blockedId = `blocked-${p.id}`;
   return (
     <li className="dk-approval" data-pending-id={p.id}>
       <div className="dk-approval-head">
@@ -161,6 +222,11 @@ function ApprovalItem(props: {
         </summary>
         <pre className="dk-pre">{JSON.stringify(p.action.params, null, 2)}</pre>
       </details>
+      {p.blocked ? (
+        <p id={blockedId} className="dk-callout" data-tone="warn" role="note">
+          {p.blocked}
+        </p>
+      ) : null}
       <div className="dk-approval-foot">
         <div className="dk-field">
           <label className="dk-label" htmlFor={noteId}>
@@ -186,7 +252,8 @@ function ApprovalItem(props: {
         <button
           type="button"
           className="dk-btn dk-btn-primary"
-          disabled={props.busy}
+          disabled={props.busy || Boolean(p.blocked)}
+          aria-describedby={p.blocked ? blockedId : undefined}
           onClick={() => props.onApprove(p.id, note)}
         >
           <Icon name="check" />

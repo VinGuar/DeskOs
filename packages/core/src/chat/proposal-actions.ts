@@ -1,6 +1,11 @@
-import type { ApprovalGate } from "../approvals/approval-gate.ts";
+import type { Approval, ApprovalGate, PendingAction } from "../approvals/approval-gate.ts";
 import type { AuditActor } from "../audit/audit-log.ts";
-import type { ConnectorHost } from "../connectors/connector-host.ts";
+import {
+  type ActBlock,
+  type ConnectorHost,
+  mayHaveHappened,
+} from "../connectors/connector-host.ts";
+import type { UnsentStore } from "../connectors/unsent-store.ts";
 import { NoteRepository } from "../entities/note-repository.ts";
 import { type PRIORITIES, workItemSchema } from "../entities/notes.ts";
 import { syncNote } from "../search/index-sync.ts";
@@ -58,6 +63,8 @@ export interface WorkspaceProposalActionsOptions {
   sources: () => readonly ChatContextSource[];
   connectors?: ConnectorHost;
   approvals?: ApprovalGate;
+  /** Where an approved reply that did not clearly go through is kept for the owner. */
+  unsent: UnsentStore;
   /** Creates and queues a job in this workspace; returns its id. Absent: jobs only open the form. */
   startJob?: (input: { title: string; instructions: string }) => Promise<{ id: string }>;
   onError?: (err: unknown) => void;
@@ -91,6 +98,21 @@ export class WorkspaceProposalActions implements ProposalActions {
 
   close(): void {
     this.#closed = true;
+  }
+
+  /**
+   * Why approving this request would send nothing now, in words for the owner.
+   * Null when it would be tried, and for requests that are not replies.
+   */
+  blocked(request: PendingAction): string | null {
+    const { connectors, approvals } = this.#o;
+    if (request.source !== CHAT_APPROVAL_SOURCE || !connectors || !approvals) return null;
+    const { type, target } = request.action;
+    const block = connectors.actBlock({ type, target });
+    if (block !== null) return blockText(block, target.split(":", 1)[0] ?? "", type);
+    return approvals.paused
+      ? "Automation is paused, so this cannot be sent. Resume automation first."
+      : null;
   }
 
   async startJob(input: { title: string; instructions: string }): Promise<ProposalResult> {
@@ -165,14 +187,49 @@ export class WorkspaceProposalActions implements ProposalActions {
   #watch(pendingId: string): void {
     const { connectors, approvals } = this.#o;
     if (!connectors || !approvals || this.#watching.has(pendingId)) return;
+    const request = approvals.list().find((p) => p.id === pendingId);
+    if (!request) return;
     this.#watching.add(pendingId);
     void approvals
       .awaitDecision(pendingId)
       .then(async (decision) => {
         if (decision.kind !== "approval" || this.#closed) return;
-        await connectors.act(decision);
+        await this.#send(connectors, decision, request);
       })
       .catch((err: unknown) => this.#onError(err))
       .finally(() => this.#watching.delete(pendingId));
+  }
+
+  async #send(connectors: ConnectorHost, approval: Approval, request: PendingAction) {
+    const { unsent } = this.#o;
+    let tried = false;
+    try {
+      await unsent.sending(request);
+      tried = true;
+      await connectors.act(approval);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message || err.name : String(err);
+      await unsent.failed(request.id, reason, tried && mayHaveHappened(err));
+      throw err;
+    }
+    await unsent.sent(request.id);
+  }
+}
+
+function blockText(block: ActBlock, connector: string, type: string): string {
+  const restart = "then restart DeskOS";
+  switch (block) {
+    case "act_not_enabled":
+    case "type_not_enabled":
+      return `Sending is turned off for the connector "${connector}". To turn it on, add "act" to its capabilities and "${type}" to its act_types in the config, ${restart}. The RUNBOOK says which permission it needs.`;
+    case "disabled":
+      return `The connector "${connector}" is turned off. Turn it on in the config, ${restart}.`;
+    case "unauthorized":
+      return `The connector "${connector}" is not signed in. Connect it again (see the RUNBOOK) before approving this.`;
+    case "unknown_connector":
+      return `There is no connector "${connector}" in this workspace now. Put it back in the config, ${restart}.`;
+    case "not_supported":
+    case "no_gate":
+      return `The connector "${connector}" cannot send anything.`;
   }
 }

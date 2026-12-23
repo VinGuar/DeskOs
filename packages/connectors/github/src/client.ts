@@ -52,13 +52,10 @@ export class GitHubFailure extends ConnectorFailure {
   constructor(
     status: "unauthorized" | "rate_limited" | "error",
     message: string,
-    opts: { httpStatus?: number; retryAfterMs?: number } = {},
+    opts: { httpStatus?: number; retryAfterMs?: number; uncertain?: boolean } = {},
   ) {
-    super(
-      status,
-      message,
-      opts.retryAfterMs === undefined ? {} : { retryAfterMs: opts.retryAfterMs },
-    );
+    const { httpStatus: _, ...rest } = opts;
+    super(status, message, rest);
     this.name = "GitHubFailure";
     this.httpStatus = opts.httpStatus ?? null;
   }
@@ -336,7 +333,7 @@ function unsure(message: string, httpStatus?: number): GitHubFailure {
   return new GitHubFailure(
     "error",
     `${message}. It may have been done anyway: look on GitHub before trying again`,
-    httpStatus === undefined ? {} : { httpStatus },
+    { uncertain: true, ...(httpStatus === undefined ? {} : { httpStatus }) },
   );
 }
 

@@ -2698,6 +2698,14 @@ select.dk-input {
   border-top: 1px solid var(--dk-border);
 }
 
+.dk-approval-foot-end {
+  justify-content: flex-end;
+}
+
+.dk-unsent {
+  margin-bottom: 14px;
+}
+
 .dk-approval-foot .dk-field {
   flex: 1 1 260px;
 }

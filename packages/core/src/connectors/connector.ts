@@ -108,6 +108,11 @@ const FAILURE_BRAND = Symbol.for("deskos.ConnectorFailure");
 export class ConnectorFailure extends Error {
   readonly status: "unauthorized" | "rate_limited" | "error";
   readonly retryAfterMs: number | undefined;
+  /**
+   * For an act: the request may have arrived before this went wrong, so it may
+   * have been done. False promises that nothing was changed.
+   */
+  readonly uncertain: boolean;
 
   /**
    * True for any ConnectorFailure, including one created by another copy of
@@ -120,12 +125,13 @@ export class ConnectorFailure extends Error {
   constructor(
     status: "unauthorized" | "rate_limited" | "error",
     message: string,
-    opts: { retryAfterMs?: number } = {},
+    opts: { retryAfterMs?: number; uncertain?: boolean } = {},
   ) {
     super(message);
     this.name = "ConnectorFailure";
     this.status = status;
     this.retryAfterMs = opts.retryAfterMs;
+    this.uncertain = opts.uncertain ?? false;
     Object.defineProperty(this, FAILURE_BRAND, { value: true });
   }
 }

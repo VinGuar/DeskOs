@@ -112,7 +112,7 @@ describe("DaemonClient", () => {
     expect(await client.automation()).toBe(true);
     expect(await client.setPaused(true)).toBe(true);
     expect(await client.setPaused(false)).toBe(false);
-    expect(await client.approvals("w")).toEqual([]);
+    expect(await client.approvals("w")).toEqual({ pending: [], unsent: [] });
     expect(await client.packs("w")).toEqual([]);
     expect((await client.panels("w"))[0]?.value.size).toBe("medium");
   });
