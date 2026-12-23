@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 26)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 27)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, under way: its client done, the connector next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2124 passed and 37 skipped locally on Windows (overnight pass 26; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 26). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2156 passed and 37 skipped locally on Windows (overnight pass 27; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 26). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- MCP client (M4-T05 part 1): `packages/connectors/mcp-bridge/src/{client,process}.test.ts` (see TESTING.md), on scripted servers and a small real process. Not tried with a third-party server.
 - Outlook in the daemon (M4-T04 part 4): `apps/daemon/src/sign-ins.test.ts`, "Microsoft" (see TESTING.md), on a scripted Microsoft. Not tried with an account.
 - Outlook calendar connector (M4-T04 part 3): `packages/connectors/msgraph/src/{outlook-calendar,outlook-event}.test.ts` (see TESTING.md), on a scripted calendar. Not tried with an account.
 - Outlook mail connector (M4-T04 part 2): `packages/connectors/msgraph/src/{outlook,outlook-message}.test.ts` (see TESTING.md), on a scripted mailbox. Not tried with an account.
@@ -121,6 +122,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 27
+- Did: M4-T05 part 1 (`dd7e087`): read the MCP specification (2026-07-28, which dropped the handshake most servers still use), settled the design, built the client: starts a local server, finds out which revision it speaks, lists and reads resources, calls only tools the owner listed, stops idle or stuck servers with everything they started. Nothing uses it yet.
+- Verified by: lint, typecheck, boundary, em dash, and secret checks, `pnpm audit` (clean at high), `pnpm test:coverage` (a vitest worker crashed in `sign-ins.test.ts`, the known local flake, 2133 passed; the daemon suite rerun with coverage passed 200 of 200 with floors met, so all 2156 have passed), the real-process tests five times. No e2e run locally: no UI or daemon change. CI run 51327981448 on `dd7e087`: green on all six jobs including macOS.
+- Left off at: M4-T05 part 2, the connector.
+- Decisions: DECISIONS.md "MCP bridge: protocol and client (M4-T05, part 1)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 26
 - Did: M4-T04 part 4 (`3ef5384`): provider `microsoft` in the daemon for Outlook mail and calendar, `connect` without asking for a client secret, a sign-out message that fits a service without revoking, RUNBOOK steps. T04 done. Then fixed a test race (`32afe91`): the fake agent's record file could be read half written after a kill.
