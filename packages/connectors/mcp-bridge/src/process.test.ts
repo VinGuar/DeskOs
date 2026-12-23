@@ -86,13 +86,14 @@ describe("startServer", () => {
     "kills a server whose launcher ended first and left it running",
     async () => {
       const { client } = setup("orphan");
-      const first = await ask(client);
-      // Its parent changes once the launcher is gone.
-      await vi.waitFor(async () => expect((await ask(client)).ppid).not.toBe(first.ppid), {
+      const { pid: server, launcher } = await ask(client);
+      await vi.waitFor(() => expect(isRunning(Number(launcher))).toBe(false), {
         timeout: 10_000,
         interval: 50,
       });
-      const pid = Number(first.pid);
+      // The server answers still: only it holds the output now.
+      const pid = Number((await ask(client)).pid);
+      expect(pid).toBe(Number(server));
       client.close();
       await gone(pid);
     },

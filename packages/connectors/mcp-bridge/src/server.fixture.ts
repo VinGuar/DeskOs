@@ -10,7 +10,8 @@ import { createInterface } from "node:readline";
 const mode = process.argv[2] ?? "";
 if (mode === "child" || mode === "both" || mode === "orphan") {
   const args = [...process.execArgv, import.meta.filename, mode === "child" ? "" : "deaf"];
-  spawn(process.execPath, args, { stdio: "inherit" });
+  const env = { ...process.env, TEST_LAUNCHER_PID: String(process.pid) };
+  spawn(process.execPath, args, { stdio: "inherit", env });
   if (mode === "orphan") setTimeout(() => process.exit(0), 100);
 } else {
   if (mode === "deaf") setInterval(() => {}, 1000);
@@ -24,7 +25,7 @@ if (mode === "child" || mode === "both" || mode === "orphan") {
         resources: [
           { uri: "test:env", name: JSON.stringify(process.env) },
           { uri: "test:pid", name: String(process.pid) },
-          { uri: "test:ppid", name: String(process.ppid) },
+          { uri: "test:launcher", name: process.env.TEST_LAUNCHER_PID ?? "" },
           { uri: "test:cwd", name: process.cwd() },
         ],
       },
