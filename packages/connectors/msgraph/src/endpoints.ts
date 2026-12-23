@@ -22,9 +22,11 @@ import {
 
 /** What each connector asks for. `offline_access` is what makes a sign-in outlast an hour. */
 export const OUTLOOK_MAIL_SCOPES = ["Mail.Read", "offline_access"] as const;
+/** What sending takes on top. It allows nothing but sending. Asked for only when the config turns it on. */
+export const OUTLOOK_MAIL_WRITE_SCOPES = ["Mail.Send"] as const;
 export const OUTLOOK_CALENDAR_SCOPES = ["Calendars.Read", "offline_access"] as const;
 
-/** One GET: where it goes and what comes back. Nothing here can write. */
+/** One GET: where it goes and what comes back. For writing, see `Write`. */
 export interface Endpoint<T> {
   /** Always at Graph: the only address a token is ever sent to. */
   readonly url: string;
@@ -33,6 +35,15 @@ export interface Endpoint<T> {
   /** Values for the `Prefer` header. */
   readonly prefer: readonly string[];
   readonly schema: z.ZodType<T>;
+}
+
+/** One POST: what is sent where. Only a client made with `writes` takes it. */
+export interface Write {
+  /** Always at Graph. */
+  readonly url: string;
+  readonly label: string;
+  /** Plain text. */
+  readonly body: string;
 }
 
 /** Messages named on one page of a folder's changes. */
@@ -80,7 +91,7 @@ const events = (url: string): Endpoint<EventPage> => ({
   schema: eventPageSchema,
 });
 
-/** Everything DeskOS asks Microsoft Graph for. */
+/** Everything DeskOS reads from Microsoft Graph. */
 export const endpoints = {
   /** A mail folder, by a well-known name such as `inbox`. */
   mailFolder: (name: string): Endpoint<{ id: string }> => ({
@@ -162,5 +173,15 @@ export const endpoints = {
     label: "/me/messages/{id}/attachments",
     prefer: [],
     schema: attachmentsSchema,
+  }),
+};
+
+/** Everything DeskOS can change at Microsoft. */
+export const writes = {
+  /** Sends a whole message (headers and text) and puts it in Sent Items. */
+  sendMail: (mail: string): Write => ({
+    url: `${GRAPH}/v1.0/me/sendMail`,
+    label: "/me/sendMail",
+    body: Buffer.from(mail).toString("base64"),
   }),
 };

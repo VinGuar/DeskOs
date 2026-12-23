@@ -1,4 +1,13 @@
-import { composeMail, sourceId } from "@deskos/connector-mail";
+import {
+  composeMail,
+  type Envelope,
+  envelopeOf,
+  REPLY,
+  type ReplyToSend,
+  readReply,
+  replyPreview,
+  sourceId,
+} from "@deskos/connector-mail";
 import {
   type ActRequest,
   type ActResult,
@@ -18,15 +27,18 @@ import { type GoogleClient, GoogleFailure } from "./client.ts";
 import { endpoints, MESSAGES_PER_PAGE, writes } from "./endpoints.ts";
 import { decodeCursor, type GmailCursor } from "./gmail-cursor.ts";
 import { goneItem, readMessage, toItem } from "./gmail-message.ts";
-import { type Envelope, envelopeOf, type ReplyToSend, readReply, replyPreview } from "./reply.ts";
 import { after, answered } from "./resume.ts";
-import type { HistoryPage, HistoryRecord, MessagePage } from "./schemas.ts";
+import { type HistoryPage, type HistoryRecord, type MessagePage, messageId } from "./schemas.ts";
 
 /** Reading mail. `gmail.metadata` would leave out what messages say. */
 export const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"] as const;
 
 /** What sending takes on top. It allows nothing but sending. Asked for only when the config turns it on. */
 export const GMAIL_WRITE_SCOPES = ["https://www.googleapis.com/auth/gmail.send"] as const;
+
+/** What this connector can do once the owner turns it on, for `act_types` in the config. */
+export const GMAIL_ACT_TYPES = [REPLY] as const;
+const GMAIL = { name: "Gmail", isId: (id: string) => messageId.safeParse(id).success };
 
 /** The first listing goes back this far, in seconds. */
 const PAST = 30 * 86_400;
@@ -93,7 +105,7 @@ export class GmailConnector implements Connector {
 
   /** Only reads from Gmail: the owner is shown who gets the reply and what it answers. */
   async draft(req: DraftRequest, signal: AbortSignal): Promise<Draft> {
-    const reply = readReply(req);
+    const reply = readReply(req, GMAIL);
     const envelope = await this.#envelope(reply, signal);
     return {
       type: req.type,
@@ -105,20 +117,17 @@ export class GmailConnector implements Connector {
 
   /** Works all of it out again, and sends only to the addresses the owner approved. */
   async act(req: ActRequest, _approval: Approval, signal: AbortSignal): Promise<ActResult> {
-    const reply = readReply(req);
+    const reply = readReply(req, GMAIL);
     if (reply.to === undefined) {
       throw refuseRequest("nothing was sent: the approval does not say who gets the reply");
     }
-    const { from, to, subject, answers } = await this.#envelope(reply, signal);
+    const envelope = await this.#envelope(reply, signal);
     const mail = composeMail({
-      from,
-      to,
-      subject,
-      answers,
+      ...envelope,
       text: reply.text,
       date: new Date(this.#clock.now()),
     });
-    const sent = await this.#client.post(writes.sendMail(mail, answers.thread_id), signal);
+    const sent = await this.#client.post(writes.sendMail(mail, envelope.answers.thread_id), signal);
     return sent === null ? {} : { ref: sourceId(sent.id) };
   }
 

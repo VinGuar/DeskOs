@@ -13,3 +13,12 @@ export {
   readContent,
   sourceId,
 } from "./message.ts";
+export {
+  type Envelope,
+  envelopeOf,
+  MAX_REPLY_CHARS,
+  REPLY,
+  type ReplyToSend,
+  readReply,
+  replyPreview,
+} from "./reply.ts";

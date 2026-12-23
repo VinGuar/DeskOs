@@ -64,6 +64,11 @@ describe("composeMail", () => {
     expect(words.map((w) => Buffer.from(w[1] ?? "", "base64").toString()).join("")).toBe(subject);
   });
 
+  it("leaves the sender to the service when it is not known", () => {
+    const { from: _, ...rest } = base;
+    expect(header(composeMail(rest))).toEqual(header(compose()).slice(1));
+  });
+
   it("wraps a long text", () => {
     const lines = compose({ text: "a".repeat(5000) }).split("\r\n");
     expect(Math.max(...lines.map((l) => l.length))).toBe(76);

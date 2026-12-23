@@ -1,15 +1,30 @@
 import {
+  composeMail,
+  type Envelope,
+  envelopeOf,
+  REPLY,
+  type ReplyToSend,
+  readReply,
+  replyPreview,
+} from "@deskos/connector-mail";
+import {
+  type ActRequest,
+  type ActResult,
+  type Approval,
   type Clock,
   type Connector,
+  type Draft,
+  type DraftRequest,
   type FetchPage,
   type HealthReport,
   type RawItem,
+  refuseRequest,
   SnapshotStore,
   systemClock,
 } from "@deskos/core";
 import { type GraphClient, GraphFailure } from "./client.ts";
-import { endpoints } from "./endpoints.ts";
-import { goneItem, type Places, toItem } from "./outlook-message.ts";
+import { endpoints, writes } from "./endpoints.ts";
+import { goneItem, type Places, readMessage, toItem } from "./outlook-message.ts";
 import {
   decodeCursor,
   FOLLOWED,
@@ -18,6 +33,10 @@ import {
   stateSchema,
 } from "./outlook-state.ts";
 import type { DeltaPage, GraphAttachment, GraphMessage } from "./schemas.ts";
+
+/** What this connector can do once the owner turns it on, for `act_types` in the config. */
+export const OUTLOOK_MAIL_ACT_TYPES = [REPLY] as const;
+const OUTLOOK = { name: "Outlook", isId: (id: string) => /^[\w+/=-]{1,500}$/.test(id) };
 
 /** The first listing goes back this far. */
 const PAST_MS = 30 * 86_400_000;
@@ -44,12 +63,13 @@ interface Folders extends Places {
  * Outlook mail: the last 30 days once, then what changed, folder by folder.
  * Graph's lists of changes only say which messages to look at; each is then
  * read by itself. Design: DECISIONS.md "Reading Outlook mail (M4-T04, part 2)".
+ * Acts: "Outlook replies (M4-T06, part 6)".
  */
 export class OutlookConnector implements Connector {
   readonly id: string;
   readonly kind = "email";
   readonly provider = "microsoft";
-  readonly capabilities = ["read"] as const;
+  readonly capabilities = ["read", "draft", "act"] as const;
   readonly #client: GraphClient;
   readonly #snapshots: SnapshotStore<typeof stateSchema>;
   readonly #clock: Clock;
@@ -76,6 +96,48 @@ export class OutlookConnector implements Connector {
         `folders that could not be listed to the end: ${[...this.#stoppedShort].join(", ")}`,
     ].filter((note) => note !== false);
     return notes.length > 0 ? { status: "degraded", message: notes.join("; ") } : { status: "ok" };
+  }
+
+  /** Only reads from Outlook: the owner is shown who gets the reply and what it answers. */
+  async draft(req: DraftRequest, signal: AbortSignal): Promise<Draft> {
+    const reply = readReply(req, OUTLOOK);
+    const envelope = await this.#envelope(reply, signal);
+    return {
+      type: req.type,
+      target: req.target,
+      preview: replyPreview(reply, envelope),
+      params: { text: reply.text, to: [...envelope.to] },
+    };
+  }
+
+  /** Works all of it out again, and sends only to the addresses the owner approved. */
+  async act(req: ActRequest, _approval: Approval, signal: AbortSignal): Promise<ActResult> {
+    const reply = readReply(req, OUTLOOK);
+    if (reply.to === undefined) {
+      throw refuseRequest("nothing was sent: the approval does not say who gets the reply");
+    }
+    const envelope = await this.#envelope(reply, signal);
+    const mail = composeMail({
+      ...envelope,
+      text: reply.text,
+      date: new Date(this.#clock.now()),
+    });
+    await this.#client.post(writes.sendMail(mail), signal);
+    // Microsoft does not say which message it became.
+    return {};
+  }
+
+  /** Without the owner's address: reading it would take a permission of its own. */
+  async #envelope(reply: ReplyToSend, signal: AbortSignal): Promise<Envelope> {
+    const folders = await this.#findFolders(signal);
+    const message = await this.#client.get(endpoints.message(reply.id), signal).catch((err) => {
+      // 400: an id this mailbox never had.
+      if (answered(err, 404) || answered(err, 400)) return null;
+      throw err;
+    });
+    const isThere =
+      message !== null && !message.isDraft && !folders.discarded.has(message.parentFolderId ?? "");
+    return envelopeOf(reply, isThere ? readMessage(message, [], folders) : null);
   }
 
   async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {

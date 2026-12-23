@@ -1,6 +1,6 @@
 import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
 import type { z } from "zod";
-import type { Endpoint } from "./endpoints.ts";
+import type { Endpoint, Write } from "./endpoints.ts";
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
@@ -21,7 +21,11 @@ export interface GraphClientOptions {
   token: (opts: { refused?: string }) => Promise<string | null>;
   fetch?: HttpFetch;
   clock?: Clock;
+  /** Lets `post` send. Off by default: the client can then only read, whoever asks. */
+  writes?: boolean;
 }
+
+type Call = Endpoint<unknown> | Write;
 
 /** A failed call. Messages never quote the response body, which is untrusted. */
 export class GraphFailure extends ConnectorFailure {
@@ -33,13 +37,15 @@ export class GraphFailure extends ConnectorFailure {
   constructor(
     status: "unauthorized" | "rate_limited" | "error",
     message: string,
-    opts: { httpStatus?: number; codes?: readonly string[]; retryAfterMs?: number } = {},
+    opts: {
+      httpStatus?: number;
+      codes?: readonly string[];
+      retryAfterMs?: number;
+      uncertain?: boolean;
+    } = {},
   ) {
-    super(
-      status,
-      message,
-      opts.retryAfterMs === undefined ? {} : { retryAfterMs: opts.retryAfterMs },
-    );
+    const { httpStatus: _, codes: __, ...rest } = opts;
+    super(status, message, rest);
     this.name = "GraphFailure";
     this.httpStatus = opts.httpStatus ?? null;
     this.codes = opts.codes ?? [];
@@ -52,31 +58,28 @@ export class GraphFailure extends ConnectorFailure {
 }
 
 /**
- * Read-only client for Microsoft Graph: it can only send GET, only to Graph,
- * and follows no redirects. A refused token is replaced once. Nothing else is
- * retried: failures say how long to wait and the sync engine decides.
+ * Client for Microsoft Graph. It can only send GET, unless it was made with
+ * `writes`, only to Graph, and follows no redirects. When reading, a refused
+ * token is replaced once. Nothing else is retried: failures say how long to
+ * wait and the sync engine decides.
  */
 export class GraphClient {
   readonly #token: GraphClientOptions["token"];
   readonly #fetch: HttpFetch;
   readonly #clock: Clock;
+  /** Whether `post` sends anything. */
+  readonly writes: boolean;
   #limitedUntil = 0;
 
   constructor(opts: GraphClientOptions) {
     this.#token = opts.token;
     this.#fetch = opts.fetch ?? ((url, init) => fetch(url, init));
     this.#clock = opts.clock ?? systemClock;
+    this.writes = opts.writes ?? false;
   }
 
   async get<T>(endpoint: Endpoint<T>, signal: AbortSignal): Promise<T> {
-    signal.throwIfAborted();
-    const wait = this.#limitedUntil - this.#clock.now();
-    if (wait > 0) {
-      throw new GraphFailure("rate_limited", "Microsoft rate limit reached", {
-        retryAfterMs: wait,
-      });
-    }
-    const token = await this.#readToken({});
+    const token = await this.#ready(signal);
     let res = await this.#send(endpoint, token, signal);
     if (res.status === 401) {
       await discard(res);
@@ -86,20 +89,56 @@ export class GraphClient {
     return parseBody(endpoint, await readText(res, MAX_BODY_BYTES, signal));
   }
 
+  /**
+   * Sends one write, once: never again after a failure. Only `Connector.act`
+   * may call this, with what the owner approved.
+   */
+  async post(write: Write, signal: AbortSignal): Promise<void> {
+    if (!this.writes) {
+      throw new GraphFailure("error", "writing to Microsoft is turned off for this connector");
+    }
+    const token = await this.#ready(signal);
+    let res: Response;
+    try {
+      res = await this.#send(write, token, signal);
+    } catch (err) {
+      throw err instanceof GraphFailure ? unsure(err) : err;
+    }
+    // Accepted. Nothing comes with it, and nothing more is ever said here.
+    if (res.status === 202) return discard(res);
+    const failure = await this.#failure(res, write, signal);
+    // Microsoft broke off, or gave an answer that is neither a yes nor a no.
+    throw res.status >= 500 || res.status < 300 ? unsure(failure) : failure;
+  }
+
+  async #ready(signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
+    const wait = this.#limitedUntil - this.#clock.now();
+    if (wait > 0) {
+      throw new GraphFailure("rate_limited", "Microsoft rate limit reached", {
+        retryAfterMs: wait,
+      });
+    }
+    return this.#readToken({});
+  }
+
   async #readToken(opts: { refused?: string }): Promise<string> {
     const token = await this.#token(opts);
     if (token === null) throw new GraphFailure("unauthorized", "not signed in to Microsoft");
     return token;
   }
 
-  async #send(endpoint: Endpoint<unknown>, token: string, signal: AbortSignal): Promise<Response> {
+  async #send(call: Call, token: string, signal: AbortSignal): Promise<Response> {
+    const isWrite = "body" in call;
     try {
-      return await this.#fetch(endpoint.url, {
-        method: "GET",
+      return await this.#fetch(call.url, {
+        method: isWrite ? "POST" : "GET",
+        ...(isWrite ? { body: call.body } : {}),
         headers: {
           accept: "application/json",
           authorization: `Bearer ${token}`,
-          prefer: [STABLE_IDS, ...endpoint.prefer].join(", "),
+          prefer: [STABLE_IDS, ...(isWrite ? [] : call.prefer)].join(", "),
+          ...(isWrite ? { "content-type": "text/plain" } : {}),
           "user-agent": "DeskOS",
         },
         redirect: "manual",
@@ -110,11 +149,7 @@ export class GraphClient {
     }
   }
 
-  async #failure(
-    res: Response,
-    endpoint: Endpoint<unknown>,
-    signal: AbortSignal,
-  ): Promise<GraphFailure> {
+  async #failure(res: Response, call: Call, signal: AbortSignal): Promise<GraphFailure> {
     const httpStatus = res.status;
     const body = await readText(res, MAX_ERROR_BYTES, signal).catch(() => {
       signal.throwIfAborted();
@@ -147,10 +182,19 @@ export class GraphClient {
     const why = codes[0] === undefined ? "" : ` (${codes[0]})`;
     return new GraphFailure(
       "error",
-      `Microsoft answered ${httpStatus}${why} for ${endpoint.label}`,
+      `Microsoft answered ${httpStatus}${why} for ${call.label}`,
       about,
     );
   }
+}
+
+/** It may have been done before things went wrong. Sending it again could do it twice. */
+function unsure({ message, httpStatus, codes }: GraphFailure): GraphFailure {
+  return new GraphFailure(
+    "error",
+    `${message}. It may have been sent anyway: look in your sent mail before trying again`,
+    { uncertain: true, codes, ...(httpStatus === null ? {} : { httpStatus }) },
+  );
 }
 
 /** The error's code and the more specific ones inside it. Anything unlike a word is dropped. */

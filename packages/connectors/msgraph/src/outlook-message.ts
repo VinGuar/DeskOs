@@ -37,7 +37,7 @@ export function toItem(
   };
 }
 
-function readMessage(
+export function readMessage(
   message: GraphMessage,
   attachments: readonly GraphAttachment[],
   places: Places,

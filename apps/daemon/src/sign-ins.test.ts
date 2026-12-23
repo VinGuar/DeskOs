@@ -577,7 +577,7 @@ describe("Microsoft", () => {
       if (url.host === "login.microsoftonline.com") {
         const form = new URLSearchParams(String(init.body));
         forms.push(form);
-        // The code is the scope that was asked for.
+        // The code is the scopes that were asked for.
         const scope = form.get("code") ?? "";
         const access = `access-${forms.length}`;
         live.set(access, scope);
@@ -586,19 +586,22 @@ describe("Microsoft", () => {
           token_type: "Bearer",
           expires_in: 3600,
           refresh_token: `refresh-of-${access}`,
-          scope: `https://graph.microsoft.com/${scope}`,
+          scope: scope.replaceAll(/\S+/g, "https://graph.microsoft.com/$&"),
         });
       }
       const token = new Headers(init.headers).get("authorization")?.replace("Bearer ", "") ?? "";
-      const needed = url.pathname.endsWith("/me/calendar") ? "Calendars.Read" : "Mail.Read";
-      if (live.get(token) !== needed) return Response.json({}, { status: 403 });
-      return Response.json({ id: "it" });
+      const last = url.pathname.split("/").at(-1);
+      const needed =
+        last === "calendar" ? "Calendars.Read" : last === "sendMail" ? "Mail.Send" : "Mail.Read";
+      if (!live.get(token)?.split(" ").includes(needed)) return Response.json({}, { status: 403 });
+      if (last === "sendMail") return new Response(null, { status: 202 });
+      return Response.json({ id: "it", from: { emailAddress: { address: "ann@example.com" } } });
     };
     /** The owner allows it. By number: a machine may look up "localhost" as ::1 first. */
     const approve = async (address: string) => {
       const q = new URL(address).searchParams;
       const { host, port } = new URL(q.get("redirect_uri") ?? "");
-      const code = q.get("scope")?.split(" ")[0] ?? "";
+      const code = (q.get("scope") ?? "").replace(" offline_access", "");
       const back = `/?${new URLSearchParams({ code, state: q.get("state") ?? "" })}`;
       await new Promise<void>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port, path: back, headers: { host } }, (res) => {
@@ -642,6 +645,38 @@ describe("Microsoft", () => {
     ]);
     expect(await names()).toEqual([`connector/${entry.id}/oauth`]);
     expect(errors).toEqual([]);
+  });
+
+  it("asks for sending, and sends, only where the config turns replies on", async () => {
+    const ms = fakeMicrosoft();
+    const capabilities = ["read", "draft", "act"];
+    const half = { ...outlook, id: "half", capabilities };
+    const on = { ...outlook, id: "on", capabilities, act_types: ["reply"] };
+    const { start, ended, daemon } = await setup({ side: [half, on] }, ms.fetch);
+    const w = daemon.workspace("side");
+    if (!w) throw new Error("no workspace");
+    const sent: string[] = [];
+    for (const id of ["half", "on"]) {
+      const { url } = await start(`side/connectors/${id}`);
+      expect(new URL(url).searchParams.get("scope")?.includes("Mail.Send")).toBe(id === "on");
+      await ms.approve(url);
+      expect(await ended(`side/connectors/${id}`)).toMatchObject({ sign_in: { state: "done" } });
+      const request = { type: "reply", target: "m1", params: { text: "Hi" } };
+      const draft = await w.connectors.draft(id, request);
+      expect(draft.preview).toContain("To: ann@example.com");
+      const pending = await w.approvals.submit({
+        title: "Reply",
+        summary: draft.preview,
+        action: w.connectors.actionSpec(id, draft),
+        requested_by: { type: "user", id: "owner" },
+        source: "test",
+      });
+      const approval = await w.approve(pending.id);
+      const before = ms.calls.length;
+      await w.connectors.act(approval).catch(() => {});
+      sent.push(...ms.calls.slice(before).map((c) => `${id} ${c.split("/").at(-1)}`));
+    }
+    expect(sent).toEqual(["on m1", "on sendMail"]);
   });
 
   it("signs in at the tenant from the config", async () => {
@@ -693,6 +728,12 @@ describe("Microsoft", () => {
     ["a client id that is something else", { client_id: "abc" }, /^client_id: must be the App/],
     ["a client secret in the config", { client_secret: SECRET }, /client_secret/],
     ["a tenant that is an address", { tenant: "https://example.com/x" }, /^tenant: must be/],
+    ["an unknown act", { act_types: ["replly"] }, /^act_types: can only hold reply/],
+    [
+      "an act for the calendar",
+      { kind: "calendar", act_types: ["reply"] },
+      /^act_types: must be empty for kind calendar/,
+    ],
     ["a kind Microsoft has not", { kind: "docs" }, /^kind: must be "calendar" or "email"/],
   ])("%s turns the connector off", async (_name, change, message) => {
     const { call } = await setup({ side: [{ ...outlook, ...change }] }, fakeMicrosoft().fetch);

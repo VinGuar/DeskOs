@@ -31,6 +31,8 @@ export class FakeOutlook {
   pageSize = 50;
   /** Every request: a folder's changes as `<folder>?`, else the last path part. */
   readonly calls: { what: string; url: URL; prefer: string }[] = [];
+  /** What was sent, word for word. */
+  readonly posts: string[] = [];
   /** Answers instead of the data, by the same names. Undefined: answer as usual. */
   readonly refuse = new Map<string, (url: URL) => Response | undefined>();
 
@@ -78,6 +80,11 @@ export class FakeOutlook {
     this.calls.push({ what, url, prefer: new Headers(init.headers).get("prefer") ?? "" });
     const refused = this.refuse.get(what)?.(url);
     if (refused) return refused;
+    if (init.method === "POST") {
+      if (what !== "sendMail") return fail(404, "ErrorItemNotFound");
+      this.posts.push(String(init.body));
+      return new Response(null, { status: 202 });
+    }
     const [kind, id = ""] = parts;
     if (kind === "mailFolders") {
       if (!this.folders.has(id)) return fail(404, "ErrorFolderNotFound");

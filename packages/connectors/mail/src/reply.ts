@@ -1,17 +1,14 @@
-import { isPlainAddress, type MailMessage, type MailPerson } from "@deskos/connector-mail";
 import { type ActRequest, checkActText, cutText, refuseRequest, shortLine } from "@deskos/core";
 import { z } from "zod";
-import { messageId } from "./schemas.ts";
+import { isPlainAddress } from "./compose.ts";
+import type { MailMessage, MailPerson } from "./message.ts";
 
 /**
  * An answer by email, as the owner, to whoever wrote a message. Target: the
  * message's id. Params: `text`. A draft adds `to`, the addresses it goes to,
- * so the approval names them.
+ * so the approval names them. The rules are the same for every mail service.
  */
 export const REPLY = "reply";
-
-/** What this connector can do once the owner turns it on, for `act_types` in the config. */
-export const GMAIL_ACT_TYPES = [REPLY] as const;
 
 export const MAX_REPLY_CHARS = 20_000;
 const MAX_RECIPIENTS = 10;
@@ -34,13 +31,16 @@ export interface ReplyToSend {
 }
 
 /** Checks the form of a request. Whether the message is there to answer comes after. */
-export function readReply(req: ActRequest): ReplyToSend {
+export function readReply(
+  req: ActRequest,
+  mailbox: { name: string; isId: (target: string) => boolean },
+): ReplyToSend {
   if (req.type !== REPLY) {
     throw refuseRequest(
-      `Gmail drafts can only be of type ${REPLY}, not ${JSON.stringify(req.type)}`,
+      `${mailbox.name} drafts can only be of type ${REPLY}, not ${JSON.stringify(req.type)}`,
     );
   }
-  if (!messageId.safeParse(req.target).success) {
+  if (!mailbox.isId(req.target)) {
     throw refuseRequest("a reply needs the id of the message it answers as target");
   }
   const params = paramsSchema.safeParse(req.params);
@@ -53,7 +53,8 @@ export function readReply(req: ActRequest): ReplyToSend {
 
 /** Everything around the text, worked out from the message it answers. */
 export interface Envelope {
-  readonly from: string;
+  /** The owner's address, where the service tells it. */
+  readonly from?: string;
   readonly to: readonly string[];
   readonly subject: string;
   readonly answers: MailMessage;
@@ -63,7 +64,7 @@ export interface Envelope {
 export function envelopeOf(
   reply: ReplyToSend,
   answers: MailMessage | null,
-  from: string,
+  from?: string,
 ): Envelope {
   if (answers === null || answers.labels.some((l) => NOT_ANSWERED.includes(l))) {
     throw refuseRequest(
@@ -80,7 +81,7 @@ export function envelopeOf(
       `nothing was sent: the message wants answers sent to more than ${MAX_RECIPIENTS} addresses`,
     );
   }
-  if (![from, ...to].every(isPlainAddress)) {
+  if (![...(from === undefined ? [] : [from]), ...to].every(isPlainAddress)) {
     throw refuseRequest("nothing was sent: DeskOS cannot write to an address with such characters");
   }
   if (reply.to !== undefined && JSON.stringify(reply.to) !== JSON.stringify(to)) {
@@ -88,7 +89,7 @@ export function envelopeOf(
   }
   const { subject } = answers;
   return {
-    from,
+    ...(from === undefined ? {} : { from }),
     to,
     // Gmail keeps a reply in its thread only under the same subject.
     subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`.trim(),
@@ -115,7 +116,7 @@ export function replyPreview({ text }: ReplyToSend, envelope: Envelope): string 
     ...(elsewhere
       ? [`Careful: the message came from ${show(sender)}, but wants answers sent elsewhere`]
       : []),
-    `From: ${from}`,
+    ...(from === undefined ? [] : [`From: ${from}`]),
     `Subject: ${subject}`,
     ...(quote === "" ? [] : [`Answers: "${quote}"`]),
     "",

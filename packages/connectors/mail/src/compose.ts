@@ -14,7 +14,8 @@ export function isPlainAddress(address: string): boolean {
 }
 
 export interface MailToSend {
-  readonly from: string;
+  /** Without it the service has to fill in whose mailbox it is. */
+  readonly from?: string;
   readonly to: readonly string[];
   readonly subject: string;
   readonly text: string;
@@ -28,11 +29,12 @@ export interface MailToSend {
  * Throws on an address that is not plain. The rest cannot break out of its place.
  */
 export function composeMail(mail: MailToSend): string {
-  for (const address of [mail.from, ...mail.to]) {
+  const from = mail.from === undefined ? [] : [mail.from];
+  for (const address of [...from, ...mail.to]) {
     if (!isPlainAddress(address)) throw new Error("not a plain email address");
   }
   const lines = [
-    `From: ${mail.from}`,
+    ...from.map((address) => `From: ${address}`),
     `To: ${mail.to.join(`,${CRLF} `)}`,
     `Subject: ${encodeText(mail.subject)}`,
     `Date: ${mail.date.toUTCString().replace("GMT", "+0000")}`,

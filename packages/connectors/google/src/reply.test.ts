@@ -1,3 +1,4 @@
+import { MAX_REPLY_CHARS } from "@deskos/connector-mail";
 import {
   type ActRequest,
   ApprovalGate,
@@ -10,7 +11,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GoogleClient } from "./client.ts";
 import { FakeGmail } from "./fake-gmail.ts";
 import { GmailConnector } from "./gmail.ts";
-import { MAX_REPLY_CHARS } from "./reply.ts";
 
 const signal = new AbortController().signal;
 const TEXT = "Yes, noon works.\n\nSee you";

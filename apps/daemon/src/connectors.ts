@@ -26,7 +26,9 @@ import { McpBridgeConnector, McpClient, startServer } from "@deskos/connector-mc
 import {
   GraphClient,
   OUTLOOK_CALENDAR_SCOPES,
+  OUTLOOK_MAIL_ACT_TYPES,
   OUTLOOK_MAIL_SCOPES,
+  OUTLOOK_MAIL_WRITE_SCOPES,
   OutlookCalendarConnector,
   OutlookConnector,
 } from "@deskos/connector-msgraph";
@@ -170,18 +172,22 @@ const googleSchema = z
       .regex(GOOGLE_CLIENT_ID, "must look like 123-abc.apps.googleusercontent.com"),
   })
   .strict()
-  .superRefine(({ kind, act_types }, ctx) => {
-    const acts: readonly string[] = GOOGLE_SERVICES[kind].acts;
-    if (act_types.every((type) => acts.includes(type))) return;
-    const message =
-      acts.length === 0 ? `must be empty for kind ${kind}` : `can only hold ${acts.join(", ")}`;
-    ctx.addIssue({ code: "custom", path: ["act_types"], message });
-  });
+  .superRefine(knownActs(GOOGLE_SERVICES));
 
 /** Microsoft's services by `kind`, each with a sign-in of its own like Google's. */
 const MICROSOFT_SERVICES = {
-  calendar: { scopes: OUTLOOK_CALENDAR_SCOPES, Service: OutlookCalendarConnector },
-  email: { scopes: OUTLOOK_MAIL_SCOPES, Service: OutlookConnector },
+  calendar: {
+    scopes: OUTLOOK_CALENDAR_SCOPES,
+    writeScopes: [],
+    acts: [],
+    Service: OutlookCalendarConnector,
+  },
+  email: {
+    scopes: OUTLOOK_MAIL_SCOPES,
+    writeScopes: OUTLOOK_MAIL_WRITE_SCOPES,
+    acts: OUTLOOK_MAIL_ACT_TYPES,
+    Service: OutlookConnector,
+  },
 } as const;
 
 /** Without `tenant` any Microsoft account may sign in, as far as the app allows it. */
@@ -200,7 +206,8 @@ const microsoftSchema = z
       )
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(knownActs(MICROSOFT_SERVICES));
 
 /** Without `file` it reads a web address, which is a secret: it is stored like a token, never here. */
 const icsSchema = z
@@ -285,6 +292,19 @@ const mcpSchema = z
       .default([]),
   })
   .strict();
+
+/** A misspelled act would otherwise just never happen. */
+function knownActs<K extends string>(services: Record<K, { acts: readonly string[] }>) {
+  return (entry: { kind: K; act_types: string[] }, ctx: z.RefinementCtx) => {
+    const { acts } = services[entry.kind];
+    if (entry.act_types.every((type) => acts.includes(type))) return;
+    const message =
+      acts.length === 0
+        ? `must be empty for kind ${entry.kind}`
+        : `can only hold ${acts.join(", ")}`;
+    ctx.addIssue({ code: "custom", path: ["act_types"], message });
+  };
+}
 
 /**
  * Which sign-ins end together when one is revoked: at Google, all those of one
@@ -373,10 +393,16 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     };
   };
   const microsoftGraph: ConnectorFactory = (entry, ctx) => {
-    const { id, kind, client_id, tenant } = microsoftSchema.parse(entry);
-    const { scopes, Service } = MICROSOFT_SERVICES[kind];
-    const signIn = browserSignIn(microsoft(tenant), client_id, scopes, ctx);
-    const client = new GraphClient({ token: (o) => signIn.session.token(o), ...online(ctx) });
+    const { id, kind, client_id, tenant, capabilities, act_types } = microsoftSchema.parse(entry);
+    const { scopes, writeScopes, Service } = MICROSOFT_SERVICES[kind];
+    const writes = capabilities.includes("act") && act_types.length > 0;
+    const wanted = writes ? [...scopes, ...writeScopes] : scopes;
+    const signIn = browserSignIn(microsoft(tenant), client_id, wanted, ctx);
+    const client = new GraphClient({
+      token: (o) => signIn.session.token(o),
+      writes,
+      ...online(ctx),
+    });
     return {
       connector: new Service({ id, client, stateDir: ctx.stateDir, ...timed(ctx) }),
       signIn: { ...signIn, grant: grantOf(entry) },
