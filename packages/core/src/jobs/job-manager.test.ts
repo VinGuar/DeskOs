@@ -100,6 +100,7 @@ function finished(
 const ok = [{ kind: "text", at, text: "Working" } as AgentEvent, finished("success")];
 
 interface SetupOptions {
+  destinations?: () => readonly string[];
   concurrency?: number;
   dir?: string;
   /** Clock for the approval gate only, to expire approvals on demand. */
@@ -173,6 +174,7 @@ async function setup(runner: AgentRunner, opts: SetupOptions = {}) {
     ...(opts.testTimeoutMs ? { testTimeoutMs: opts.testTimeoutMs } : {}),
     ...(opts.testEnv ? { testEnv: opts.testEnv } : {}),
     ...(opts.ai ? { aiEnabled: () => opts.ai?.on ?? true } : {}),
+    ...(opts.destinations ? { destinations: opts.destinations } : {}),
     onError: (e) => errors.push(e),
   });
   await manager.start(opts.startPaused ? { paused: true } : {});
@@ -1656,6 +1658,49 @@ describe("JobManager approve and delivery (M2-T06)", () => {
     expect(actions).toEqual(
       expect.arrayContaining(["act.executed", "job.delivered", "sandbox.destroyed"]),
     );
+  });
+
+  it("tells the provider at every step where this workspace's work may go", async () => {
+    const seen: unknown[] = [];
+    class Asking extends DeliveringProvider {
+      override deliveryModes(_sandbox?: unknown, scope?: unknown) {
+        seen.push(["modes", scope]);
+        return super.deliveryModes();
+      }
+      override async prepare(sandbox: unknown, opts: { mode: string; message: string }) {
+        seen.push(["prepare", (opts as { destinations?: unknown }).destinations]);
+        return super.prepare(sandbox, opts);
+      }
+      override async deliver(
+        sandbox: unknown,
+        opts: { mode: string; params: Readonly<Record<string, string>> },
+      ) {
+        seen.push(["deliver", (opts as { destinations?: unknown }).destinations]);
+        return super.deliver(sandbox, opts);
+      }
+    }
+    let places = ["there"];
+    const s = await setup(new ScriptedRunner(ok), {
+      provider: new Asking(),
+      destinations: () => places,
+    });
+    const job = await ready(s);
+    const pending = await s.manager.approve(job.id, {}, owner);
+    // Read again when it is delivered: what was allowed before may not be now.
+    places = [];
+    await s.inbox.approve(pending.id, { by: owner });
+    await s.waitFor(job.id, "approved");
+    expect(seen).toEqual([
+      ["modes", { destinations: ["there"] }],
+      ["prepare", ["there"]],
+      ["deliver", []],
+    ]);
+
+    // Without the option there are none.
+    seen.length = 0;
+    const plain = await setup(new ScriptedRunner(ok), { provider: new Asking() });
+    await plain.manager.deliveryModes((await ready(plain)).id);
+    expect(seen).toEqual([["modes", { destinations: [] }]]);
   });
 
   it("a rejected request leaves the job in review, with nothing delivered", async () => {

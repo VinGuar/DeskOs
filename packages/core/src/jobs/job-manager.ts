@@ -21,7 +21,7 @@ import type {
   JobState,
 } from "../entities/jobs.ts";
 import { defineTopic, type EventBus, type WorkspaceBus } from "../events/bus.ts";
-import type { Sandbox, SandboxDiff, SandboxProvider } from "../sandbox/sandbox.ts";
+import type { DeliveryScope, Sandbox, SandboxDiff, SandboxProvider } from "../sandbox/sandbox.ts";
 import { JsonlLog } from "../storage/jsonl-log.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import { assertTransition, canTransition, IllegalTransitionError } from "./job-states.ts";
@@ -115,6 +115,11 @@ export interface JobManagerOptions {
    * Default: on.
    */
   aiEnabled?: () => boolean;
+  /**
+   * Places outside this machine approved work may be delivered to, read at
+   * every step (offer, prepare, deliver). Default: none.
+   */
+  destinations?: () => readonly string[];
   onError?: (err: unknown) => void;
 }
 
@@ -303,9 +308,12 @@ export class JobManager {
     if (!job) throw new NoSuchJobError(id);
     const provider = job.provider ? this.#o.providers(job.provider) : undefined;
     if (!job.sandbox || !provider?.deliveryModes) return [];
-    return provider
-      .deliveryModes(job.sandbox as Sandbox)
-      .map((m) => ({ id: m.id, label: m.label }));
+    const modes = await provider.deliveryModes(job.sandbox as Sandbox, this.#scope());
+    return modes.map((m) => ({ id: m.id, label: m.label }));
+  }
+
+  #scope(): DeliveryScope {
+    return { destinations: this.#o.destinations?.() ?? [] };
   }
 
   /**
@@ -328,7 +336,10 @@ export class JobManager {
         throw new DeliveryRefusedError("an approve request is already waiting in Approvals");
       const provider = job.provider ? this.#o.providers(job.provider) : undefined;
       const sandbox = job.sandbox as Sandbox | undefined;
-      const modes = sandbox && provider?.deliveryModes ? provider.deliveryModes(sandbox) : [];
+      const modes =
+        sandbox && provider?.deliveryModes
+          ? await provider.deliveryModes(sandbox, this.#scope())
+          : [];
       let mode: string | null = null;
       let params: Record<string, string> = {};
       let summary = "Mark it approved. Its sandbox is kept as it is.";
@@ -342,7 +353,11 @@ export class JobManager {
         }
         let prepared: Awaited<ReturnType<NonNullable<SandboxProvider["prepare"]>>>;
         try {
-          prepared = await provider.prepare(sandbox, { mode: chosen, message: job.title });
+          prepared = await provider.prepare(sandbox, {
+            mode: chosen,
+            message: job.title,
+            ...this.#scope(),
+          });
         } catch (err) {
           throw new DeliveryRefusedError(errorMessage(err));
         }
@@ -435,7 +450,11 @@ export class JobManager {
             if (!provider?.deliver || !current.sandbox) {
               throw new DeliveryRefusedError(`provider ${current.provider} cannot deliver`);
             }
-            result = await provider.deliver(current.sandbox as Sandbox, { mode, params: delivery });
+            result = await provider.deliver(current.sandbox as Sandbox, {
+              mode,
+              params: delivery,
+              ...this.#scope(),
+            });
           }
           await this.#applyTransition(id, "approved", {
             delivery: undefined,

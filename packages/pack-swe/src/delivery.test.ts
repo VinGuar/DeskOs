@@ -78,12 +78,14 @@ describe("worktree delivery", () => {
   it("offers a merge back into the branch the job started from, or nothing when detached", async () => {
     const s = await setup();
     expect(s.box.meta?.into).toBe("main");
-    expect(s.provider.deliveryModes(s.box)).toEqual([{ id: "merge", label: "Merge into main" }]);
+    expect(await s.provider.deliveryModes(s.box)).toEqual([
+      { id: "merge", label: "Merge into main" },
+    ]);
     const detached = { ...s.box, meta: { ...s.box.meta } } as Sandbox & {
       meta: Record<string, string>;
     };
     delete detached.meta.into;
-    expect(s.provider.deliveryModes(detached)).toEqual([]);
+    expect(await s.provider.deliveryModes(detached)).toEqual([]);
     await expect(s.provider.prepare(detached, { mode: MERGE_MODE, message: "x" })).rejects.toThrow(
       /no into/,
     );

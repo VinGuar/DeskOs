@@ -433,6 +433,7 @@ export {
   type ChangeStatus,
   type DeliveryMode,
   type DeliveryResult,
+  type DeliveryScope,
   isInsideRoots,
   type PreparedDelivery,
   type Sandbox,

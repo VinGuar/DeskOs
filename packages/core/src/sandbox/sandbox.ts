@@ -64,6 +64,16 @@ export interface PreparedDelivery {
   summary: string;
 }
 
+/** What the workspace allows a delivery to do. */
+export interface DeliveryScope {
+  /**
+   * Places outside this machine the owner lets this workspace's work go to,
+   * in the provider's own notation. Absent or empty: none, so a provider
+   * must neither offer nor carry out a delivery that leaves the machine.
+   */
+  destinations?: readonly string[];
+}
+
 export interface DeliveryResult {
   summary: string;
   meta?: Readonly<Record<string, string>>;
@@ -79,9 +89,15 @@ export interface SandboxProvider {
    * Ways this sandbox's work can be delivered. Absent or empty: approving a
    * job only marks it approved and keeps the sandbox.
    */
-  deliveryModes?(sandbox: Sandbox): readonly DeliveryMode[];
+  deliveryModes?(
+    sandbox: Sandbox,
+    scope?: DeliveryScope,
+  ): readonly DeliveryMode[] | Promise<readonly DeliveryMode[]>;
   /** Fixes the work for one mode (no agent is running). Throws if there is nothing to deliver. */
-  prepare?(sandbox: Sandbox, opts: { mode: string; message: string }): Promise<PreparedDelivery>;
+  prepare?(
+    sandbox: Sandbox,
+    opts: { mode: string; message: string } & DeliveryScope,
+  ): Promise<PreparedDelivery>;
   /**
    * Delivers what `prepare` described. DeskOS calls it only inside
    * ApprovalGate.execute, with the approved params. Must refuse if the work
@@ -89,7 +105,7 @@ export interface SandboxProvider {
    */
   deliver?(
     sandbox: Sandbox,
-    opts: { mode: string; params: Readonly<Record<string, string>> },
+    opts: { mode: string; params: Readonly<Record<string, string>> } & DeliveryScope,
   ): Promise<DeliveryResult>;
 }
 

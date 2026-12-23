@@ -824,6 +824,18 @@
 - The checks shared with comments (repository, hidden characters, length) are in `request.ts`.
 - No new outside dependencies.
 
+## 2026-12-23: Pushing a job's branch (M4-T06, part 3b-1)
+- Part 3b is split: 3b-1 is the push (this), 3b-2 files the `pull_request.open` request after it and wires both into the daemon.
+- The push is a second delivery mode of the worktree provider (`push`), under the job's existing `job.deliver` approval. The approval names the full commit, the branch, the target branch, and the destination. The pull request becomes its own, second approval. Alternative: one approval for both, not possible while `ConnectorHost.act` runs only approvals of its own type, and two outside writes deserve two decisions.
+- Off by default: a job manager gets `destinations` (`host/owner/name`) from its workspace and passes them on every call (offer, prepare, deliver). None: the mode is not offered and cannot run. Nothing in the daemon passes any yet. They go per call and not into the pack, because one pack object serves every workspace. Core knows them only as places work may go. `deliveryModes` may now answer with a promise.
+- Which remote: `origin` if it leads to an allowed destination, else the only remote that does. Its reading and pushing addresses (after the owner's Git rewrites) must be one each and name the same place. Only https, ssh, and `user@host:path` on their usual ports count.
+- Preparing asks the remote (`ls-remote`, a read): the target branch must exist there, and the job's branch must be missing or behind the job's commit. The request says how many of the owner's own unpublished commits would go along, since a push publishes those too.
+- Delivering checks the work is the approved commit, then pushes `<commit>:refs/heads/deskos/<id>`. Never forced, no tags, no submodules. It runs in the repository, not in the sandbox, where the agent could have changed what git reads. Repeating it is harmless, so an uncertain push needs no special state: the job returns to review and can be approved again.
+- Login: the owner's own Git login. DeskOS never asks for one: Git Credential Manager and ssh are told not to open windows. Reasons shown from git are short and have any login in a URL removed.
+- No hooks run, as for every git call DeskOS makes. So a pre-push hook is skipped, also the one of Git LFS: files kept in LFS are not uploaded by this push.
+- After a push the sandbox and the local `deskos/<id>` branch are removed like after a merge; the work is on the remote.
+- No new dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

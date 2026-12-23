@@ -7,6 +7,7 @@ import {
   type Clock,
   type DeliveryMode,
   type DeliveryResult,
+  type DeliveryScope,
   isInsideRoots,
   KeyedLock,
   type PreparedDelivery,
@@ -20,12 +21,30 @@ import {
   sandboxDirName,
   systemClock,
 } from "@deskos/core";
+import { destinationOf, sameDestination } from "./destination.ts";
 
 /** Branches DeskOS creates and is allowed to delete. Nothing else is touched. */
 export const BRANCH_PREFIX = "deskos/";
 
-/** The one delivery mode for now: fast-forward the branch the job started from. */
+/** Fast-forward the branch the job started from. */
 export const MERGE_MODE = "merge";
+
+/**
+ * Send the job's branch to a remote the workspace allows. Offered only when
+ * the workspace names that destination. Design: DECISIONS.md "Pushing a
+ * job's branch (M4-T06, part 3b-1)".
+ */
+export const PUSH_MODE = "push";
+
+const LOOK_TIMEOUT_MS = 30_000;
+const PUSH_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * For calls that reach a remote: use a login the owner already has, never ask
+ * for one, and give up on a connection that stands still.
+ */
+const REMOTE_ENV = { GCM_INTERACTIVE: "never", SSH_ASKPASS_REQUIRE: "never" };
+const REMOTE_CONFIG = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30"];
 
 /**
  * One delivery at a time per repository, across every provider instance.
@@ -55,6 +74,14 @@ export class MergeConflictError extends Error {
     );
     this.name = "MergeConflictError";
     this.into = into;
+  }
+}
+
+/** The remote could not be asked, or did not take the branch. */
+export class RemoteError extends Error {
+  constructor(what: string, result: RunProcessResult) {
+    super(`${what}: ${result.timedOut ? "it took too long" : remoteReason(result.stderr)}`);
+    this.name = "RemoteError";
   }
 }
 
@@ -125,17 +152,23 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     });
   }
 
-  deliveryModes(sandbox: Sandbox): readonly DeliveryMode[] {
+  async deliveryModes(sandbox: Sandbox, scope: DeliveryScope = {}): Promise<DeliveryMode[]> {
     const into = sandbox.meta?.into;
-    return into ? [{ id: MERGE_MODE, label: `Merge into ${into}` }] : [];
+    if (!into) return [];
+    const modes = [{ id: MERGE_MODE, label: `Merge into ${into}` }];
+    const remote = await this.#remote(meta(sandbox, "repo"), scope);
+    if (remote) modes.push({ id: PUSH_MODE, label: `Push to ${remote.destination}` });
+    return modes;
   }
 
   /** Commits whatever the agent left uncommitted, so the approval names one commit. */
   async prepare(
     sandbox: Sandbox,
-    opts: { mode: string; message: string },
+    opts: { mode: string; message: string } & DeliveryScope,
   ): Promise<PreparedDelivery> {
-    if (opts.mode !== MERGE_MODE) throw new Error(`unknown delivery mode: ${opts.mode}`);
+    if (opts.mode !== MERGE_MODE && opts.mode !== PUSH_MODE) {
+      throw new Error(`unknown delivery mode: ${opts.mode}`);
+    }
     const into = meta(sandbox, "into");
     const base = meta(sandbox, "base");
     const branch = meta(sandbox, "branch");
@@ -152,39 +185,179 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     }
     const head = await this.#head(dir);
     if (head === base) throw new Error("there is nothing to deliver: the agent changed nothing");
+    if (opts.mode === PUSH_MODE) return this.#preparePush(sandbox, head, opts);
     return {
       params: { head, into, base },
       summary: `Merge ${branch} (${head.slice(0, 12)}) into ${into}`,
     };
   }
 
+  /** Looks at the remote (reads only), so what cannot work fails before the owner is asked. */
+  async #preparePush(
+    sandbox: Sandbox,
+    head: string,
+    scope: DeliveryScope,
+  ): Promise<PreparedDelivery> {
+    const repo = meta(sandbox, "repo");
+    const into = meta(sandbox, "into");
+    const base = meta(sandbox, "base");
+    const branch = meta(sandbox, "branch");
+    const remote = await this.#remote(repo, scope);
+    if (!remote) throw new Error("this workspace names no place the work may be pushed to");
+    const { name, destination } = remote;
+    const refs = [`refs/heads/${into}`, `refs/heads/${branch}`];
+    const seen = await this.#exec(
+      [...REMOTE_CONFIG, "ls-remote", name, ...refs],
+      repo,
+      undefined,
+      undefined,
+      { timeoutMs: LOOK_TIMEOUT_MS, env: REMOTE_ENV },
+    );
+    if (seen.code !== 0) throw new RemoteError(`could not look at ${destination}`, seen);
+    const at = (ref: string) =>
+      seen.stdout
+        .split(/\r?\n/)
+        .find((l) => l.endsWith(`\t${ref}`))
+        ?.split("\t")[0];
+    const target = at(`refs/heads/${into}`);
+    if (!target) throw new Error(`${destination} has no branch ${into}`);
+    const there = at(`refs/heads/${branch}`);
+    if (there && !(await this.#isAncestor(repo, there, head))) {
+      throw new Error(`${destination} already has other work on ${branch}`);
+    }
+    // A push also publishes the owner's own commits under the job's. Say how many.
+    const known = await this.#exec(["cat-file", "-e", `${target}^{commit}`], repo);
+    const not = known.code === 0 ? [target] : [`--remotes=${name}`];
+    const own = Number(await this.#run(["rev-list", "--count", base, "--not", ...not], repo));
+    const extra =
+      own > 0
+        ? `. This also publishes ${own} earlier ${own === 1 ? "commit" : "commits"} of yours not on ${into} there`
+        : "";
+    return {
+      params: { head, into, base, branch, destination },
+      summary: `Push ${branch} (${head.slice(0, 12)}) to ${destination}${extra}`,
+    };
+  }
+
   /**
-   * Moves `into` forward to the approved commit. Never forces: if `into` has
+   * Merge: moves `into` forward to the approved commit. Never forces: if `into` has
    * moved since, it is merged into the sandbox first (a conflict aborts and
    * leaves everything as it was), then `into` fast-forwards.
    */
   async deliver(
     sandbox: Sandbox,
-    opts: { mode: string; params: Readonly<Record<string, string>> },
+    opts: { mode: string; params: Readonly<Record<string, string>> } & DeliveryScope,
   ): Promise<DeliveryResult> {
+    if (opts.mode === PUSH_MODE) return this.#push(sandbox, opts.params, opts);
     if (opts.mode !== MERGE_MODE) throw new Error(`unknown delivery mode: ${opts.mode}`);
     const repo = meta(sandbox, "repo");
-    return deliveries.run(path.resolve(repo).toLowerCase(), () => this.#deliver(sandbox, opts));
+    return deliveries.run(path.resolve(repo).toLowerCase(), () =>
+      this.#merge(sandbox, opts.params),
+    );
   }
 
-  async #deliver(
+  /** Refuses unless the sandbox holds exactly the approved commit and nothing else. */
+  async #approvedWork(
     sandbox: Sandbox,
-    opts: { mode: string; params: Readonly<Record<string, string>> },
-  ): Promise<DeliveryResult> {
-    const { head, into } = opts.params;
+    params: Readonly<Record<string, string>>,
+  ): Promise<{ head: string; into: string }> {
+    const { head, into } = params;
     if (!head || !/^[0-9a-f]{40,64}$/.test(head)) throw new WorkChangedError("no commit named");
     if (into !== meta(sandbox, "into")) throw new WorkChangedError("a different target");
     const dir = sandbox.path;
-    const repo = meta(sandbox, "repo");
     if ((await this.#head(dir)) !== head) throw new WorkChangedError("new commits");
     if ((await this.#run(["status", "--porcelain"], dir)).trim() !== "") {
       throw new WorkChangedError("uncommitted edits");
     }
+    return { head, into };
+  }
+
+  /**
+   * Sends exactly the approved commit to the job's own branch on the remote.
+   * Creates that branch or moves it forward, never forced, and nothing else:
+   * no tags, no submodules. Safe to repeat. Runs in the repository, not in the
+   * sandbox, where the agent could have changed what git reads.
+   */
+  async #push(
+    sandbox: Sandbox,
+    params: Readonly<Record<string, string>>,
+    scope: DeliveryScope,
+  ): Promise<DeliveryResult> {
+    const { head, into } = await this.#approvedWork(sandbox, params);
+    const repo = meta(sandbox, "repo");
+    const branch = meta(sandbox, "branch");
+    if (!branch.startsWith(BRANCH_PREFIX) || params.branch !== branch) {
+      throw new WorkChangedError("a different branch");
+    }
+    if ((await this.#head(repo, `refs/heads/${branch}`)) !== head) {
+      throw new WorkChangedError("new commits");
+    }
+    const remote = await this.#remote(repo, scope);
+    if (!remote || remote.destination !== params.destination) {
+      throw new WorkChangedError("a different destination");
+    }
+    const { name, destination } = remote;
+    const pushed = await this.#exec(
+      [
+        ...REMOTE_CONFIG,
+        "push",
+        "--no-verify",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        name,
+        `${head}:refs/heads/${branch}`,
+      ],
+      repo,
+      undefined,
+      undefined,
+      { timeoutMs: PUSH_TIMEOUT_MS, env: REMOTE_ENV },
+    );
+    if (pushed.code !== 0) throw new RemoteError(`could not push to ${destination}`, pushed);
+    return {
+      summary: `Pushed ${branch} to ${destination} at ${head.slice(0, 12)}`,
+      meta: { destination, branch, pushed: head, into },
+    };
+  }
+
+  /**
+   * The remote that leads to a destination the workspace allows: `origin` if
+   * it does, otherwise the only one. Null when there is none, or no clear one.
+   */
+  async #remote(
+    repo: string,
+    scope: DeliveryScope,
+  ): Promise<{ name: string; destination: string } | null> {
+    const allowed = scope.destinations ?? [];
+    if (allowed.length === 0) return null;
+    const found: { name: string; destination: string }[] = [];
+    for (const name of lines(await this.#run(["remote"], repo))) {
+      // Reading and pushing must lead to the same single place.
+      const urls: string[] = [];
+      for (const which of [[], ["--push"]]) {
+        const r = await this.#exec(["remote", "get-url", "--all", ...which, name], repo);
+        const listed = r.code === 0 ? lines(r.stdout) : [];
+        urls.push(listed.length === 1 ? (listed[0] as string) : "");
+      }
+      const [from, to] = urls.map(destinationOf);
+      if (!from || !to || !sameDestination(from, to)) continue;
+      const destination = allowed.find((d) => sameDestination(d, to));
+      if (destination) found.push({ name, destination });
+    }
+    return found.find((r) => r.name === "origin") ?? (found.length === 1 ? found[0] : null) ?? null;
+  }
+
+  async #isAncestor(repo: string, older: string, newer: string): Promise<boolean> {
+    // Also false when `older` is not known here at all.
+    return (await this.#exec(["merge-base", "--is-ancestor", older, newer], repo)).code === 0;
+  }
+
+  async #merge(
+    sandbox: Sandbox,
+    params: Readonly<Record<string, string>>,
+  ): Promise<DeliveryResult> {
+    const { head, into } = await this.#approvedWork(sandbox, params);
+    const dir = sandbox.path;
+    const repo = meta(sandbox, "repo");
     const target = await this.#head(repo, `refs/heads/${into}`);
     let result = head;
     const isAncestor = await this.#exec(["merge-base", "--is-ancestor", target, head], dir);
@@ -289,6 +462,7 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     cwd: string,
     signal?: AbortSignal,
     maxOutputBytes = 16 * 1024 * 1024,
+    extra: { timeoutMs?: number; env?: Readonly<Record<string, string>> } = {},
   ): Promise<RunProcessResult> {
     // core.longpaths: deep trees on Windows. No pager, no prompts, no color. No hooks: a
     // hooks path can point into files the agent wrote, and DeskOS's own steps need none.
@@ -311,14 +485,28 @@ export class WorktreeSandboxProvider implements SandboxProvider {
           GIT_TERMINAL_PROMPT: "0",
           GIT_PAGER: "cat",
           LC_ALL: "C",
+          ...extra.env,
         },
-        timeoutMs: this.#timeoutMs,
+        timeoutMs: extra.timeoutMs ?? this.#timeoutMs,
         maxOutputBytes,
         clock: this.#clock,
         ...(signal ? { signal } : {}),
       },
     );
   }
+}
+
+function lines(out: string): string[] {
+  return out.split(/\r?\n/).filter((l) => l !== "");
+}
+
+/** What git and the remote said, short, on one line, and without a login from a URL. */
+export function remoteReason(stderr: string): string {
+  const text = stderr
+    .replace(/\/\/[^/\s]*@/g, "//")
+    .replace(/\p{Cc}+/gu, " ")
+    .trim();
+  return text.length > 400 ? `${text.slice(0, 400)}...` : text || "no reason given";
 }
 
 function meta(sandbox: Sandbox, key: string): string {
