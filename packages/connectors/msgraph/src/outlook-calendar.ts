@@ -85,6 +85,8 @@ export class OutlookCalendarConnector implements Connector {
 
   async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {
     const started = this.#clock.now();
+    // From the start: maybe with another account, whose calendar is another one.
+    if (raw === null) this.#calendar = null;
     this.#calendar ??= await this.#client.get(endpoints.calendar(), signal);
     const seen = decodeCursor(raw);
     // Without its file a cursor says nothing. Starting over repeats events, which ingestion allows.

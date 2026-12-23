@@ -820,6 +820,50 @@ describe("Scheduler concurrency and control", () => {
     expect(s.get("t")?.state).toBe("completed");
   });
 
+  it("runNow with afterRun runs a running task once more, however often it was asked", async () => {
+    const { make } = setup();
+    const s = make();
+    const gate = deferred();
+    const { handler, calls } = recorder("tick", async () => {
+      if (calls.length === 1) await gate.promise;
+    });
+    s.register(handler);
+    await s.start();
+    await s.upsert({ id: "t", kind: "tick", source: "test", trigger: { type: "once", at: at(0) } });
+    await until(() => calls.length === 1);
+    await s.runNow("t", { afterRun: true });
+    await s.runNow("t", { afterRun: true });
+    expect(calls).toHaveLength(1);
+    gate.resolve();
+    await s.idle();
+    expect(calls).toHaveLength(2);
+    await s.runNow("t", { afterRun: true });
+    await s.idle();
+    expect(calls).toHaveLength(3);
+  });
+
+  it("a run asked for with afterRun waits for the end of a pause, and goes with the task", async () => {
+    const { make } = setup();
+    const s = make();
+    const { handler, calls } = recorder("tick", (ctx) => untilAborted(ctx.signal));
+    s.register(handler);
+    await s.start();
+    for (const id of ["kept", "removed"]) {
+      await s.upsert({ id, kind: "tick", source: "test", trigger: { type: "once", at: at(0) } });
+    }
+    await until(() => calls.length === 2);
+    await s.runNow("kept", { afterRun: true });
+    await s.runNow("removed", { afterRun: true });
+    await s.remove("removed");
+    await s.pause();
+    await s.idle();
+    expect(calls).toHaveLength(2);
+    s.resume();
+    await until(() => calls.length === 3);
+    expect(calls[2]?.task.id).toBe("kept");
+    await s.stop();
+  });
+
   it("remove aborts a running handler and the record stays gone", async () => {
     const { make, internalDir, events } = setup();
     const s = make();

@@ -61,6 +61,17 @@ const when = (param: string, answer: () => Response) => (url: URL) =>
   url.searchParams.has(param) ? answer() : undefined;
 
 describe("OutlookCalendarConnector", () => {
+  it("started over with another account, reads that one's calendar", async () => {
+    const { outlook, round, put } = setup();
+    put("a");
+    const [before] = (await round(null)).items;
+    outlook.calendar = { id: "c2", name: "Other", owner: { address: "you@example.com" } };
+    const [after] = (await round(null)).items;
+    expect(JSON.stringify(before?.data)).toContain('"c1"');
+    expect(JSON.stringify(after?.data)).toContain('"c2"');
+    expect(JSON.stringify(after?.data)).not.toContain('"c1"');
+  });
+
   it("lists its window first, then only what changed", async () => {
     const { outlook, round, put, asked, clock } = setup();
     put("old", -31);

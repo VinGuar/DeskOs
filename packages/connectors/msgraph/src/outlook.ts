@@ -142,6 +142,8 @@ export class OutlookConnector implements Connector {
 
   async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {
     const started = this.#clock.now();
+    // From the start: maybe with another account, whose folders have other ids.
+    if (raw === null) this.#folders = null;
     const folders = await this.#findFolders(signal);
     const seen = decodeCursor(raw);
     // Without its file a cursor says nothing. Starting over repeats messages, which ingestion allows.

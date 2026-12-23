@@ -133,6 +133,7 @@ async function setup(connectors: Record<string, unknown[]>, service?: HttpFetch)
     port: 0,
     os: new FakeOsAdapter(),
     connectorProviders: builtInConnectors({ fetch: service ?? google.fetch }),
+    syncConnectors: false,
     onError: (e) => errors.push(String(e)),
   });
   let stopped = false;
@@ -433,6 +434,26 @@ describe("signing a connector in", () => {
     expect(json.connectors).toEqual([]);
     expect(json.problems[0].problem).toMatch(message);
     expect(text).not.toContain(SECRET);
+  });
+});
+
+describe("what a connector brought in", () => {
+  it("goes with a new sign-in, which can be another account's, and with signing out", async () => {
+    const { daemon, signedIn, call, errors } = await setup({ side: [gcal, gmail] });
+    const items = daemon.workspace("side")?.synced;
+    const keep = async () => {
+      const item = { source_id: "event:a", kind: "calendar.event", data: { id: "a" } };
+      await items?.store("gcal", [item]);
+      await items?.store("gmail", [item]);
+    };
+    await keep();
+    await signedIn();
+    expect(await items?.list("gcal")).toEqual([]);
+    await keep();
+    await call("DELETE", "side/connectors/gcal/sign-in");
+    expect(await items?.list("gcal")).toEqual([]);
+    expect(await items?.list("gmail")).toHaveLength(1);
+    expect(errors).toEqual([]);
   });
 });
 

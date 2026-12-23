@@ -59,6 +59,10 @@ export interface SignInsOptions {
   grantUses: (grant: string) => number;
   /** Asks the connector how it is, unless it is turned off. */
   checkHealth: (connectorId: string) => Promise<void>;
+  /** A new sign-in is stored. It may be another account's. */
+  signedIn: (connectorId: string) => Promise<void>;
+  /** The sign-in is gone here. */
+  signedOut: (connectorId: string) => Promise<void>;
   clock?: Clock;
   onError: (err: unknown) => void;
 }
@@ -161,6 +165,7 @@ export class SignIns {
       target: id,
       data: { revoked },
     });
+    await this.#opts.signedOut(id);
     await this.#opts.checkHealth(id);
     if (!had) return "There was no sign-in to remove.";
     if (revoked) return "Signed out.";
@@ -212,6 +217,7 @@ export class SignIns {
     await audit
       .record({ ...event, action: "connector.signed_in", outcome: "ok", data: { scopes } })
       .catch(onError);
+    await this.#opts.signedIn(id).catch(onError);
     // Not worth holding up a stop for: the sign-in is stored.
     const stopped = new Promise<void>((resolve) => {
       if (signal.aborted) resolve();

@@ -103,6 +103,17 @@ describe("OutlookConnector", () => {
     expect((await round(second.next)).ids).toEqual([]);
   });
 
+  it("started over with another account, finds that one's folders", async () => {
+    const { outlook, round, add } = setup();
+    add("a");
+    await round(null);
+    outlook.account = "other";
+    add("b");
+    outlook.move("a", "deleteditems");
+    const { items } = await round(null);
+    expect(items).toMatchObject([{ data: { id: "b", labels: ["INBOX"] } }]);
+  });
+
   it("asks for each message as text, with its headers", async () => {
     const { outlook, round, add } = setup();
     add("a/b");

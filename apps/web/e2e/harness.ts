@@ -279,6 +279,8 @@ const daemon = await Daemon.start({
   chatModel,
   os: desk,
   connectorProviders: builtInConnectors({ fetch: github }),
+  // This GitHub knows nothing to read.
+  syncConnectors: false,
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });

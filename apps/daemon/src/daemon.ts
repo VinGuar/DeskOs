@@ -44,6 +44,8 @@ export interface DaemonOptions {
   chatModel?: ChatModel;
   /** Connectors a workspace may configure. Default: the ones DeskOS ships. */
   connectorProviders?: ConnectorProviders;
+  /** False: connectors are read only when something asks. For tests that count requests. */
+  syncConnectors?: boolean;
   /** The desk: monitors, windows, hotkeys. Default: the adapter for this OS. */
   os?: OsAdapter;
   onError?: (err: unknown) => void;
@@ -155,6 +157,7 @@ export class Daemon {
             ...(opts.clock ? { clock: opts.clock } : {}),
             ...(opts.agentRunner ? { agentRunner: opts.agentRunner } : {}),
             ...(opts.chatModel ? { chatModel: opts.chatModel } : {}),
+            ...(opts.syncConnectors === undefined ? {} : { syncConnectors: opts.syncConnectors }),
             ...(opts.connectorProviders ? { connectorProviders: opts.connectorProviders } : {}),
           }),
         );

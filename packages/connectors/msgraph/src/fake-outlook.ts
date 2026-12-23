@@ -29,6 +29,8 @@ export class FakeOutlook {
   #messages: (FakeMail & { folder: string })[] = [];
   readonly #changes: { folder: string; id: string; removed: boolean }[] = [];
   pageSize = 50;
+  /** Folder ids start with it: another account has others. */
+  account = "f";
   /** Every request: a folder's changes as `<folder>?`, else the last path part. */
   readonly calls: { what: string; url: URL; prefer: string }[] = [];
   /** What was sent, word for word. */
@@ -88,7 +90,9 @@ export class FakeOutlook {
     const [kind, id = ""] = parts;
     if (kind === "mailFolders") {
       if (!this.folders.has(id)) return fail(404, "ErrorFolderNotFound");
-      return Response.json(isDelta ? this.#delta(id, url.searchParams) : { id: `f-${id}` });
+      return Response.json(
+        isDelta ? this.#delta(id, url.searchParams) : { id: `${this.account}-${id}` },
+      );
     }
     const message = this.#messages.find((m) => m.id === id);
     if (!message) return fail(404, "ErrorItemNotFound");
@@ -96,7 +100,7 @@ export class FakeOutlook {
     if (what === "attachments") return Response.json({ value: attachments });
     return Response.json({
       ...rest,
-      parentFolderId: `f-${folder}`,
+      parentFolderId: `${this.account}-${folder}`,
       hasAttachments: attachments.length > 0,
     });
   };

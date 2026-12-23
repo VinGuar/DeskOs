@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { PasteConnector, PasteInput, PasteSummary } from "@deskos/connector-paste";
 import {
@@ -17,6 +17,7 @@ import {
   type Clock,
   ConnectorHost,
   type ConnectorInfo,
+  ConnectorSync,
   ConversationStore,
   chatContextSourcePoint,
   DEFAULT_CHAT_MODEL,
@@ -42,6 +43,7 @@ import {
   Scheduler,
   ScratchSandboxProvider,
   SecretStore,
+  SyncedItemStore,
   sandboxProviderPoint,
   saveIndexSnapshot,
   UnsentStore,
@@ -63,6 +65,7 @@ import {
 } from "./connectors.ts";
 import { JobPullRequests, pullTargets } from "./pull-requests.ts";
 import { SignIns } from "./sign-ins.ts";
+import { SyncSchedule } from "./sync-schedule.ts";
 
 export const WORKSPACE_TYPES = [
   "employer",
@@ -178,6 +181,8 @@ export interface WorkspaceRuntimeOptions {
    * Only the number crosses workspaces. Default: counts this workspace's.
    */
   grantUses?: (grant: string) => number;
+  /** Default true. False: connectors are read only when something asks. */
+  syncConnectors?: boolean;
   /** Open with the kill switch on: no job starts until resume. */
   paused?: boolean;
   onError?: (err: unknown) => void;
@@ -197,6 +202,10 @@ export class WorkspaceRuntime {
   readonly secrets: SecretStore;
   readonly connectors: ConnectorHost;
   readonly signIns: SignIns;
+  /** What connectors brought in. Untrusted third-party content (SPEC 9.4). */
+  readonly synced: SyncedItemStore;
+  /** Where each connector's sync stands. */
+  readonly sync: ConnectorSync;
   /** What the owner does to connect each one, by id. */
   readonly connectorAuth: ReadonlyMap<string, ConnectorAuth>;
   /** The ones the owner pastes into, by id. */
@@ -222,6 +231,7 @@ export class WorkspaceRuntime {
   readonly #proposals: WorkspaceProposalActions;
   readonly #pulls: JobPullRequests;
   readonly #scratch: ScratchSandboxProvider;
+  readonly #schedule: SyncSchedule;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
   #closing = false;
@@ -235,6 +245,9 @@ export class WorkspaceRuntime {
     secrets: SecretStore;
     connectors: ConnectorHost;
     signIns: SignIns;
+    synced: SyncedItemStore;
+    sync: ConnectorSync;
+    schedule: SyncSchedule;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
     pastes: ReadonlyMap<string, PasteConnector>;
     servers: ReadonlyMap<string, ConnectorServer>;
@@ -262,6 +275,9 @@ export class WorkspaceRuntime {
     this.secrets = parts.secrets;
     this.connectors = parts.connectors;
     this.signIns = parts.signIns;
+    this.synced = parts.synced;
+    this.sync = parts.sync;
+    this.#schedule = parts.schedule;
     this.connectorAuth = parts.connectorAuth;
     this.pastes = parts.pastes;
     this.servers = parts.servers;
@@ -343,6 +359,14 @@ export class WorkspaceRuntime {
       },
       ...withClock,
     });
+    const synced = new SyncedItemStore({ internalDir, workspaceId, onError, ...withClock });
+    const sync = new ConnectorSync({
+      internalDir,
+      host: connectors,
+      items: synced,
+      onError,
+      ...withClock,
+    });
     // Before the packs, so features that need a connector find it.
     const connectorProblems: ConnectorProblem[] = [];
     const connectorAuth = new Map<string, ConnectorAuth>();
@@ -355,6 +379,14 @@ export class WorkspaceRuntime {
       checkHealth: async (id) => {
         if (connectors.get(id)?.config.enabled) await connectors.checkHealth(id);
       },
+      signedIn: async (id) => {
+        if (!runtime) return;
+        await runtime.#forget(id);
+        await runtime.#schedule.soon(id);
+      },
+      signedOut: async (id) => {
+        if (runtime) await runtime.#forget(id);
+      },
       onError,
       ...withClock,
     });
@@ -365,7 +397,7 @@ export class WorkspaceRuntime {
         opts.connectorProviders ?? builtInConnectors(),
         {
           secret: (name) => secretSlot(secrets, entry.id, name),
-          stateDir: path.join(internalDir, "connectors", entry.id),
+          stateDir: connectorDir(config.path, entry.id),
           ...withClock,
         },
       );
@@ -382,6 +414,14 @@ export class WorkspaceRuntime {
         new Error(`workspace ${workspaceId}: connector ${entry.id} is off: ${problem.problem}`),
       );
     }
+    const schedule = new SyncSchedule({
+      connectors,
+      sync,
+      scheduler,
+      // Whether a server makes up new addresses for ever cannot be known.
+      hurries: (id) => !servers.has(id),
+      onError,
+    });
     const packs = new PackHost({
       workspaceId,
       catalog: opts.catalog,
@@ -500,6 +540,9 @@ export class WorkspaceRuntime {
       secrets,
       connectors,
       signIns,
+      synced,
+      sync,
+      schedule,
       connectorAuth,
       pastes,
       servers,
@@ -532,6 +575,7 @@ export class WorkspaceRuntime {
     if (opts.paused) await runtime.pause();
     // After the packs, so jobs that need a pack's sandbox provider find it.
     await jobQueue.start({ paused: opts.paused ?? false });
+    if (opts.syncConnectors ?? true) await schedule.start();
     return runtime;
   }
 
@@ -581,7 +625,8 @@ export class WorkspaceRuntime {
 
   /**
    * Stores a connector's token or secret address, or removes it with null, then asks the
-   * connector how it is: a refused token had turned it off.
+   * connector how it is: a refused token had turned it off. Without one, what it brought in is
+   * deleted. So it is with another address, which is another calendar.
    */
   async setConnectorToken(
     id: string,
@@ -589,6 +634,9 @@ export class WorkspaceRuntime {
     by: AuditActor,
   ): Promise<ConnectorInfo | undefined> {
     const slot = secretSlot(this.secrets, id, "token");
+    const startsOver =
+      token === null ||
+      (this.connectorAuth.get(id) === "address" && (await slot.get().catch(() => null)) !== token);
     if (token === null) await slot.delete();
     else await slot.set(token);
     await this.audit.record({
@@ -597,12 +645,16 @@ export class WorkspaceRuntime {
       outcome: "ok",
       target: id,
     });
-    return this.checkConnector(id);
+    if (startsOver) await this.#forget(id);
+    const info = await this.checkConnector(id);
+    if (token !== null) await this.#schedule.soon(id);
+    return info;
   }
 
   /**
    * Stores values a connector's server is given, by name, or removes them all with null, then
-   * asks the connector how it is. The server starts again, so it gets the new ones.
+   * asks the connector how it is. The server starts again, so it gets the new ones. Without
+   * values, what it brought in is deleted.
    */
   async setServerValues(
     id: string,
@@ -621,7 +673,10 @@ export class WorkspaceRuntime {
       target: id,
       ...(values === null ? {} : { data: { names: Object.keys(values) } }),
     });
-    return this.checkConnector(id);
+    if (values === null) await this.#forget(id);
+    const info = await this.checkConnector(id);
+    if (values !== null) await this.#schedule.soon(id);
+    return info;
   }
 
   /** Keeps what the owner pasted. Undefined: nothing can be pasted there. The audit log gets no content. */
@@ -639,6 +694,7 @@ export class WorkspaceRuntime {
         target: id,
         data: { paste: added.paste.id },
       });
+      await this.#schedule.soon(id);
     }
     return added;
   }
@@ -653,6 +709,7 @@ export class WorkspaceRuntime {
       target: id,
       data: { paste: pasteId },
     });
+    await this.#schedule.soon(id);
     return true;
   }
 
@@ -662,7 +719,7 @@ export class WorkspaceRuntime {
     return this.connectors.get(id);
   }
 
-  /** Kill switch for this workspace: blocks acts, stops scheduled work, stops agents. */
+  /** Kill switch for this workspace: blocks acts, stops scheduled work and syncs, stops agents. */
   async pause(): Promise<void> {
     this.approvals.pause();
     await this.scheduler.pause();
@@ -687,6 +744,10 @@ export class WorkspaceRuntime {
 
   async close(graceMs = 5000): Promise<void> {
     this.#closing = true;
+    // Syncs end before the servers they read from, or that would count as a failure there.
+    // Other scheduled work gets its grace period below.
+    void this.scheduler.pause();
+    await this.#schedule.idle();
     const serversEnded = Promise.all([...this.servers.values()].map((server) => server.end()));
     await this.signIns.close();
     await this.#reevaluating;
@@ -702,6 +763,18 @@ export class WorkspaceRuntime {
     await saveIndexSnapshot(this.vault, this.index).catch((err: unknown) => this.#onError(err));
   }
 
+  /** Deletes what a connector brought in and all it remembers, but no pastes: only DeskOS has those. */
+  async #forget(id: string): Promise<void> {
+    await this.sync.forget(id);
+    if (this.pastes.has(id)) return;
+    await rm(connectorDir(this.config.path, id), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+
   #scheduleReevaluate(): void {
     // A health check that outlived its sign-in can still end after the packs are gone.
     if (this.#closing) return;
@@ -709,6 +782,11 @@ export class WorkspaceRuntime {
       .then(() => this.packs.reevaluate())
       .catch((err: unknown) => this.#onError(err));
   }
+}
+
+/** A connector's own folder, for what it remembers. */
+function connectorDir(workspacePath: string, id: string): string {
+  return path.join(workspacePath, ".deskos", "connectors", id);
 }
 
 /** SPEC 9.8 and 12: AI is off for employer workspaces until the owner turns it on. */

@@ -114,6 +114,7 @@ function setup() {
         env: fake.env,
       }),
       connectorProviders: builtInConnectors({ fetch: github }),
+      syncConnectors: false,
       onError: () => {},
     });
     let stopped = false;

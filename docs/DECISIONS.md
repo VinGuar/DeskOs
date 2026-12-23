@@ -901,6 +901,20 @@
 - Not done: reading a connector's items opens every file, which is too slow to do per question at thousands of items (for M4-T09); purging raw bodies after N days (SPEC 9.8).
 - No new dependencies.
 
+## 2026-12-23: Syncs on a schedule (M4-T07, part 2)
+- `SyncSchedule` in the daemon: one task in core's `Scheduler` per connector that may be read (kind `connector.sync`). So the kill switch stops syncs, and a restart neither repeats nor forgets one. Schedules of connectors that are gone from the config or turned off are dropped; what they had brought in stays until part 4.
+- Minutes between syncs: 5 for Google, Microsoft, folders, and mail files; 10 for GitHub and Slack (many requests a round); 30 for calendar addresses and files (the whole calendar is downloaded) and MCP servers (each sync runs somebody's program); 60 for pastes, which are synced when added or removed; 15 for any other. Not in the config until somebody needs it.
+- What one sync leaves (the 50 page limit) is read at once in the next run, except for connectors that run a server: one that makes up addresses for ever must not run without a break. That one goes on at its next interval.
+- Synced at once, without the wait after a failure: a token or server values set, a sign-in done, a paste added or removed. With the kill switch on it waits for resume. `Scheduler.runNow` got `afterRun`: a task that is running runs once more, so a sync still using the old token does not swallow the request.
+- Deleted when the owner disconnects (token or server values removed, signed out): the items, the cursor, and the connector's own folder, never pastes. SPEC 4.2 says "optionally synced data"; there is no choice yet, deleting is the default because the source still has it all.
+- Starting over after every sign-in, not only another account's: DeskOS cannot tell accounts apart yet, and mixing two is worse than reading again. Cost: 30 days are read again, and mail older than that is lost here, at every sign-in, also one that only renews an ended sign-in. Better later: connectors that name their account (Gmail's profile, the primary calendar's id, Drive's "about", Graph's folder ids).
+- A new token does not start over (tokens get renewed for the same account); a different calendar address does. To switch a token to another account: remove it first.
+- The Outlook connectors forget the folder and calendar ids they hold in memory when they are read from the start (no cursor). Alternative: making the connector anew; rejected, sign-in and server objects are tied to it.
+- On close, syncs end before the servers they read from. Otherwise every shutdown would count as a failure of the server.
+- `syncConnectors: false` on `Daemon` is for tests that count requests.
+- Known gaps: a connector nobody has connected yet is tried about once an hour and leaves an error in the audit log each time, and a quiet sync leaves an entry too (part 3 should keep them from burying the rest of the audit view).
+- No new dependencies.
+
 ## 2026-12-23: Worktrees of one repository, one at a time
 - CI run 51359929065 (ubuntu, on a docs commit) failed in `jobs.test.ts`: one of three jobs started together ended as failed. Cause, reproduced with plain git (1 of 195 rounds of three): `git worktree add` fails with "failed to read .git/worktrees/<name>/commondir" when another one is half made. A bug the owner could have hit, not a flaky test.
 - `WorktreeSandboxProvider` now adds, lists, removes, and prunes worktrees one at a time per repository, over all workspaces. Agents still run in parallel; on a very large repository the checkouts wait for each other. Alternative: retry on that message; rejected, git's words can change.

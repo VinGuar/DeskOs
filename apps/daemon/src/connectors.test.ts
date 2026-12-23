@@ -88,6 +88,7 @@ async function setup(connectors: Record<string, unknown[]>, network?: BuiltInCon
     port: 0,
     os: new FakeOsAdapter(),
     connectorProviders: builtInConnectors(network ?? { fetch: github.fetch }),
+    syncConnectors: false,
     onError: (e) => errors.push(String(e)),
   });
   let stopped = false;
@@ -192,6 +193,7 @@ describe("connectors from config", () => {
       port: 0,
       os: new FakeOsAdapter(),
       connectorProviders: builtInConnectors({ fetch: s.github.fetch }),
+      syncConnectors: false,
       onError: () => {},
     });
     cleanups.push(() => daemon.stop(0));

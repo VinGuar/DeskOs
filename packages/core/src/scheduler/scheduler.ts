@@ -173,6 +173,8 @@ export class Scheduler {
   readonly #handlers = new Map<string, TaskHandler>();
   readonly #tasks = new Map<string, ScheduledTask>();
   readonly #active = new Map<string, ActiveRun>();
+  /** Running tasks that were asked to run once more. */
+  readonly #again = new Set<string>();
   readonly #pending = new Set<Promise<unknown>>();
   #timer: TimerHandle | null = null;
   #started = false;
@@ -299,6 +301,7 @@ export class Scheduler {
   /** Deletes the record. A run in flight is aborted and its outcome discarded. */
   remove(id: string): Promise<boolean> {
     this.#requireOpen();
+    this.#again.delete(id);
     this.#active.get(id)?.controller.abort("removed" satisfies AbortCause);
     return this.#lock.run(id, async () => {
       this.#tasks.delete(id);
@@ -306,12 +309,19 @@ export class Scheduler {
     });
   }
 
-  /** Run as soon as a slot is free, whatever the state. Throws if it is running. */
-  runNow(id: string): Promise<ScheduledTask> {
+  /**
+   * Run as soon as a slot is free, whatever the state. If it is running:
+   * throws, or with `afterRun` runs once more when that run has ended.
+   */
+  runNow(id: string, opts: { afterRun?: boolean } = {}): Promise<ScheduledTask> {
     this.#requireOpen();
     return this.#lock.run(id, async () => {
       const task = this.#tasks.get(id);
       if (!task) throw new Error(`no such task: ${id}`);
+      if (opts.afterRun && this.#active.has(id)) {
+        this.#again.add(id);
+        return task;
+      }
       if (this.#active.has(id) || task.running) throw new Error(`task ${id} is running`);
       const now = this.#clock.now();
       const updated = await this.#write({
@@ -440,8 +450,11 @@ export class Scheduler {
     run.done = this.#track(
       this.#execute(id, controller)
         .catch((err: unknown) => this.#report(err))
-        .finally(() => {
+        .finally(async () => {
           this.#active.delete(id);
+          if (this.#again.delete(id) && !this.#closed) {
+            await this.runNow(id, { afterRun: true }).catch((err: unknown) => this.#report(err));
+          }
           this.#kick();
         }),
     );
