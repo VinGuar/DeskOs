@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 6)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 7)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in done through the daemon, reading events next; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the ICS fallback next, then mail and docs; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1634 passed and 36 skipped locally on Windows (coverage run, overnight pass 6; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1648 passed and 36 skipped locally on Windows (coverage run, overnight pass 7; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Reading Google Calendar events (M4-T02 part 2a): `packages/connectors/google/src/calendar.test.ts` (see TESTING.md). Against scripted calendars, not the real Google.
 - Google sign-in in the daemon (M4-T02 part 1b): `apps/daemon/src/sign-ins.test.ts`, `packages/connectors/google/src/client.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
 - OAuth sign-in package (M4-T02 part 1a): `packages/connectors/oauth/src/*.test.ts`, against a scripted service over real HTTP on this machine: PKCE (RFC 7636 example), forged and repeated redirects ignored, declined and partial consent, timeout and abort, refresh once for many callers, replaced refresh tokens, outages, ended sign-ins, sign-out during a refresh, no token or service text in errors. Not tried against Google.
 - Connector config and tokens (M4-T01 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md). Nothing syncs on a schedule yet (M4-T07).
@@ -99,7 +100,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T02 part 2: Google Calendar `fetchSince` (HANDOFF.md).
+1. M4-T02 part 2b: calendar from an ICS feed or file (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -109,6 +110,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 7
+- Did: M4-T02 part 2a (`7c5222c`): the Google Calendar connector reads events. Main and ticked calendars (at most 10), 30 days back to 180 ahead, then only changes and deletions, with a full listing every 7 days. Part 2 was split; 2b is the ICS fallback.
+- Verified by: `pnpm check`: lint, typecheck, boundary, em dash, and secret checks clean, but its test step failed on a killed vitest worker (0xC0000409, the known local flake, in `oauth/src/session.test.ts`; no test failed). `pnpm test:coverage` right after ran everything: 1648 passed, 36 skipped, floors met. `pnpm test:e2e` 20/20. CI run 51264137163 on `7c5222c`: ubuntu, Windows, e2e, gitleaks, and audit green; macOS was still queued after about 12 minutes (no runner), so the docs push after it replaced that run. Not tried against Google.
+- Left off at: M4-T02 part 2b.
+- Decisions: DECISIONS.md "Reading Google Calendar (M4-T02, part 2a)" and "Verified external facts". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 6
 - Did: M4-T02 part 1b (`6f630f5`): `packages/connectors/google` (client, calendar `health`), browser sign-ins in the daemon (routes, one at a time, sign-out that revokes only when no other connector shares the Google project), client secret storage, the `connect` command for both kinds of connector, the owner's steps for a Google client id in RUNBOOK.
