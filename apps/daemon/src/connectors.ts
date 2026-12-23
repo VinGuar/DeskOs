@@ -3,6 +3,7 @@ import path from "node:path";
 import { FolderConnector } from "@deskos/connector-folder";
 import {
   endpoints,
+  GITHUB_ACT_TYPES,
   GitHubClient,
   GitHubConnector,
   type HttpFetch,
@@ -116,6 +117,8 @@ export type ConnectorProviders = ReadonlyMap<string, ConnectorFactory>;
 const githubSchema = z
   .object({
     ...commonSchema.shape,
+    // Checked here, so a typo does not look like an approval that never goes through.
+    act_types: z.array(z.enum(GITHUB_ACT_TYPES)).default([]),
     repositories: z
       .array(z.string().refine(isRepositoryName, "must look like owner/name"))
       .min(1)
@@ -318,9 +321,10 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     return { client, scopes, session, stored, clientSecret };
   };
   const github: ConnectorFactory = (entry, ctx) => {
-    const { id, repositories } = githubSchema.parse(entry);
+    const { id, repositories, capabilities, act_types } = githubSchema.parse(entry);
     const client = new GitHubClient({
       token: () => ctx.secret("token").get(),
+      writes: capabilities.includes("act") && act_types.length > 0,
       ...online(ctx),
     });
     return { connector: new GitHubConnector({ id, repositories, client, ...timed(ctx) }) };

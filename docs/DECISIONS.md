@@ -791,6 +791,20 @@
 - `McpClient.start` may be async (values are read when a server starts, never kept by the connector). `close()` lets go of a server that is still starting. New `end()`: for good, and waits until the process is gone (2 s to stop by itself, then killed, 4 s at most), because nobody can kill it once DeskOS has ended. The daemon calls it when it stops. A connector that is off never starts one.
 - Not checked: whether a listed tool only reads. MCP cannot say so reliably, so the RUNBOOK tells the owner to list only tools that read. A listed tool runs without the ApprovalGate.
 
+## 2026-12-23: Drafts and acts, GitHub comments (M4-T06, part 1)
+- Decision for every connector: a draft is made on this machine from the request alone. Nothing is sent to the service or stored there, so drafting needs no write permission and `draft` can stay on by default (SPEC 9.1). Consequence: a draft does not show up in the service's own Drafts folder. Saving one there writes to the account, so it would be an act of its own.
+- Which connectors get what, in this order: GitHub (comment, then open a pull request), Slack (message or thread reply), Gmail and Outlook (reply). Calendars and Docs stay read only: no SPEC feature writes to them. Folders, mail files, calendar files, and pastes have nowhere to send to. The MCP bridge stays read only: its servers' tools do not say reliably what they change.
+- Write permission is asked for only when the config turns an act on: `act` in `capabilities` and the type in `act_types`. For GitHub the owner gives the token one more permission; for the sign-in services the scopes will follow the config, and the owner signs in again.
+- `GitHubClient` can only send GET unless it is made with `writes`, which the daemon sets from that config. So with the default config no code path can write, on top of the checks in `ConnectorHost.act` and the ApprovalGate.
+- Act type `comment`, target `owner/name#12` (issues and pull requests share numbers), params `text` and nothing else. `act` runs the same checks as `draft` on the approved spec and sends the approved text unchanged. Only configured repositories.
+- Text with hidden characters (control, direction override, tag characters) is refused, because the review screen could not show what would be posted. The flags of England, Scotland, and Wales are built from tag characters and are refused with them.
+- A write is sent once. A redirect is not followed (a renamed repository is not the one approved). After a network failure, a 5xx, or an unexpected 2xx the message says that it may have been done anyway. A 201 with an unreadable answer counts as done. A timeout from the host does not say this yet.
+- `act_types` in a GitHub entry takes known types only, so a typo turns the connector off with a reason.
+- The approval's summary keeps its line breaks in the UI, so a draft reads as it will be posted.
+- Known gap: with acts off (the default) an approved draft is denied at `act` and the owner sees nothing in the inbox (audit log and `onError` only). Next part.
+- Alternative: drafts stored at the service; rejected as the default, see the first point.
+- No new outside dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".
@@ -899,6 +913,7 @@
   - `body.data` is base64url; with `attachmentId` the contents need a request of their own.
   - Quota units: profile 1, history 2, list 5, get 20 (60 with `full` or `raw`), `threads.get` 40 (120). 6,000 a minute per user, 1,200,000 per project. Limits answer 403 (`rateLimitExceeded`, `userRateLimitExceeded`, `dailyLimitExceeded`) or 429.
   - Not documented there: how long page tokens live, the character set of `data`, whether headers come decoded, the `CHAT` label (from memory).
+- GitHub issue comments (read 2026-12-23 from docs.github.com `/en/rest/issues/comments`, version 2026-03-10, and the best practices page; nothing posted): `POST /repos/{owner}/{repo}/issues/{issue_number}/comments` with `body`, 201 when made, else 403, 404, 410, 422. Works for pull requests too. Fine-grained tokens: "Issues" or "Pull requests" (write). It notifies people. Redirects can be 301, 302, or 307. At least a second between many writes. The 65,536 character limit is from memory, not on the page.
 - GitHub REST API (read 2026-12-22 from docs.github.com, the pages under /en/rest; schemas then checked against live answers for the public repository `cli/cli` without a token; nothing tried with a token yet):
   - Versions `2026-03-10` (used here) and `2022-11-28` (until March 10, 2028; the default without `X-GitHub-Api-Version`). A retired version answers 410. `User-Agent` is required.
   - Fine-grained token permissions (all read): pulls and reviews "Pull requests", issues "Issues", commits "Contents", `/actions/runs` "Actions", `/commits/{ref}/status` "Commit statuses", deployments and their statuses "Deployments", the repository "Metadata". `GET /user` is open to them. No check runs endpoint appears in either the permissions page or the list of endpoints open to fine-grained tokens.

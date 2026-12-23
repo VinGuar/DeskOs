@@ -2,8 +2,10 @@ import { z } from "zod";
 import {
   type CombinedStatus,
   type Commit,
+  type CreatedComment,
   combinedStatusSchema,
   commitSchema,
+  createdCommentSchema,
   type Deployment,
   type DeploymentStatus,
   deploymentSchema,
@@ -22,10 +24,19 @@ import {
   workflowRunSchema,
 } from "./schemas.ts";
 
-/** One GET: where it goes and what comes back. Nothing here can write. */
+/** One GET: where it goes and what comes back. For writing, see `Write`. */
 export interface Endpoint<T> {
   readonly path: string;
   readonly query: Readonly<Record<string, string>>;
+  readonly schema: z.ZodType<T>;
+}
+
+/** One POST: what is sent where. Only a client made with `writes` takes it. */
+export interface Write<T> {
+  readonly path: string;
+  readonly body: Readonly<Record<string, unknown>>;
+  /** The status that says it was done. */
+  readonly created: number;
   readonly schema: z.ZodType<T>;
 }
 
@@ -137,6 +148,18 @@ export const endpoints = {
       path: `${repoPath(repo)}/deployments/${positive(deployment)}/statuses`,
       query: { per_page: PER_PAGE },
       schema: z.array(deploymentStatusSchema),
+    };
+  },
+};
+
+export const writes = {
+  /** A comment in the conversation of an issue or a pull request: GitHub numbers them together. */
+  comment(repo: string, number: number, text: string): Write<CreatedComment> {
+    return {
+      path: `${repoPath(repo)}/issues/${positive(number)}/comments`,
+      body: { body: text },
+      created: 201,
+      schema: createdCommentSchema,
     };
   },
 };

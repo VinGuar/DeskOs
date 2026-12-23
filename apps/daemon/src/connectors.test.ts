@@ -120,7 +120,7 @@ describe("connectors from config", () => {
       connectors: [{ id: "gh", kind: "vcs", provider: "github", health: { status: "unknown" } }],
       problems: [],
     });
-    expect(workspace("side").connectors.get("gh")?.effective).toEqual(["read"]);
+    expect(workspace("side").connectors.get("gh")?.effective).toEqual(["read", "draft"]);
     expect(workspace("side").packs.contributions(panelPoint)).toHaveLength(1);
     expect(github.calls).toEqual([]);
     expect(errors).toEqual([]);
@@ -134,11 +134,43 @@ describe("connectors from config", () => {
     });
   });
 
+  it("writes only where the config turns an action on", async () => {
+    const on = { capabilities: ["read", "draft", "act"], act_types: ["comment"] };
+    const { workspace, call, github } = await setup({
+      off: [gh],
+      half: [{ ...gh, capabilities: on.capabilities }],
+      on: [{ ...gh, ...on }],
+    });
+    const posted: string[] = [];
+    for (const id of ["off", "half", "on"]) {
+      await call("PUT", `${id}/connectors/gh/token`, JSON.stringify({ token: GOOD[0] }));
+      const w = workspace(id);
+      const draft = await w.connectors.draft("gh", {
+        type: "comment",
+        target: "octo/garden#3",
+        params: { text: "Hi" },
+      });
+      const pending = await w.approvals.submit({
+        title: "Comment",
+        summary: draft.preview,
+        action: w.connectors.actionSpec("gh", draft),
+        requested_by: { type: "user", id: "owner" },
+        source: "test",
+      });
+      const approval = await w.approve(pending.id);
+      const before = github.calls.length;
+      await w.connectors.act(approval).catch(() => {});
+      posted.push(...github.calls.slice(before).map((c) => `${id} ${c.path}`));
+    }
+    expect(posted).toEqual(["on /repos/octo/garden/issues/3/comments"]);
+  });
+
   it.each([
     ["an unknown provider", { provider: "gitplace" }, /unknown provider "gitplace"/],
     ["the wrong kind", { kind: "email" }, /kind must be "vcs"/],
     ["a bad repository name", { repositories: ["../user"] }, /repositories\.0: .*owner\/name/],
     ["no repositories", { repositories: undefined }, /repositories/],
+    ["an unknown action type", { act_types: ["coment"] }, /act_types\.0/],
     ["an unknown tier", { capabilities: ["write"] }, /capabilities\.0/],
   ])("%s turns off that connector only", async (_name, change, message) => {
     const { workspace, call, errors } = await setup({
@@ -196,7 +228,7 @@ describe("connector tokens", () => {
     await put(fakeToken("old"));
     expect(info()).toMatchObject({ health: { status: "unauthorized" }, effective: [] });
     await put(GOOD[1] as string);
-    expect(info()).toMatchObject({ health: { status: "ok" }, effective: ["read"] });
+    expect(info()).toMatchObject({ health: { status: "ok" }, effective: ["read", "draft"] });
     const before = github.calls.length;
     const removed = await call("DELETE", "side/connectors/gh/token");
     expect(removed.json.connector.health).toMatchObject({

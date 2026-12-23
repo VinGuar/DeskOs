@@ -126,6 +126,10 @@ export const combinedStatusSchema = z.object({
 });
 export type CombinedStatus = z.output<typeof combinedStatusSchema>;
 
+/** The answer to a new comment. */
+export const createdCommentSchema = z.object({ id, html_url: z.string() });
+export type CreatedComment = z.output<typeof createdCommentSchema>;
+
 export const deploymentSchema = z.object({
   id,
   sha: z.string(),

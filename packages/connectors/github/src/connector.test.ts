@@ -53,10 +53,10 @@ const pull = (id: number, updated: number, extra = {}) => ({
 });
 
 describe("GitHubConnector", () => {
-  it("is a read-only vcs connector and checks its repositories", () => {
+  it("is a vcs connector and checks its repositories", () => {
     const { connector } = setup();
     expect(() => validateConnector(connector)).not.toThrow();
-    expect(connector).toMatchObject({ kind: "vcs", provider: "github", capabilities: ["read"] });
+    expect(connector).toMatchObject({ kind: "vcs", provider: "github" });
     expect(() => setup([])).toThrow(/at least one/);
     expect(() => setup(["../user"])).toThrow(/owner\/name/);
     expect(() => setup(range(21).map((n) => `octo/app${n}`))).toThrow(/at most 20/);

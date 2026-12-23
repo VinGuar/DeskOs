@@ -1,6 +1,6 @@
 import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
 import type { z } from "zod";
-import type { Endpoint } from "./endpoints.ts";
+import type { Endpoint, Write } from "./endpoints.ts";
 
 export const GITHUB_API = "https://api.github.com";
 export const GITHUB_API_VERSION = "2026-03-10";
@@ -22,6 +22,8 @@ export interface GitHubClientOptions {
   clock?: Clock;
   /** For GitHub Enterprise Server and tests. https, or http on this machine only. */
   baseUrl?: string;
+  /** Lets `post` send. Off by default: the client can then only read, whoever asks. */
+  writes?: boolean;
 }
 
 export interface FetchOptions {
@@ -63,15 +65,17 @@ export class GitHubFailure extends ConnectorFailure {
 }
 
 /**
- * Read-only GitHub REST client: it can only send GET. The token goes to the
- * configured origin and nowhere else, whatever a redirect or a page link says.
- * It never retries: failures say how long to wait and the sync engine decides.
+ * GitHub REST client. It can only send GET, unless it was made with `writes`.
+ * The token goes to the configured origin and nowhere else, whatever a
+ * redirect or a page link says. It never retries: failures say how long to
+ * wait and the sync engine decides.
  */
 export class GitHubClient {
   readonly #token: GitHubClientOptions["token"];
   readonly #fetch: HttpFetch;
   readonly #clock: Clock;
   readonly #base: URL;
+  readonly #writes: boolean;
   /** Asking again while limited can get the owner's account blocked, so we do not. */
   #limitedUntil = 0;
 
@@ -80,21 +84,17 @@ export class GitHubClient {
     this.#fetch = opts.fetch ?? ((url, init) => fetch(url, init));
     this.#clock = opts.clock ?? systemClock;
     this.#base = parseBase(opts.baseUrl ?? GITHUB_API);
+    this.#writes = opts.writes ?? false;
   }
 
   async get<T>(endpoint: Endpoint<T>, opts: FetchOptions): Promise<Fetched<T>> {
-    opts.signal.throwIfAborted();
-    const wait = this.#limitedUntil - this.#clock.now();
-    if (wait > 0) {
-      throw new GitHubFailure("rate_limited", "GitHub rate limit reached", { retryAfterMs: wait });
-    }
-    const url = opts.page === undefined ? this.#url(endpoint) : this.#sameOrigin(opts.page);
-    const token = await this.#readToken();
-    const headers: Record<string, string> = {
-      accept: "application/vnd.github+json",
-      authorization: `Bearer ${token}`,
-      "user-agent": "DeskOS",
-      "x-github-api-version": GITHUB_API_VERSION,
+    this.#ready(opts.signal);
+    const url =
+      opts.page === undefined
+        ? this.#url(endpoint.path, endpoint.query)
+        : this.#sameOrigin(opts.page);
+    const headers = {
+      ...(await this.#headers()),
       ...(opts.etag === undefined ? {} : { "if-none-match": opts.etag }),
     };
     const res = await this.#send(url, headers, opts.signal);
@@ -108,6 +108,71 @@ export class GitHubClient {
       data: parseBody(endpoint, await readText(res, MAX_BODY_BYTES, opts.signal)),
       etag: res.headers.get("etag"),
       next: this.#nextPage(res.headers.get("link")),
+    };
+  }
+
+  /**
+   * Sends one write, once: never again after a failure and never to another
+   * address. Null when GitHub did it but its answer cannot be read. Only
+   * `Connector.act` may call this, with what the owner approved.
+   */
+  async post<T>(write: Write<T>, opts: { signal: AbortSignal }): Promise<T | null> {
+    if (!this.#writes) {
+      throw new GitHubFailure("error", "writing to GitHub is turned off for this connector");
+    }
+    this.#ready(opts.signal);
+    const headers = { ...(await this.#headers()), "content-type": "application/json" };
+    const body = JSON.stringify(write.body);
+    let res: Response;
+    try {
+      res = await this.#fetch(this.#url(write.path).href, {
+        method: "POST",
+        headers,
+        body,
+        signal: opts.signal,
+        redirect: "manual",
+      });
+    } catch (err) {
+      const failure = networkFailure(err, opts.signal);
+      throw failure instanceof GitHubFailure ? unsure(failure.message) : failure;
+    }
+    if (res.status === write.created) {
+      // It is done, so nothing after this may look like a failure.
+      const text = await readText(res, MAX_BODY_BYTES, opts.signal).catch(() => "");
+      return parseCreated(write, text);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      await discard(res);
+      throw new GitHubFailure(
+        "error",
+        `nothing was sent: ${write.path} has moved. Put the repository's new name in the config`,
+        { httpStatus: res.status },
+      );
+    }
+    if (res.status === 422) {
+      await discard(res);
+      throw new GitHubFailure("error", `GitHub did not accept the content for ${write.path}`, {
+        httpStatus: res.status,
+      });
+    }
+    const failure = await this.#failure(res, write.path, opts.signal, "write to");
+    throw res.status >= 500 || res.status < 300 ? unsure(failure.message, res.status) : failure;
+  }
+
+  #ready(signal: AbortSignal): void {
+    signal.throwIfAborted();
+    const wait = this.#limitedUntil - this.#clock.now();
+    if (wait > 0) {
+      throw new GitHubFailure("rate_limited", "GitHub rate limit reached", { retryAfterMs: wait });
+    }
+  }
+
+  async #headers(): Promise<Record<string, string>> {
+    return {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${await this.#readToken()}`,
+      "user-agent": "DeskOS",
+      "x-github-api-version": GITHUB_API_VERSION,
     };
   }
 
@@ -140,10 +205,10 @@ export class GitHubClient {
     return token;
   }
 
-  #url(endpoint: Endpoint<unknown>): URL {
+  #url(path: string, query: Readonly<Record<string, string>> = {}): URL {
     // GitHub Enterprise Server keeps its API under a path, so append instead of resolving.
-    const url = new URL(this.#base.href.replace(/\/$/, "") + endpoint.path);
-    for (const [key, value] of Object.entries(endpoint.query)) url.searchParams.set(key, value);
+    const url = new URL(this.#base.href.replace(/\/$/, "") + path);
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     return url;
   }
 
@@ -165,7 +230,12 @@ export class GitHubClient {
     return null;
   }
 
-  async #failure(res: Response, path: string, signal: AbortSignal): Promise<GitHubFailure> {
+  async #failure(
+    res: Response,
+    path: string,
+    signal: AbortSignal,
+    verb: "read" | "write to" = "read",
+  ): Promise<GitHubFailure> {
     const httpStatus = res.status;
     if (httpStatus === 403 || httpStatus === 429) {
       const body = await readText(res, MAX_ERROR_BYTES, signal).catch(() => {
@@ -182,7 +252,7 @@ export class GitHubClient {
       }
       const needs = res.headers.get("x-accepted-github-permissions") ?? "";
       const known = /^[a-z_=,; ]{1,200}$/.test(needs) ? ` (needs ${needs})` : "";
-      return new GitHubFailure("error", `the GitHub token may not read ${path}${known}`, {
+      return new GitHubFailure("error", `the GitHub token may not ${verb} ${path}${known}`, {
         httpStatus,
       });
     }
@@ -250,6 +320,23 @@ function parseBody<T>(endpoint: Endpoint<T>, text: string): T {
     "error",
     `GitHub changed the shape of ${endpoint.path}: ${where(parsed.error)}`,
     { httpStatus: 200 },
+  );
+}
+
+function parseCreated<T>(write: Write<T>, text: string): T | null {
+  try {
+    return write.schema.safeParse(JSON.parse(text)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The request may have arrived before things went wrong. Sending it again could do it twice. */
+function unsure(message: string, httpStatus?: number): GitHubFailure {
+  return new GitHubFailure(
+    "error",
+    `${message}. It may have been done anyway: look on GitHub before trying again`,
+    httpStatus === undefined ? {} : { httpStatus },
   );
 }
 

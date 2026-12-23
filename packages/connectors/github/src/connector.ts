@@ -1,12 +1,18 @@
 import {
+  type ActRequest,
+  type ActResult,
+  type Approval,
   type Clock,
   type Connector,
+  type Draft,
+  type DraftRequest,
   type FetchPage,
   type HealthReport,
   type RawItem,
   systemClock,
 } from "@deskos/core";
 import { type GitHubClient, GitHubFailure } from "./client.ts";
+import { type Comment, commentTarget, readComment } from "./comment.ts";
 import {
   type Cursor,
   decodeCursor,
@@ -20,7 +26,7 @@ import {
   type Walk,
   writeSeen,
 } from "./cursor.ts";
-import { type Endpoint, endpoints } from "./endpoints.ts";
+import { type Endpoint, endpoints, writes } from "./endpoints.ts";
 import { type ReadResult, readers } from "./resources.ts";
 
 /** A call takes on no further listing once it has done this much. The host allows 60 s. */
@@ -30,7 +36,7 @@ const ENOUGH_MS = 15_000;
 
 export interface GitHubConnectorOptions {
   id: string;
-  /** `owner/name` each. Nothing else is ever read. */
+  /** `owner/name` each. Nothing else is ever read or written to. */
   repositories: readonly string[];
   client: GitHubClient;
   clock?: Clock;
@@ -46,15 +52,17 @@ interface Stop {
  * Reads the configured repositories in rounds: every resource of every
  * repository once, spread over as many calls as it takes (`more` is true until
  * the round ends). Design: DECISIONS.md "GitHub sync (M4-T01, part 2)".
+ * Comments: "Drafts and acts, GitHub comments (M4-T06, part 1)".
  */
 export class GitHubConnector implements Connector {
   readonly id: string;
   readonly kind = "vcs";
   readonly provider = "github";
-  readonly capabilities = ["read"] as const;
+  readonly capabilities = ["read", "draft", "act"] as const;
   readonly #client: GitHubClient;
   readonly #clock: Clock;
   readonly #stops: readonly Stop[];
+  readonly #repositories: readonly string[];
   /** Listings GitHub refused when last asked, with the reason. For `health`. */
   readonly #unreadable = new Map<Stop, string>();
 
@@ -67,6 +75,7 @@ export class GitHubConnector implements Connector {
     // Building an endpoint checks the name.
     for (const repo of names.values()) endpoints.repository(repo);
     this.id = opts.id;
+    this.#repositories = [...names.values()];
     this.#client = opts.client;
     this.#clock = opts.clock ?? systemClock;
     this.#stops = [...names].flatMap(([lower, repo]) =>
@@ -130,6 +139,29 @@ export class GitHubConnector implements Connector {
       cursor.at = { repo: next.key, resource: next.resource, ...(walk ? { walk } : {}) };
     }
     return { items, next: encodeCursor(cursor), more: next !== undefined };
+  }
+
+  /** Made here, from the request alone: nothing is sent to GitHub or stored there. */
+  async draft(req: DraftRequest): Promise<Draft> {
+    const comment = this.#comment(req);
+    const target = commentTarget(comment);
+    return {
+      type: req.type,
+      target,
+      preview: `Comment on ${target}:\n\n${comment.text}`,
+      params: { text: comment.text },
+    };
+  }
+
+  /** Checks the request again: an approval says what the owner saw, not that it fits this connector. */
+  async act(req: ActRequest, _approval: Approval, signal: AbortSignal): Promise<ActResult> {
+    const { repository, number, text } = this.#comment(req);
+    const made = await this.#client.post(writes.comment(repository, number, text), { signal });
+    return made === null ? {} : { ref: `comment:${made.id}`, data: { url: made.html_url } };
+  }
+
+  #comment(req: ActRequest): Comment {
+    return readComment(req, this.#repositories);
   }
 
   /** Forgets repositories that are no longer configured. */

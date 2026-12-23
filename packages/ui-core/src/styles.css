@@ -2672,6 +2672,8 @@ select.dk-input {
 .dk-approval-summary {
   color: var(--dk-text-2);
   font-size: 13.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .dk-approval-meta {
