@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { CorruptRecordError, JsonStore } from "@deskos/core";
 import { z } from "zod";
 import { type IcsCalendar, type IcsEvent, type IcsWindow, MADE_UP } from "./calendar.ts";
 
@@ -18,53 +17,22 @@ const DAY = 86_400_000;
 /** Events that are missing for a reason other than deletion are remembered up to here. */
 const MAX_KEPT = 5000;
 
-const snapshotSchema = z.object({
+/** A snapshot as it is stored. */
+export const snapshotSchema = z.object({
   v: z.literal(1),
   events: z.array(z.tuple([z.string(), z.string(), z.number(), z.number()])),
 });
+type Stored = z.output<typeof snapshotSchema>;
 
-/**
- * Snapshots on disk, each under a name made from its contents. A cursor holds
- * the name of the one it belongs to, so whichever cursor the caller managed to
- * save, the next comparison starts from what that caller really has.
- */
-export class SnapshotStore {
-  readonly #store: JsonStore<typeof snapshotSchema>;
+export const fromStored = ({ events }: Stored): Snapshot =>
+  new Map(events.map(([id, print, start, end]) => [id, { print, start, end }]));
 
-  constructor(dir: string) {
-    this.#store = new JsonStore(dir, snapshotSchema);
-  }
-
-  /** Null when it is gone or damaged. */
-  async load(name: string): Promise<Snapshot | null> {
-    try {
-      const found = await this.#store.get(name);
-      if (!found) return null;
-      return new Map(found.events.map(([id, print, start, end]) => [id, { print, start, end }]));
-    } catch (err) {
-      if (err instanceof CorruptRecordError) return null;
-      throw err;
-    }
-  }
-
-  /** Saves a snapshot and drops all but it and the one before, which a caller may still ask for. */
-  async save(snapshot: Snapshot, before: string | null): Promise<string> {
-    const events = [...snapshot]
-      .map(([id, { print, start, end }]): [string, string, number, number] => [
-        id,
-        print,
-        start,
-        end,
-      ])
-      .sort(([a], [b]) => (a < b ? -1 : 1));
-    const name = createHash("sha256").update(JSON.stringify(events)).digest("hex").slice(0, 32);
-    if (name !== before) await this.#store.put(name, { v: 1, events });
-    for (const other of await this.#store.ids()) {
-      if (other !== name && other !== before) await this.#store.delete(other);
-    }
-    return name;
-  }
-}
+export const toStored = (snapshot: Snapshot): Stored => ({
+  v: 1,
+  events: [...snapshot]
+    .map(([id, { print, start, end }]): Stored["events"][number] => [id, print, start, end])
+    .sort(([a], [b]) => (a < b ? -1 : 1)),
+});
 
 export type Change =
   | { readonly id: string; readonly event: IcsEvent; readonly known: Known }

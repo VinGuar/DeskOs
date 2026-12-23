@@ -1,5 +1,4 @@
-import type { RawItem } from "@deskos/core";
-import { cut, short, tidy } from "./gmail-text.ts";
+import { cutText as cut, type RawItem, shortLine as short, tidyText as tidy } from "@deskos/core";
 import type { DriveFile, DriveUser } from "./schemas.ts";
 
 const MAX_TEXT = 100_000;

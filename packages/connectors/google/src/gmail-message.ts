@@ -1,5 +1,11 @@
-import type { RawItem } from "@deskos/core";
-import { cut, decodeEntities, htmlToText, line, short, tidy } from "./gmail-text.ts";
+import {
+  cutText as cut,
+  oneLine as line,
+  type RawItem,
+  shortLine as short,
+  tidyText as tidy,
+} from "@deskos/core";
+import { decodeEntities, htmlToText } from "./gmail-text.ts";
 import type { GmailMessage, MessagePart } from "./schemas.ts";
 
 const MAX_TEXT = 20_000;

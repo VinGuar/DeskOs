@@ -1,4 +1,5 @@
 import path from "node:path";
+import { FolderConnector } from "@deskos/connector-folder";
 import {
   endpoints,
   GitHubClient,
@@ -123,6 +124,16 @@ const icsSchema = z
   })
   .strict();
 
+const folderSchema = z
+  .object({
+    ...commonSchema.shape,
+    folder: z
+      .string()
+      .max(4096)
+      .refine((it) => path.isAbsolute(it), "must be the full path of a folder on this machine"),
+  })
+  .strict();
+
 /**
  * Which sign-ins end together when one is revoked: at Google, all those of one
  * Cloud project. Null for connectors without a sign-in or with a broken entry.
@@ -207,7 +218,16 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
       auth: file === undefined ? "address" : "none",
     };
   };
+  const folder: ConnectorFactory = (entry, ctx) => {
+    const { id, folder } = folderSchema.parse(entry);
+    const clock = ctx.clock ? { clock: ctx.clock } : {};
+    return {
+      connector: new FolderConnector({ id, folder, stateDir: ctx.stateDir, ...clock }),
+      auth: "none",
+    };
+  };
   return new Map([
+    ["folder", folder],
     ["github", github],
     ["google", google],
     ["ics", ics],

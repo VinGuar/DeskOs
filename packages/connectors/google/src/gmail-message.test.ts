@@ -1,6 +1,7 @@
+import { visibleText as visible } from "@deskos/core";
 import { describe, expect, it } from "vitest";
 import { readMessage, readPeople, toItem } from "./gmail-message.ts";
-import { htmlToText, visible } from "./gmail-text.ts";
+import { htmlToText } from "./gmail-text.ts";
 import { gmailMessageSchema } from "./schemas.ts";
 
 const b64 = (text: string | Uint8Array) => Buffer.from(text as string).toString("base64url");

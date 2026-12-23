@@ -1,3 +1,5 @@
+import { tidyText } from "@deskos/core";
+
 /**
  * Turns what a message holds into plain text. All of it is untrusted, so every
  * step takes time in proportion to the input, whatever the input is.
@@ -51,40 +53,6 @@ export function decodeEntities(text: string): string {
   );
 }
 
-/**
- * Drops control characters, broken ones, and invisible ones (zero width,
- * direction marks, tags): they can hide text from a reader that a model would still see. Emoji
- * joined by them come apart.
- */
-export function visible(text: string): string {
-  return text
-    .replace(/\r\n?/g, "\n")
-    .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
-}
-
-/** One line of visible text. */
-export function line(text: string): string {
-  return visible(text).replace(/\s+/g, " ").trim();
-}
-
-/** The beginning, without half a character at the end. */
-export const cut = (text: string, max: number): string =>
-  text.length > max ? text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "") : text;
-
-const MAX_LINE = 1000;
-/** One line of a sensible length. Cut twice: a huge one is not worth cleaning in full. */
-export const short = (text: string): string => cut(line(cut(text, MAX_LINE * 4)), MAX_LINE);
-
-/** Trailing spaces and runs of empty lines go. */
-export function tidy(text: string): string {
-  return visible(text)
-    .split("\n")
-    .map((l) => l.trimEnd())
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 export function htmlToText(html: string): string {
   // Only A to Z, so every position stays the same.
   const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase());
@@ -122,5 +90,5 @@ export function htmlToText(html: string): string {
     }
   }
   const lines = decodeEntities(out.join("")).split("\n");
-  return tidy(lines.map((l) => l.replace(/\s+/g, " ").trim()).join("\n"));
+  return tidyText(lines.map((l) => l.replace(/\s+/g, " ").trim()).join("\n"));
 }

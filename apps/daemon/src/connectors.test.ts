@@ -465,6 +465,51 @@ describe("calendar feeds and files", () => {
   });
 });
 
+describe("documents from a folder", () => {
+  const papers = { id: "papers", kind: "docs", provider: "folder" };
+
+  function folderWith(title: string): string {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    writeFileSync(path.join(t.dir, `${title}.md`), title);
+    return t.dir;
+  }
+  const titles = (page: { items: { data: unknown }[] }) =>
+    page.items.map((i) => (i.data as { title?: string }).title);
+
+  it("reads it with nothing to connect, each workspace its own", async () => {
+    const s = await setup({
+      job: [{ ...papers, folder: folderWith("Roadmap") }],
+      side: [{ ...papers, folder: folderWith("Recipes") }],
+    });
+    const opts = {
+      configDir: s.configDir,
+      keychain: s.keychain,
+      workspace: "job",
+      connector: "papers",
+    };
+    expect(await howToConnect(opts)).toEqual({ auth: "none" });
+    expect(await checkConnector(opts)).toBe("Connector status: ok");
+    const job = await s.workspace("job").connectors.read("papers", null);
+    expect(titles(job)).toEqual(["Roadmap"]);
+    expect((await s.workspace("job").connectors.read("papers", job.next)).items).toEqual([]);
+    const side = await s.workspace("side").connectors.read("papers", job.next);
+    expect(titles(side)).toEqual(["Recipes"]);
+    expect((await s.call("GET", "job/audit")).text).not.toContain("Roadmap");
+  });
+
+  it.each([
+    [{ folder: "papers" }, "folder: must be the full path of a folder on this machine"],
+    [{}, "folder: "],
+    [{ folder: path.resolve("papers"), kind: "email" }, 'kind must be "docs"'],
+  ])("refuses the entry %j", async (more, problem) => {
+    const { call } = await setup({ side: [{ ...papers, ...more }] });
+    const { json } = await call("GET", "side/connectors");
+    expect(json).toMatchObject({ connectors: [], problems: [{ id: "papers" }] });
+    expect(json.problems[0].problem).toContain(problem);
+  });
+});
+
 describe("the token prompt", () => {
   /** A scripted terminal: records raw mode and everything shown. */
   function terminal(isTTY = true) {

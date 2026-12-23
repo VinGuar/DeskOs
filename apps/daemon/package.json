@@ -12,6 +12,7 @@
     "connect": "node --experimental-strip-types src/connect-main.ts"
   },
   "dependencies": {
+    "@deskos/connector-folder": "workspace:^",
     "@deskos/connector-github": "workspace:^",
     "@deskos/connector-google": "workspace:^",
     "@deskos/connector-ics": "workspace:^",

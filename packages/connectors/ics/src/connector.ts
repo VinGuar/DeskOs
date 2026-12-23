@@ -6,11 +6,20 @@ import {
   type FetchPage,
   type HealthReport,
   type RawItem,
+  SnapshotStore,
   systemClock,
 } from "@deskos/core";
 import { z } from "zod";
 import { type IcsCalendar, type IcsWindow, readIcs } from "./calendar.ts";
-import { type Change, compare, type Known, type Snapshot, SnapshotStore } from "./snapshot.ts";
+import {
+  type Change,
+  compare,
+  fromStored,
+  type Known,
+  type Snapshot,
+  snapshotSchema,
+  toStored,
+} from "./snapshot.ts";
 import { IcsError } from "./syntax.ts";
 
 const DAY = 86_400_000;
@@ -59,7 +68,7 @@ export class IcsConnector implements Connector {
   readonly provider = "ics";
   readonly capabilities = ["read"] as const;
   readonly #source: CalendarSource;
-  readonly #snapshots: SnapshotStore;
+  readonly #snapshots: SnapshotStore<typeof snapshotSchema>;
   readonly #timeZone: string | undefined;
   readonly #clock: Clock;
   /** Kept while a round goes on, for the call that brings the cursor `after`. */
@@ -68,7 +77,7 @@ export class IcsConnector implements Connector {
   constructor(opts: IcsConnectorOptions) {
     this.id = opts.id;
     this.#source = opts.source;
-    this.#snapshots = new SnapshotStore(opts.stateDir);
+    this.#snapshots = new SnapshotStore(opts.stateDir, snapshotSchema);
     this.#timeZone = opts.timeZone;
     this.#clock = opts.clock ?? systemClock;
   }
@@ -95,7 +104,7 @@ export class IcsConnector implements Connector {
     const seen = decodeCursor(raw);
     const loaded = seen === null ? null : await this.#snapshots.load(seen);
     // Without its snapshot a cursor says nothing. Starting over repeats events, which ingestion allows.
-    const before: Snapshot = loaded ?? new Map();
+    const before: Snapshot = loaded === null ? new Map() : fromStored(loaded);
     const open = this.#open;
     this.#open = null;
     const reading =
@@ -110,7 +119,7 @@ export class IcsConnector implements Connector {
       else after.delete(change.id);
     }
     signal.throwIfAborted();
-    const next = await this.#snapshots.save(after, loaded === null ? null : seen);
+    const next = await this.#snapshots.save(toStored(after), loaded === null ? null : seen);
     const more = changes.length > page.length;
     if (more) this.#open = { after: next, reading };
     const name = reading.calendar.name ?? this.id;

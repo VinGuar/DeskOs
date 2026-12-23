@@ -621,6 +621,20 @@
 - Decision: `kind: "docs"` for provider `google`, built like Gmail in part 3b: its own sign-in, only `drive.readonly`, the client secret asked for again. No new dependencies. Nothing tried against Google yet.
 - T02 stays open: SPEC section 8 requires a fallback for each connector, and only the calendar has one (part 2b). Part 5 adds them: 5a documents from a local folder, 5b email and chat by paste or file import, shared with Slack (T03).
 
+## 2026-12-23: Documents from a local folder (M4-T02, part 5a)
+- Decision: `FolderConnector` (provider `folder`, kind `docs`, read only, nothing to connect), the fallback SPEC section 8 asks for ("local folder watch or file import"). Config: `folder`, a full path. The folder is listed on every read instead of watched: watchers drop events (they did on macOS here) and would need this listing anyway.
+- Files: `.md`, `.markdown`, `.txt`. Word, PDF, and HTML need a parser and are left out for now. Also left out: names with a leading dot (`.git`, `.env`, DeskOS's own `.deskos`) and `node_modules`.
+- Links, also Windows junctions, are never followed, so a read stays inside the folder. The folder itself may be a link: the owner named it. Windows can report cloud files as links in a listing, so those are looked at again with `lstat`.
+- What was handed over is remembered as for calendar files: a snapshot in the connector's own folder, named by its contents, the name in the cursor. It holds path, time, size, and a hash per file, no text. That store moved to core as `SnapshotStore`; the text cleaning Gmail and Docs use moved there too (`util/text.ts`).
+- Only a file with another time or size is read, and it is handed over only when its contents differ (copying and syncing change times). Consequence: an edit that keeps both time and size is missed. Alternative: read everything every time; rejected, it would download cloud files again and again.
+- Limits: 5000 documents and 100,000 entries (upper folders first; `health` says when it is too much), 5 MB per file, 100,000 characters of text, 100 documents or 15 s per call. No 90 day limit as for Google Docs: the owner picked the folder.
+- Deleted means missing from a complete listing. When a limit was hit or something could not be looked at, each missing file is checked by itself. A folder that is not there is an error and deletes nothing. An empty one (a drive that is not mounted, where its mount point stays) does count as everything deleted; it all comes back later. A renamed file is a deleted and a new one.
+- OneDrive files that are not on this machine are downloaded by reading them, as with any app. A read may take 10 s. A file that fails is counted in `health`, tried again at later reads, after the others, and holds nothing up. A read that hangs in the OS cannot be cancelled and keeps a thread until the OS gives up.
+- Encodings: UTF-8, UTF-16 with its mark, else Windows-1252. A zero byte means no text (`unread: "not_text"`).
+- Items look like those of Google Docs (`docs.document`, `document:<hash of the path>`) without owners, with `path`. Names of files are in no health message and not in the audit log.
+- Checked by hand: the listing of this repository, which lies in OneDrive. Files that are only in the cloud were not tried.
+- No new outside dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

@@ -497,6 +497,7 @@ export {
 } from "./storage/atomic.ts";
 export { CorruptRecordError, JsonStore } from "./storage/json-store.ts";
 export { JsonlLog, type JsonlLogOptions, type JsonlReadResult } from "./storage/jsonl-log.ts";
+export { SnapshotStore } from "./storage/snapshot-store.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
 export {
@@ -511,6 +512,7 @@ export {
   runProcess,
   SpawnError,
 } from "./util/run-process.ts";
+export { cutText, oneLine, shortLine, tidyText, visibleText } from "./util/text.ts";
 export {
   FrontmatterError,
   type ParsedNote,
