@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 35)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 36)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2294 tests pass and 37 are skipped locally on Windows (overnight pass 35; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 35). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2337 tests pass and 37 are skipped locally on Windows (overnight pass 36; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 35). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Slack messages and thread replies, shown to the owner and sent through the gate (M4-T06 part 4): `packages/connectors/slack/src/send.test.ts`, on a scripted Slack. Off by default. Not tried with a token.
 - The pull request on the job page (M4-T06 part 3b-3): `apps/daemon/src/pull-requests.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, `apps/web/e2e/queue.spec.ts`. Scripted GitHub; not tried on the real one.
 - From an approved push to an approved pull request (M4-T06 part 3b-2): `apps/daemon/src/pull-requests.test.ts`, the whole daemon with real git and a scripted GitHub. Off by default, not tried on the real GitHub.
 - Pushing exactly the approved commit to a job's own branch (M4-T06 part 3b-1): `packages/pack-swe/src/push.test.ts`, real git against a local bare repository. Not tried on the real GitHub.
@@ -129,6 +130,13 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 36
+- Did: M4-T06 part 4 (`5cdc005`): the Slack connector can send a message or a thread reply as the owner, off by default. The draft says where it goes and what it answers; the text goes out literally, so it cannot notify anyone or hide a link. The hidden-character check moved to core.
+- Verified by: static checks clean; `pnpm test:coverage` 2337 passed (37 skipped), floors met. CI run 51352012397: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner after 8 minutes, so part 4 is not checked on macOS until the docs push's run finishes. Playwright not run locally (no UI or route change; CI runs it).
+- Not verified: a real Slack.
+- Left off at: M4-T06 part 5, Gmail reply.
+- Decisions: DECISIONS.md "Slack messages (M4-T06, part 4)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 35
 - Did: M4-T06 part 3b-3 (`dfd735b`): the job page says that a pull request request follows a push, and how it ended, with a link. The job records the result, also after a stop in between. The GitHub half of M4-T06 is done.
