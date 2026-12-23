@@ -1,13 +1,13 @@
 # Handoff
-Last updated: 2026-12-22, Claude Code session 8, after: M3-T06 Modes UI finished and checked locally, committing and pushing. Next: CI for that commit, then M3-T07, then the platform adapters.
+Last updated: 2026-12-22, Claude Code session 8, after: Modes UI pushed (`81c14dd`, CI five green, macOS never got a runner), M3-T07 checklist written. Next: M3-T03, the Windows adapter, in progress locally.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. History goes in PROGRESS.md, rationale in DECISIONS.md.
 
 ## Resume here
 - Read CLAUDE.md, then this file. The owner talks casually and wants things done, not options. Ask only when blocked. Standing instruction (2026-12-22): keep going with the whole project; show the app in the browser at stopping points (open it yourself with `Start-Process`).
 - Just done: the UI redesign the owner asked for (`e8f7b64`, DECISIONS.md "UI redesign (owner's request)"), then M3-T06's UI (DECISIONS.md "Modes UI (M3-T06)"). Local: `pnpm check` green (1208 tests, 2 skipped), `pnpm test:e2e` 20/20.
-- Next: check CI for the Modes commit (all six green: flip M3-T06 to `[x]`), then M3-T07, then M3-T03 (Windows, verifiable on this machine), then M3-T02 and M3-T04. Plans below.
-- CI: `https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`, then `.../runs/<id>/jobs`. Run 51188170916 on `536eb40` was green on all six jobs including macOS, so M2b-T03..T06 and M3-T01 are `[x]` and the M2 and M2b exits are recorded as met in TASKS.md. Run 51199137452 on `e8f7b64` (redesign): five green, macOS cancelled (capacity).
+- Next: M3-T03 (Windows, verifiable on this machine; being built in `packages/adapters/os-windows`, not committed yet), then M3-T02 and M3-T04. Flip M3-T06 and M3-T07 to `[x]` on the first later run where all six jobs are green (macOS included). Plans below.
+- CI: `https://api.github.com/repos/VinGuar/DeskOs/actions/runs?branch=main&per_page=3`, then `.../runs/<id>/jobs`. Run 51188170916 on `536eb40` was green on all six jobs including macOS, so M2b-T03..T06 and M3-T01 are `[x]` and the M2 and M2b exits are recorded as met in TASKS.md. Run 51199137452 on `e8f7b64` (redesign) and run 51203492992 on `81c14dd` (Modes UI): five green each, macOS cancelled because no hosted runner picked it up (GitHub annotation: "not acquired by Runner of type hosted even after multiple attempts", macOS arm64 capacity). Nothing to fix in the code; the next push runs it again. If it keeps happening, consider `macos-15-intel` in the matrix (a DECISIONS.md entry).
 - Owner still owes: install the standalone `claude` CLI on PATH (only the VS Code extension copy exists: `C:\Users\bosto\.vscode\extensions\anthropic.claude-code-2.1.355-win32-x64\resources\native-binary\claude.exe`), run `pnpm eval` again (the Ask prompt changed in session 8; commit the report under `docs/evals/`), and a mac run of the checks when M3 needs one.
 - Other Claude sessions sometimes work in this folder. Before committing, run `git status` and stage only your own files.
 

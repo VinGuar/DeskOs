@@ -65,7 +65,41 @@
 None.
 
 ## Manual checklist (real machines)
-Filled in M3-T07. Record date, OS version, and result for each item.
+Record date, OS version, and result for each item.
+
+### Modes and the desk (F2, M3-T07)
+The fake desk proves the logic; only a real desk proves placement, hotkeys, and permissions. Run on each OS once its adapter lands (Windows M3-T03, macOS M3-T02, Linux M3-T04) and again before M3 exit. For every item record, per OS: date, OS version, screens (count, resolution, scaling), result, and what was wrong.
+
+Setup: `pnpm build`, a scratch `DESKOS_HOME` with one workspace (RUNBOOK "Running the app") holding a config mode with a hotkey, and `DESKOS_KEYCHAIN_SERVICE=deskos-dev`. Open the link the daemon prints and go to Modes. Keep the daemon's output visible: an exception there fails the item even when the UI looks fine.
+
+- [ ] D1. Capabilities: the Modes view shows no "cannot open and place windows" note, and `GET /api/workspaces/<id>/modes` lists the capabilities the adapter claims. Anything it does not claim answers "not supported on this OS" when tried, never an error.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D2. Each kind opens: an app by name, an app with a file, a web page in the default browser, a folder in the file manager, a terminal in a folder, and a DeskOS view (the shell at that view).
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D3. Placement on the main screen: one mode per zone family (halves, quarters, thirds, two thirds, full). Each window lands within a few pixels of its share of the work area, never under the taskbar, dock, or menu bar. Repeat at 100%, 125%, and 150% scaling.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D4. Two screens: a mode using screens 1 and 2 with the second screen to the right, then to the left (negative coordinates), then above. Screen 1 is the primary.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D5. One screen, two-screen mode: screen 2 goes to the second virtual desktop or Space where the adapter supports it, and the result notes say so; otherwise it shares screen 1 and the notes say that.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D6. Hotkey from anywhere: give a mode Ctrl+Alt+1 (Ctrl+Option+1 on a mac), focus another app, press it. The mode opens and DeskOS shows the "by hotkey" bar.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D7. A taken hotkey: pick a combo another running app has registered. The list shows "Hotkey not set" with the reason; the other modes' hotkeys still work and nothing crashes.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D8. Open twice: no duplicate windows; windows that moved go back into place (F2 AC4).
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D9. Save current layout: arrange three to five windows over two screens, Save current layout, check the draft (windows near a named zone snap to it), name it, save, rearrange, Open: the arrangement comes back.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D10. A screen goes away: with the daemon running, unplug or turn off screen 2, then open a two-screen mode. It fits onto what is left and the notes say how. Plug it back in and open again: two screens again, no restart needed.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D11. Restart: stop and start the daemon without opening the UI. Mode hotkeys work again.
+  - Windows: not run. macOS: not run. Linux: not run.
+- [ ] D12. Permissions (macOS): first use asks for Accessibility (and anything else the adapter needs). Denying it gives a clear "failed" or "not supported" result naming the permission, not a hang.
+  - macOS: not run.
+- [ ] D13. Session type (Linux): run D1 to D6 in an X11 session and in a Wayland session. Record which work; what does not must say "not supported on this OS".
+  - Linux: not run.
+- [ ] D14. Keychain opt-in test (`DESKOS_TEST_OS_KEYCHAIN=1`, see "Opt-in tests") on a real mac and a Linux desktop.
+  - macOS: not run. Linux: not run.
 
 Owner checks before M2 exit (the fake claude binary cannot prove these):
 - [x] Real `claude` CLI accepts the prompt on stdin with `-p` and no prompt argument (`echo "say hi" | claude -p --output-format stream-json --verbose`). If not, switch `ClaudeCodeRunner` to `--input-format stream-json`. Verified 2026-12-22, Windows 11 Home 10.0.26300, Claude Code 2.1.355, by Claude Code session 7 on the owner's machine (owner asked it to run the checks): pass (`system/init`, `assistant`, `rate_limit_event`, `result/success`), also through `ClaudeCodeRunner` itself.
