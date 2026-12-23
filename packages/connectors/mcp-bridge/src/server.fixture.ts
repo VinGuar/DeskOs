@@ -2,14 +2,16 @@
 // speaks the handshake revisions and has one resource per question a test asks.
 //
 // argv: "deaf" to go on after its input ended, "child" to run as a child of
-// itself (as npx does), "both" for both.
+// itself (as npx does), "both" for both, "orphan" for both with the first one
+// ending soon after it started the other.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 const mode = process.argv[2] ?? "";
-if (mode === "child" || mode === "both") {
-  const args = [...process.execArgv, import.meta.filename, mode === "both" ? "deaf" : ""];
+if (mode === "child" || mode === "both" || mode === "orphan") {
+  const args = [...process.execArgv, import.meta.filename, mode === "child" ? "" : "deaf"];
   spawn(process.execPath, args, { stdio: "inherit" });
+  if (mode === "orphan") setTimeout(() => process.exit(0), 100);
 } else {
   if (mode === "deaf") setInterval(() => {}, 1000);
   console.error("a log line nobody reads");
@@ -22,6 +24,7 @@ if (mode === "child" || mode === "both") {
         resources: [
           { uri: "test:env", name: JSON.stringify(process.env) },
           { uri: "test:pid", name: String(process.pid) },
+          { uri: "test:ppid", name: String(process.ppid) },
           { uri: "test:cwd", name: process.cwd() },
         ],
       },

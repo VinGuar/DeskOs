@@ -81,6 +81,23 @@ describe("startServer", () => {
     }
   });
 
+  // On Windows the server ends with its launcher.
+  it.skipIf(process.platform === "win32")(
+    "kills a server whose launcher ended first and left it running",
+    async () => {
+      const { client } = setup("orphan");
+      const first = await ask(client);
+      // Its parent changes once the launcher is gone.
+      await vi.waitFor(async () => expect((await ask(client)).ppid).not.toBe(first.ppid), {
+        timeout: 10_000,
+        interval: 50,
+      });
+      const pid = Number(first.pid);
+      client.close();
+      await gone(pid);
+    },
+  );
+
   it("says when the program does not exist", async () => {
     const t = makeTempDir();
     cleanups.push(t.cleanup);

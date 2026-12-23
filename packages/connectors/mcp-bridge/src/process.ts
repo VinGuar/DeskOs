@@ -98,18 +98,25 @@ function resolve(server: ServerCommand, env: Record<string, string>): ResolvedCo
 }
 
 function killTree(child: ChildProcess, windows: boolean, env: Record<string, string>): void {
-  // Something it started may hold the pipe open; without this the end would never be told.
+  // Open output after the end: something it started still runs and holds it.
+  const held = child.stdout !== null && !child.stdout.readableEnded && !child.stdout.destroyed;
+  // Without this the end would never be told.
   child.stdout?.destroy();
   const { pid } = child;
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const ended = child.exitCode !== null || child.signalCode !== null;
+  if (pid === undefined) return;
   if (!windows) {
+    // Its group outlives a launcher that ended first. Only then, as the number
+    // of a group that is gone may come back for another.
+    if (ended && !held) return;
     try {
       process.kill(-pid, "SIGKILL");
     } catch {
-      child.kill("SIGKILL");
+      if (!ended) child.kill("SIGKILL");
     }
     return;
   }
+  if (ended) return;
   const root = env.SystemRoot ?? env.SYSTEMROOT ?? env.WINDIR ?? "C:\\Windows";
   const taskkill = path.win32.join(root, "System32", "taskkill.exe");
   const killer = spawn(taskkill, ["/pid", String(pid), "/T", "/F"], {
