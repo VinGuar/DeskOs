@@ -105,7 +105,10 @@ function xSuite(name: string, withWm: boolean): void {
     const rawWindow = async (id: number): Promise<RawWindow | undefined> =>
       (await list()).windows.find((w) => w.id === id);
 
-    async function openWindow(title: string): Promise<{ child: ChildProcess; id: number }> {
+    async function openWindow(
+      title: string,
+      timeoutMs = 10_000,
+    ): Promise<{ child: ChildProcess; id: number }> {
       const child = spawn(python, ["-I", FIXTURE, title, "40", "40", "400", "300"], {
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -115,8 +118,9 @@ function xSuite(name: string, withWm: boolean): void {
       child.stderr?.on("data", (chunk: Buffer) => {
         stderr += chunk.toString();
       });
-      // openbox announces itself before it can map windows, so on a busy machine the first one waits.
-      const line = await readLine(child.stdout as NodeJS.ReadableStream, 30_000).catch((err) => {
+      const stdout = child.stdout as NodeJS.ReadableStream;
+      const line = await readLine(stdout, timeoutMs).catch((err) => {
+        child.kill();
         throw new Error(`${err} exit code ${child.exitCode}, stderr ${JSON.stringify(stderr)}`);
       });
       const id = (JSON.parse(line) as { window: number }).window;
@@ -126,6 +130,30 @@ function xSuite(name: string, withWm: boolean): void {
         (w) => w !== undefined,
       );
       return { child, id };
+    }
+
+    /**
+     * openbox gives its name early in its start, and a window opened before it
+     * has finished can stay unmapped for good (CI runs 51246651708 and
+     * 51248272601). It is ready once it has mapped a window, so open throwaway ones.
+     */
+    async function windowManagerMaps(): Promise<void> {
+      let last: unknown;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          const { child, id } = await openWindow("DeskOS probe", 4_000);
+          child.kill();
+          const gone = await settle(
+            () => rawWindow(id),
+            (w) => w === undefined,
+          );
+          expect(gone).toBeUndefined();
+          return;
+        } catch (err) {
+          last = err;
+        }
+      }
+      throw last;
     }
 
     beforeAll(async () => {
@@ -168,6 +196,7 @@ function xSuite(name: string, withWm: boolean): void {
           15_000,
         );
         expect(ping.wm).toBe("Openbox");
+        await windowManagerMaps();
       }
       ready = true;
     }, SLOW);
