@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { errorCode, type Keychain } from "@deskos/core";
 import { z } from "zod";
 import { TOKEN_ACCOUNT } from "./daemon.ts";
@@ -9,46 +10,138 @@ const runningSchema = z.object({
   pid: z.number().int().positive(),
   port: z.number().int().min(1).max(65535),
 });
-const answerSchema = z.object({
-  connector: z
-    .object({
-      config: z.object({ enabled: z.boolean() }),
-      health: z.object({ status: z.string(), message: z.string().optional() }),
-    })
-    .optional(),
-  error: z.string().optional(),
-  detail: z.string().optional(),
+const connectorSchema = z.object({
+  id: z.string(),
+  config: z.object({ enabled: z.boolean() }),
+  health: z.object({ status: z.string(), message: z.string().optional() }),
+  auth: z.enum(["token", "sign_in"]).optional(),
 });
+type ConnectorAnswer = z.output<typeof connectorSchema>;
+const signInSchema = z.object({
+  attempt: z.number(),
+  state: z.enum(["none", "waiting", "done", "failed"]),
+  detail: z.string().nullable(),
+  has_client_secret: z.boolean(),
+});
+const errorSchema = z.object({ error: z.string().optional(), detail: z.string().optional() });
+const oneSchema = z.object({ connector: connectorSchema });
+const listSchema = z.object({
+  connectors: z.array(connectorSchema),
+  problems: z.array(z.object({ id: z.string(), problem: z.string() })),
+});
+const startedSchema = z.object({ attempt: z.number(), url: z.string() });
+const statusSchema = z.object({ sign_in: signInSchema, connector: connectorSchema });
+const signedOutSchema = z.object({ detail: z.string() });
 
-export interface ConnectOptions {
+export interface ConnectTarget {
   configDir: string;
   keychain: Keychain;
   workspace: string;
   connector: string;
+}
+
+export interface ConnectOptions extends ConnectTarget {
   /** Null removes the stored one. */
   token: string | null;
 }
 
 /** Hands a connector's token to the running daemon, which seals it. Returns a line for the owner. */
 export async function connect(opts: ConnectOptions): Promise<string> {
+  const call = await daemonApi(opts);
+  if (opts.token === null) {
+    await call("DELETE", "/token", oneSchema);
+    return "Token removed.";
+  }
+  const { connector } = await call("PUT", "/token", oneSchema, { token: opts.token });
+  return `Token stored. ${statusLine(connector)}`;
+}
+
+/** How this connector connects, and whether a sign-in still lacks its client secret. */
+export async function howToConnect(
+  opts: ConnectTarget,
+): Promise<{ auth: "token" } | { auth: "sign_in"; hasClientSecret: boolean }> {
+  const call = await daemonApi(opts);
+  const { connectors, problems } = await call("GET", null, listSchema);
+  const found = connectors.find((c) => c.id === opts.connector);
+  if (!found) {
+    const off = problems.find((p) => p.id === opts.connector);
+    throw new Error(
+      off
+        ? `connector ${off.id} is off: ${off.problem}`
+        : `no connector ${opts.connector} in workspace ${opts.workspace}`,
+    );
+  }
+  if (found.auth !== "sign_in") return { auth: "token" };
+  const { sign_in } = await call("GET", "/sign-in", statusSchema);
+  return { auth: "sign_in", hasClientSecret: sign_in.has_client_secret };
+}
+
+export interface BrowserSignInOptions extends ConnectTarget {
+  /** Stored first. Null: none, or the stored one stays. */
+  clientSecret: string | null;
+  /** Shows the owner the page to open. */
+  show: (url: string) => void;
+  pollMs?: number;
+}
+
+/** Signs a connector in through the owner's browser and waits for the end. Returns a line for the owner. */
+export async function signInConnector(opts: BrowserSignInOptions): Promise<string> {
+  const call = await daemonApi(opts);
+  if (opts.clientSecret !== null) {
+    await call("PUT", "/client-secret", z.unknown(), { client_secret: opts.clientSecret });
+  }
+  const { attempt, url } = await call("POST", "/sign-in", startedSchema);
+  opts.show(url);
+  for (;;) {
+    const { sign_in, connector } = await call("GET", "/sign-in", statusSchema);
+    if (sign_in.attempt !== attempt) {
+      throw new Error("this sign-in was replaced by a newer one, or removed");
+    }
+    if (sign_in.state === "failed") throw new Error(sign_in.detail ?? "the sign-in failed");
+    if (sign_in.state === "done") return `Signed in. ${statusLine(connector)}`;
+    await sleep(opts.pollMs ?? 1000);
+  }
+}
+
+/** Removes a connector's sign-in and client secret. Returns a line for the owner. */
+export async function signOutConnector(opts: ConnectTarget): Promise<string> {
+  const call = await daemonApi(opts);
+  return (await call("DELETE", "/sign-in", signedOutSchema)).detail;
+}
+
+function statusLine({ config, health }: ConnectorAnswer): string {
+  if (!config.enabled) return "The connector is turned off in config.";
+  const { status, message } = health;
+  return `Connector status: ${status}${message === undefined ? "" : ` (${message})`}`;
+}
+
+/** Calls about one connector. A null `part` means the workspace's list. */
+type Call = <T>(
+  method: string,
+  part: string | null,
+  schema: z.ZodType<T>,
+  body?: unknown,
+) => Promise<T>;
+
+async function daemonApi(opts: ConnectTarget): Promise<Call> {
   const port = await runningPort(opts.configDir);
   const apiToken = await opts.keychain.get(TOKEN_ACCOUNT);
   if (apiToken === null) throw new Error("no DeskOS key in the keychain: start DeskOS first");
-  const where = [opts.workspace, "connectors", opts.connector].map(encodeURIComponent).join("/");
-  const res = await fetch(`http://127.0.0.1:${port}/api/workspaces/${where}/token`, {
-    method: opts.token === null ? "DELETE" : "PUT",
-    headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
-    ...(opts.token === null ? {} : { body: JSON.stringify({ token: opts.token }) }),
-  });
-  const answer = answerSchema.parse(await res.json());
-  if (!res.ok || !answer.connector) {
-    throw new Error(answer.detail ?? answer.error ?? `the daemon answered ${res.status}`);
-  }
-  if (opts.token === null) return "Token removed.";
-  if (!answer.connector.config.enabled)
-    return "Token stored. The connector is turned off in config.";
-  const { status, message } = answer.connector.health;
-  return `Token stored. Connector status: ${status}${message === undefined ? "" : ` (${message})`}`;
+  const list = `http://127.0.0.1:${port}/api/workspaces/${encodeURIComponent(opts.workspace)}/connectors`;
+  return async (method, part, schema, body) => {
+    const url = part === null ? list : `${list}/${encodeURIComponent(opts.connector)}${part}`;
+    const res = await fetch(url, {
+      method,
+      headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const answer: unknown = await res.json();
+    if (!res.ok) {
+      const { detail, error } = errorSchema.parse(answer);
+      throw new Error(detail ?? error ?? `the daemon answered ${res.status}`);
+    }
+    return schema.parse(answer);
+  };
 }
 
 /** The pid is checked so a file left by a crash does not send the token to whoever has the port now. */

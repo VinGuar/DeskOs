@@ -1,0 +1,414 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { HttpFetch } from "@deskos/connector-google";
+import { PackCatalog } from "@deskos/core";
+import { FakeOsAdapter } from "@deskos/os-fake";
+import { FakeKeychain, makeTempDir } from "@deskos/testkit";
+import { afterEach, describe, expect, it } from "vitest";
+import { connect, howToConnect, signInConnector, signOutConnector } from "./connect.ts";
+import { builtInConnectors } from "./connectors.ts";
+import { Daemon } from "./daemon.ts";
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+/** Built at runtime so scanners never see a literal. */
+const SECRET = ["fake", "client", "value"].join("-");
+
+const clientId = (project: number, name = "abc") => `${project}-${name}.apps.googleusercontent.com`;
+const gcal = { id: "gcal", kind: "calendar", provider: "google", client_id: clientId(1) };
+const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
+
+/** Google's sign-in and calendar, as far as DeskOS uses them. */
+function fakeGoogle() {
+  const google = {
+    calls: [] as string[],
+    /** What the token endpoint wants. Null: a client without a secret. */
+    secret: null as string | null,
+    revokeStatus: 200,
+    /** Access tokens the calendar accepts. */
+    live: new Set<string>(),
+    /** The token endpoint never answers, until the caller gives up. */
+    hang: false,
+    issued: [] as string[],
+    /** The owner allows it in the browser. Returns the page they land on. */
+    async approve(url: string, answer: Record<string, string> = {}): Promise<number> {
+      const page = new URL(url);
+      expect(page.origin).toBe("https://accounts.google.com");
+      const q = page.searchParams;
+      const code = `code-${codes.size + 1}`;
+      codes.set(code, { challenge: q.get("code_challenge"), scope: q.get("scope") ?? "" });
+      const back = new URL(q.get("redirect_uri") ?? "");
+      const params = Object.keys(answer).length > 0 ? answer : { code };
+      back.search = String(new URLSearchParams({ state: q.get("state") ?? "", ...params }));
+      return (await fetch(back)).status;
+    },
+    fetch: (async (href, init) => {
+      const url = new URL(href);
+      google.calls.push(url.host + url.pathname);
+      const form = new URLSearchParams(String(init.body ?? ""));
+      if (url.pathname === "/revoke") {
+        return Response.json({}, { status: google.revokeStatus });
+      }
+      if (url.pathname === "/token") {
+        if (google.hang) {
+          await new Promise((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
+        }
+        if (google.secret !== null && form.get("client_secret") !== google.secret) {
+          return Response.json({ error: "invalid_client" }, { status: 401 });
+        }
+        const grant = codes.get(form.get("code") ?? "");
+        const hash = createHash("sha256").update(form.get("code_verifier") ?? "");
+        const refresh = form.get("grant_type") === "refresh_token";
+        if (!refresh && (!grant || grant.challenge !== hash.digest("base64url"))) {
+          return Response.json({ error: "invalid_grant" }, { status: 400 });
+        }
+        const access = `access-${google.issued.length + 1}`;
+        google.issued.push(access);
+        google.live.add(access);
+        return Response.json({
+          access_token: access,
+          token_type: "Bearer",
+          expires_in: 3600,
+          ...(grant ? { refresh_token: `refresh-of-${access}`, scope: grant.scope } : {}),
+        });
+      }
+      const token = new Headers(init.headers).get("authorization")?.replace("Bearer ", "") ?? "";
+      if (!google.live.has(token)) return Response.json({}, { status: 401 });
+      return Response.json({ id: "me@example.com" });
+    }) as HttpFetch,
+  };
+  const codes = new Map<string, { challenge: string | null; scope: string }>();
+  return google;
+}
+
+async function setup(connectors: Record<string, unknown[]>) {
+  const t = makeTempDir();
+  cleanups.push(t.cleanup);
+  const configDir = path.join(t.dir, "config");
+  mkdirSync(configDir, { recursive: true });
+  const workspaces = Object.entries(connectors).map(([id, list]) => ({
+    id,
+    name: id,
+    type: "side-project",
+    path: path.join(t.dir, id),
+    connectors: list,
+  }));
+  writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ workspaces }));
+  const keychain = new FakeKeychain();
+  const google = fakeGoogle();
+  const errors: string[] = [];
+  const daemon = await Daemon.start({
+    configDir,
+    keychain,
+    catalog: new PackCatalog([]),
+    port: 0,
+    os: new FakeOsAdapter(),
+    connectorProviders: builtInConnectors({ fetch: google.fetch }),
+    onError: (e) => errors.push(String(e)),
+  });
+  let stopped = false;
+  const stop = async () => {
+    if (!stopped) await daemon.stop(0);
+    stopped = true;
+  };
+  cleanups.push(stop);
+  const call = async (method: string, urlPath: string, body?: unknown) => {
+    const res = await fetch(`${daemon.url}/api/workspaces/${urlPath}`, {
+      method,
+      headers: { authorization: `Bearer ${daemon.token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    return { status: res.status, text, json: JSON.parse(text) };
+  };
+  const start = async (where = "side/connectors/gcal") =>
+    (await call("POST", `${where}/sign-in`)).json as { attempt: number; url: string };
+  const ended = async (where = "side/connectors/gcal") => {
+    for (;;) {
+      const { json } = await call("GET", `${where}/sign-in`);
+      if (json.sign_in.state !== "waiting") return json;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  const signedIn = async (where?: string) => {
+    await google.approve((await start(where)).url);
+    expect(await ended(where)).toMatchObject({ sign_in: { state: "done" } });
+  };
+  const names = (id = "side") => daemon.workspace(id)?.secrets.names();
+  const target = { configDir, keychain, workspace: "side", connector: "gcal" };
+  return { t, google, errors, daemon, stop, call, start, ended, signedIn, names, target };
+}
+
+describe("signing a connector in", () => {
+  it("goes through the browser, stores the sign-in sealed, and shows no token anywhere", async () => {
+    const { t, google, errors, stop, call, start, ended, names } = await setup({ side: [gcal] });
+    google.secret = SECRET;
+    const put = await call("PUT", "side/connectors/gcal/client-secret", { client_secret: SECRET });
+    expect(put.json.sign_in).toEqual({
+      attempt: 0,
+      state: "none",
+      detail: null,
+      has_client_secret: true,
+    });
+    expect(google.calls).toEqual([]);
+    const { url } = await start();
+    const scopes = new URL(url).searchParams.get("scope")?.split(" ");
+    expect(scopes).toHaveLength(2);
+    expect(scopes?.every((s) => s.endsWith(".readonly"))).toBe(true);
+    expect((await call("GET", "side/connectors/gcal/sign-in")).json.sign_in.state).toBe("waiting");
+    expect(await google.approve(url)).toBe(200);
+    const done = await ended();
+    expect(done).toMatchObject({
+      sign_in: { state: "done", detail: null },
+      connector: { health: { status: "ok" }, effective: [] },
+    });
+    expect(await names()).toEqual(["connector/gcal/client-secret", "connector/gcal/oauth"]);
+    const audit = await call("GET", "side/audit");
+    expect(audit.text).toContain("connector.client_secret_set");
+    expect(audit.text).toContain("connector.sign_in_started");
+    expect(audit.text).toContain("connector.signed_in");
+    const list = await call("GET", "side/connectors");
+    await stop();
+    const files = readdirSync(path.join(t.dir, "side", ".deskos"), {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((f) => f.isFile())
+      .map((f) => readFileSync(path.join(f.parentPath, f.name), "utf8"));
+    expect(files.length).toBeGreaterThan(1);
+    for (const text of [put.text, JSON.stringify(done), audit.text, list.text, ...files]) {
+      for (const hidden of [SECRET, "access-1", "code-1"]) expect(text).not.toContain(hidden);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  it("replaces a token Google refuses", async () => {
+    const { google, daemon, signedIn } = await setup({ side: [gcal] });
+    await signedIn();
+    google.live.clear();
+    const health = await daemon.workspace("side")?.connectors.checkHealth("gcal");
+    expect(health?.status).toBe("ok");
+    expect(google.issued).toEqual(["access-1", "access-2"]);
+  });
+
+  it("a declined or refused sign-in says why and keeps the earlier one", async () => {
+    const { google, start, ended, signedIn, call, names, daemon } = await setup({ side: [gcal] });
+    await signedIn();
+    await google.approve((await start()).url, { error: "access_denied" });
+    expect((await ended()).sign_in).toMatchObject({
+      state: "failed",
+      detail: "the Google sign-in was declined",
+    });
+    google.secret = SECRET;
+    await google.approve((await start()).url);
+    expect((await ended()).sign_in).toMatchObject({
+      state: "failed",
+      detail: "Google refused the client id or its secret",
+    });
+    expect((await call("GET", "side/audit")).text).toContain("connector.sign_in_failed");
+    expect(await names()).toEqual(["connector/gcal/oauth"]);
+    const health = await daemon.workspace("side")?.connectors.checkHealth("gcal");
+    expect(health?.status).toBe("ok");
+  });
+
+  it("starting again ends the one before", async () => {
+    const { google, start, ended, call } = await setup({ side: [gcal] });
+    const first = await start();
+    const second = await start();
+    expect(second.attempt).toBeGreaterThan(first.attempt);
+    // Its page is gone, or refuses.
+    const late = await google.approve(first.url).catch(() => 0);
+    expect(late).not.toBe(200);
+    expect((await call("GET", "side/connectors/gcal/sign-in")).json.sign_in).toMatchObject({
+      attempt: second.attempt,
+      state: "waiting",
+    });
+    await google.approve(second.url);
+    expect((await ended()).sign_in).toMatchObject({ attempt: second.attempt, state: "done" });
+  });
+
+  it("does not ask Google anything for a connector that is turned off", async () => {
+    const { google, signedIn } = await setup({ side: [{ ...gcal, enabled: false }] });
+    await signedIn();
+    expect(google.calls).toEqual(["oauth2.googleapis.com/token"]);
+  });
+
+  it("stopping the daemon ends an open sign-in and stores nothing", async () => {
+    const { google, start, stop, daemon, names } = await setup({ side: [gcal] });
+    const { url } = await start();
+    google.hang = true;
+    await google.approve(url);
+    await expect.poll(() => google.calls.length).toBe(1);
+    await stop();
+    expect(await names()).toEqual([]);
+    expect((await daemon.workspace("side")?.signIns.status("gcal"))?.state).toBe("failed");
+  });
+
+  it("says so before the browser when the stored secrets cannot be opened", async () => {
+    const { t, call, google } = await setup({ side: [gcal] });
+    writeFileSync(path.join(t.dir, "side", ".deskos", "secrets.json"), "{}");
+    for (const method of ["POST", "GET", "DELETE"]) {
+      const res = await call(method, "side/connectors/gcal/sign-in");
+      expect([res.status, res.json.error]).toEqual([409, "secrets_unavailable"]);
+    }
+    expect(google.calls).toEqual([]);
+  });
+
+  it("keeps the two ways to connect apart, and refuses bad bodies without quoting them", async () => {
+    const { call, names } = await setup({ side: [gcal, gh] });
+    const list = (await call("GET", "side/connectors")).json.connectors;
+    expect(list.map((c: { id: string; auth: string }) => [c.id, c.auth])).toEqual([
+      ["gcal", "sign_in"],
+      ["gh", "token"],
+    ]);
+    for (const [method, where] of [
+      ["PUT", "gcal/token"],
+      ["DELETE", "gcal/token"],
+      ["PUT", "gh/client-secret"],
+      ["POST", "gh/sign-in"],
+      ["GET", "gh/sign-in"],
+      ["DELETE", "gh/sign-in"],
+    ] as const) {
+      const res = await call(method, `side/connectors/${where}`);
+      expect([where, res.status, res.json.error]).toEqual([where, 409, "wrong_auth"]);
+    }
+    expect((await call("POST", "side/connectors/nope/sign-in")).status).toBe(404);
+    const bad = await call("PUT", "side/connectors/gcal/client-secret", {
+      client_secret: `${SECRET} ${SECRET}`,
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.text).not.toContain(SECRET);
+    expect(await names()).toEqual([]);
+  });
+
+  it.each([
+    ["a client id that is something else", { client_id: "abc" }, /client_id: must look like/],
+    ["no client id", { client_id: undefined }, /client_id/],
+    ["a client secret in the config", { client_secret: SECRET }, /client_secret/],
+    ["a kind that is not built yet", { kind: "email" }, /kind must be "calendar"/],
+  ])("%s turns the connector off", async (_name, change, message) => {
+    const { call } = await setup({ side: [{ ...gcal, ...change }] });
+    const { text, json } = await call("GET", "side/connectors");
+    expect(json.connectors).toEqual([]);
+    expect(json.problems[0].problem).toMatch(message);
+    expect(text).not.toContain(SECRET);
+  });
+});
+
+describe("signing out", () => {
+  const revoked = (calls: string[]) => calls.filter((c) => c.endsWith("/revoke")).length;
+
+  it("wipes everything here and ends it at Google", async () => {
+    const { google, call, signedIn, names } = await setup({ side: [gcal] });
+    await call("PUT", "side/connectors/gcal/client-secret", { client_secret: SECRET });
+    await signedIn();
+    const res = await call("DELETE", "side/connectors/gcal/sign-in");
+    expect(res.json).toMatchObject({
+      detail: "Signed out.",
+      connector: { health: { status: "unauthorized", message: "not signed in to Google" } },
+    });
+    expect(revoked(google.calls)).toBe(1);
+    expect(await names()).toEqual([]);
+    const again = await call("DELETE", "side/connectors/gcal/sign-in");
+    expect(again.json.detail).toBe("There was no sign-in to remove.");
+    expect(revoked(google.calls)).toBe(1);
+  });
+
+  it("does not end it at Google while a connector in any workspace shares the project", async () => {
+    const { google, call, signedIn, names, daemon } = await setup({
+      side: [gcal],
+      other: [{ ...gcal, client_id: clientId(1, "xyz") }],
+    });
+    await signedIn();
+    await signedIn("other/connectors/gcal");
+    const { detail } = (await call("DELETE", "side/connectors/gcal/sign-in")).json;
+    expect(detail).toMatch(/^Signed out here.*another connector uses the same Google project/);
+    expect(detail).not.toContain("other/");
+    expect(revoked(google.calls)).toBe(0);
+    expect(await names()).toEqual([]);
+    const health = await daemon.workspace("other")?.connectors.checkHealth("gcal");
+    expect(health?.status).toBe("ok");
+  });
+
+  it("ends it when the others are in another project", async () => {
+    const { google, call, signedIn } = await setup({
+      side: [gcal],
+      other: [{ ...gcal, client_id: clientId(2) }],
+    });
+    await signedIn();
+    await call("DELETE", "side/connectors/gcal/sign-in");
+    expect(revoked(google.calls)).toBe(1);
+  });
+
+  it("is gone here even when Google does not answer well", async () => {
+    const { google, call, signedIn, names } = await setup({ side: [gcal] });
+    await signedIn();
+    google.revokeStatus = 500;
+    const { detail } = (await call("DELETE", "side/connectors/gcal/sign-in")).json;
+    expect(detail).toMatch(/Google did not confirm/);
+    expect(await names()).toEqual([]);
+  });
+
+  it("ends a sign-in that is still open", async () => {
+    const { google, call, start } = await setup({ side: [gcal] });
+    const { url } = await start();
+    await call("DELETE", "side/connectors/gcal/sign-in");
+    expect((await call("GET", "side/connectors/gcal/sign-in")).json.sign_in.state).toBe("none");
+    expect(await google.approve(url).catch(() => 0)).toBe(0);
+    expect(google.calls).toEqual([]);
+  });
+});
+
+describe("the connect command with a sign-in", () => {
+  it("stores the client secret, shows the page, and waits for the end", async () => {
+    const { google, target, names } = await setup({ side: [gcal] });
+    google.secret = SECRET;
+    expect(await howToConnect(target)).toEqual({ auth: "sign_in", hasClientSecret: false });
+    const line = await signInConnector({
+      ...target,
+      clientSecret: SECRET,
+      show: (url) => void google.approve(url),
+      pollMs: 5,
+    });
+    expect(line).toBe("Signed in. Connector status: ok");
+    expect(await howToConnect(target)).toEqual({ auth: "sign_in", hasClientSecret: true });
+    expect(await signOutConnector(target)).toBe("Signed out.");
+    expect(await names()).toEqual([]);
+  });
+
+  it("fails with the reason, also when another sign-in took over", async () => {
+    const { google, target, start } = await setup({ side: [gcal] });
+    const run = (show: (url: string) => void) =>
+      signInConnector({ ...target, clientSecret: null, show, pollMs: 5 });
+    await expect(
+      run((url) => void google.approve(url, { error: "access_denied" })),
+    ).rejects.toThrow("the Google sign-in was declined");
+    let newer: Promise<unknown> | undefined;
+    const taken = run(() => {
+      newer = start();
+    });
+    await expect(taken).rejects.toThrow(/replaced by a newer one/);
+    await newer;
+  });
+
+  it("tells token connectors, broken ones, and unknown ones apart", async () => {
+    const { target } = await setup({ side: [gh, { ...gcal, id: "bad", client_id: "x" }] });
+    expect(await howToConnect({ ...target, connector: "gh" })).toEqual({ auth: "token" });
+    await expect(howToConnect({ ...target, connector: "bad" })).rejects.toThrow(
+      /connector bad is off: client_id/,
+    );
+    await expect(howToConnect(target)).rejects.toThrow("no connector gcal in workspace side");
+    await expect(howToConnect({ ...target, workspace: "nope" })).rejects.toThrow(
+      "unknown_workspace",
+    );
+    await expect(connect({ ...target, connector: "bad", token: "x" })).rejects.toThrow(
+      "unknown_connector",
+    );
+  });
+});

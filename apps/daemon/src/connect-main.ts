@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { createSystemOsAdapter } from "@deskos/os-system";
-import { connect, readSecret } from "./connect.ts";
+import { connect, howToConnect, readSecret, signInConnector, signOutConnector } from "./connect.ts";
 import { installKeychain } from "./install.ts";
 
 const USAGE = "usage: connect <workspace id> <connector id> [--remove]";
@@ -16,20 +16,28 @@ async function main(): Promise<void> {
   const [workspace, connector, extra] = positionals;
   if (!workspace || !connector) throw new Error(USAGE);
   // Never as an argument: those end up in the shell's history and in process lists.
-  if (extra !== undefined) throw new Error(`${USAGE}\nThe token is asked for, not passed here.`);
-  const token = values.remove
-    ? null
-    : await readSecret(`Token for ${connector} (not shown): `, process.stdin, process.stderr);
-  if (token === "") throw new Error("no token given");
+  if (extra !== undefined) throw new Error(`${USAGE}\nSecrets are asked for, not passed here.`);
   const configDir = createSystemOsAdapter().configDir();
-  const keychain = installKeychain();
-  console.log(await connect({ configDir, keychain, workspace, connector, token }));
+  const target = { configDir, keychain: installKeychain(), workspace, connector };
+  const ask = (prompt: string) => readSecret(prompt, process.stdin, process.stderr);
+  const how = await howToConnect(target);
+  if (how.auth === "sign_in") {
+    if (values.remove) return console.log(await signOutConnector(target));
+    const secret = how.hasClientSecret
+      ? ""
+      : await ask(`Client secret for ${connector} (not shown, Enter if there is none): `);
+    const show = (url: string) =>
+      console.log(`Open this page in your browser to sign in (within 5 minutes):\n\n${url}\n`);
+    const clientSecret = secret === "" ? null : secret;
+    return console.log(await signInConnector({ ...target, clientSecret, show }));
+  }
+  const token = values.remove ? null : await ask(`Token for ${connector} (not shown): `);
+  if (token === "") throw new Error("no token given");
+  console.log(await connect({ ...target, token }));
 }
 
-main().then(
-  () => process.exit(0),
-  (err: unknown) => {
-    console.error("deskos:", err instanceof Error ? err.message : err);
-    process.exit(1);
-  },
-);
+// No process.exit: on Windows it can crash Node while a finished request's connection closes.
+main().catch((err: unknown) => {
+  console.error("deskos:", err instanceof Error ? err.message : err);
+  process.exitCode = 1;
+});

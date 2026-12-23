@@ -73,8 +73,9 @@ export class OAuthSession {
   /**
    * Forgets the sign-in here, then ends it at the service when asked to. The
    * stored tokens are gone even when the second part fails, which rejects.
+   * True when the service was told.
    */
-  signOut(opts: { revoke: boolean }): Promise<void> {
+  signOut(opts: { revoke: boolean }): Promise<boolean> {
     return this.#serial(async () => {
       let tokens: TokenSet | null = null;
       if (opts.revoke) {
@@ -82,7 +83,9 @@ export class OAuthSession {
         tokens = await this.#read().catch(() => null);
       }
       await this.#slot.delete();
-      if (tokens) await this.#client.revoke(tokens);
+      if (tokens === null || this.#client.provider.revokeUrl === null) return false;
+      await this.#client.revoke(tokens);
+      return true;
     });
   }
 

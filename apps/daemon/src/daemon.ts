@@ -13,7 +13,7 @@ import {
 } from "@deskos/core";
 import { createSystemOsAdapter } from "@deskos/os-system";
 import { z } from "zod";
-import type { ConnectorProviders } from "./connectors.ts";
+import { type ConnectorProviders, grantOf } from "./connectors.ts";
 import { DeskModes } from "./desk-modes.ts";
 import { isWellFormedToken, newToken } from "./security.ts";
 import { DaemonServer } from "./server.ts";
@@ -138,6 +138,8 @@ export class Daemon {
       ...(opts.clock ? { clock: opts.clock } : {}),
       onError: (err) => onError(err),
     });
+    // From the config, so connectors of a workspace that fails to open count too.
+    const grants = config.workspaces.flatMap((w) => w.connectors.map(grantOf));
     const runtimes = new Map<string, WorkspaceRuntime>();
     for (const w of config.workspaces) {
       try {
@@ -149,6 +151,7 @@ export class Daemon {
             keychain: opts.keychain,
             bus,
             onError,
+            grantUses: (grant) => grants.filter((g) => g === grant).length,
             ...(opts.clock ? { clock: opts.clock } : {}),
             ...(opts.agentRunner ? { agentRunner: opts.agentRunner } : {}),
             ...(opts.chatModel ? { chatModel: opts.chatModel } : {}),

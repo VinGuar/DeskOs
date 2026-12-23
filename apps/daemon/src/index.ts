@@ -1,10 +1,12 @@
 export {
+  type BuiltConnector,
   builtInConnectors,
   type ConnectorContext,
   type ConnectorEntry,
   type ConnectorFactory,
   type ConnectorProblem,
   type ConnectorProviders,
+  type ConnectorSecret,
 } from "./connectors.ts";
 export {
   DAEMON_VERSION,
@@ -27,6 +29,7 @@ export {
   modeActivatedTopic,
 } from "./desk-modes.ts";
 export { type Automation, DaemonServer, type DaemonServerOptions } from "./server.ts";
+export type { ConnectorSignIn } from "./sign-ins.ts";
 export {
   OWNER,
   SCRATCH_PROVIDER_ID,

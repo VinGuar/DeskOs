@@ -35,6 +35,12 @@ importers:
       '@deskos/connector-github':
         specifier: workspace:^
         version: link:../../packages/connectors/github
+      '@deskos/connector-google':
+        specifier: workspace:^
+        version: link:../../packages/connectors/google
+      '@deskos/connector-oauth':
+        specifier: workspace:^
+        version: link:../../packages/connectors/oauth
       '@deskos/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -232,6 +238,19 @@ importers:
         version: 5.0.1
 
   packages/connectors/github:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@deskos/testkit':
+        specifier: workspace:*
+        version: link:../../testkit
+
+  packages/connectors/google:
     dependencies:
       '@deskos/core':
         specifier: workspace:*

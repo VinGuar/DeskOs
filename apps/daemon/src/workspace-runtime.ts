@@ -53,9 +53,11 @@ import {
   type ConnectorProblem,
   type ConnectorProviders,
   connectorEntrySchema,
+  grantOf,
+  secretSlot,
   setUpConnector,
-  tokenName,
 } from "./connectors.ts";
+import { SignIns } from "./sign-ins.ts";
 
 export const WORKSPACE_TYPES = [
   "employer",
@@ -158,6 +160,11 @@ export interface WorkspaceRuntimeOptions {
   chatModel?: ChatModel;
   /** Connectors the config may name. Default: the ones DeskOS ships. */
   connectorProviders?: ConnectorProviders;
+  /**
+   * How many configured connectors share a sign-in grant, over all workspaces.
+   * Only the number crosses workspaces. Default: counts this workspace's.
+   */
+  grantUses?: (grant: string) => number;
   /** Open with the kill switch on: no job starts until resume. */
   paused?: boolean;
   onError?: (err: unknown) => void;
@@ -174,6 +181,7 @@ export class WorkspaceRuntime {
   readonly scheduler: Scheduler;
   readonly secrets: SecretStore;
   readonly connectors: ConnectorHost;
+  readonly signIns: SignIns;
   /** Connectors in the config that are off because they could not be set up. */
   readonly connectorProblems: readonly ConnectorProblem[];
   readonly packs: PackHost;
@@ -194,6 +202,7 @@ export class WorkspaceRuntime {
   readonly #scratch: ScratchSandboxProvider;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
+  #closing = false;
 
   private constructor(parts: {
     config: WorkspaceConfig;
@@ -203,6 +212,7 @@ export class WorkspaceRuntime {
     scheduler: Scheduler;
     secrets: SecretStore;
     connectors: ConnectorHost;
+    signIns: SignIns;
     connectorProblems: ConnectorProblem[];
     packs: PackHost;
     notes: NoteSchemaRegistry;
@@ -223,6 +233,7 @@ export class WorkspaceRuntime {
     this.scheduler = parts.scheduler;
     this.secrets = parts.secrets;
     this.connectors = parts.connectors;
+    this.signIns = parts.signIns;
     this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.packs = parts.packs;
     this.notes = parts.notes;
@@ -295,14 +306,28 @@ export class WorkspaceRuntime {
     });
     // Before the packs, so features that need a connector find it.
     const connectorProblems: ConnectorProblem[] = [];
+    const signIns = new SignIns({
+      audit,
+      grantUses:
+        opts.grantUses ?? ((g) => config.connectors.filter((c) => grantOf(c) === g).length),
+      checkHealth: async (id) => {
+        if (connectors.get(id)?.config.enabled) await connectors.checkHealth(id);
+      },
+      onError,
+      ...withClock,
+    });
     for (const entry of config.connectors) {
-      const problem = await setUpConnector(
+      const setup = await setUpConnector(
         entry,
         connectors,
         opts.connectorProviders ?? builtInConnectors(),
-        { token: () => secrets.get(tokenName(entry.id)), ...withClock },
+        { secret: (name) => secretSlot(secrets, entry.id, name), ...withClock },
       );
-      if (!problem) continue;
+      if (setup.ok) {
+        if (setup.signIn) signIns.add(entry.id, setup.signIn);
+        continue;
+      }
+      const { problem } = setup;
       connectorProblems.push(problem);
       onError(
         new Error(`workspace ${workspaceId}: connector ${entry.id} is off: ${problem.problem}`),
@@ -412,6 +437,7 @@ export class WorkspaceRuntime {
       scheduler,
       secrets,
       connectors,
+      signIns,
       connectorProblems,
       packs,
       notes,
@@ -476,8 +502,9 @@ export class WorkspaceRuntime {
     token: string | null,
     by: AuditActor,
   ): Promise<ConnectorInfo | undefined> {
-    if (token === null) await this.secrets.delete(tokenName(id));
-    else await this.secrets.set(tokenName(id), token);
+    const slot = secretSlot(this.secrets, id, "token");
+    if (token === null) await slot.delete();
+    else await slot.set(token);
     await this.audit.record({
       actor: by,
       action: token === null ? "connector.token_removed" : "connector.token_set",
@@ -512,6 +539,8 @@ export class WorkspaceRuntime {
   }
 
   async close(graceMs = 5000): Promise<void> {
+    this.#closing = true;
+    await this.signIns.close();
     await this.#reevaluating;
     await this.chat.close().catch((err: unknown) => this.#onError(err));
     this.#proposals.close();
@@ -524,6 +553,8 @@ export class WorkspaceRuntime {
   }
 
   #scheduleReevaluate(): void {
+    // A health check that outlived its sign-in can still end after the packs are gone.
+    if (this.#closing) return;
     this.#reevaluating = this.#reevaluating
       .then(() => this.packs.reevaluate())
       .catch((err: unknown) => this.#onError(err));

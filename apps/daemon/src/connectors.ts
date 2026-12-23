@@ -5,14 +5,18 @@ import {
   type HttpFetch,
   MAX_REPOSITORIES,
 } from "@deskos/connector-github";
+import { CALENDAR_SCOPES, GoogleCalendarConnector, GoogleClient } from "@deskos/connector-google";
+import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
 import {
   type Clock,
   CONNECTOR_ID_PATTERN,
   type Connector,
   type ConnectorHost,
   connectorConfigSchema,
+  type SecretStore,
 } from "@deskos/core";
 import { z } from "zod";
+import type { ConnectorSignIn } from "./sign-ins.ts";
 
 /**
  * One entry of `connectors` in a workspace's config (SPEC 4.7). Only what is
@@ -28,14 +32,23 @@ export type ConnectorEntry = z.output<typeof connectorEntrySchema>;
 
 const commonSchema = connectorEntrySchema.extend(connectorConfigSchema.shape);
 
+/** `token` is one the owner pasted, `oauth` a browser sign-in, `client-secret` belongs to the latter. */
+export type ConnectorSecret = "token" | "oauth" | "client-secret";
+
 export interface ConnectorContext {
-  /** Asked on every use, so a new token works at once. Only this connector's own. */
-  token: () => Promise<string | null>;
+  /** This connector's own sealed values. Read on every use, so a new one works at once. */
+  secret: (name: ConnectorSecret) => SecretSlot;
   clock?: Clock;
 }
 
+export interface BuiltConnector {
+  connector: Connector;
+  /** For connectors that sign in through the browser. The others take a token. */
+  signIn?: ConnectorSignIn;
+}
+
 /** Builds a connector from its config entry. Throws, with a message for the owner, when it cannot. */
-export type ConnectorFactory = (entry: ConnectorEntry, ctx: ConnectorContext) => Connector;
+export type ConnectorFactory = (entry: ConnectorEntry, ctx: ConnectorContext) => BuiltConnector;
 
 /** By `provider`. */
 export type ConnectorProviders = ReadonlyMap<string, ConnectorFactory>;
@@ -50,6 +63,29 @@ const githubSchema = z
       .max(MAX_REPOSITORIES),
   })
   .strict();
+
+/** The number is the Google Cloud project's. */
+const GOOGLE_CLIENT_ID = /^(\d+)(?:-[a-z0-9_]+)?\.apps\.googleusercontent\.com$/;
+
+const googleSchema = z
+  .object({
+    ...commonSchema.shape,
+    client_id: z
+      .string()
+      .max(200)
+      .regex(GOOGLE_CLIENT_ID, "must look like 123-abc.apps.googleusercontent.com"),
+  })
+  .strict();
+
+/**
+ * Which sign-ins end together when one is revoked: at Google, all those of one
+ * Cloud project. Null for connectors without a sign-in or with a broken entry.
+ */
+export function grantOf(entry: ConnectorEntry): string | null {
+  if (entry.provider !== "google" || typeof entry.client_id !== "string") return null;
+  const project = GOOGLE_CLIENT_ID.exec(entry.client_id)?.[1];
+  return project === undefined ? null : `google/${project}`;
+}
 
 function isRepositoryName(value: string): boolean {
   try {
@@ -66,17 +102,59 @@ export function builtInConnectors(opts: { fetch?: HttpFetch } = {}): ConnectorPr
     const { id, repositories } = githubSchema.parse(entry);
     const clock = ctx.clock ? { clock: ctx.clock } : {};
     const client = new GitHubClient({
-      token: ctx.token,
+      token: () => ctx.secret("token").get(),
       ...clock,
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     });
-    return new GitHubConnector({ id, repositories, client, ...clock });
+    return { connector: new GitHubConnector({ id, repositories, client, ...clock }) };
   };
-  return new Map([["github", github]]);
+  const google: ConnectorFactory = (entry, ctx) => {
+    const { id, client_id } = googleSchema.parse(entry);
+    const shared = {
+      ...(ctx.clock ? { clock: ctx.clock } : {}),
+      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    };
+    const stored = ctx.secret("oauth");
+    const clientSecret = ctx.secret("client-secret");
+    const client = new OAuthClient({
+      provider: GOOGLE,
+      clientId: client_id,
+      clientSecret: () => clientSecret.get(),
+      ...shared,
+    });
+    const scopes = CALENDAR_SCOPES;
+    const session = new OAuthSession({ client, scopes, slot: stored, ...shared });
+    const api = new GoogleClient({ token: (o) => session.token(o), ...shared });
+    return {
+      connector: new GoogleCalendarConnector({ id, client: api }),
+      signIn: {
+        client,
+        scopes,
+        session,
+        stored,
+        clientSecret,
+        grant: grantOf(entry) ?? client_id,
+      },
+    };
+  };
+  return new Map([
+    ["github", github],
+    ["google", google],
+  ]);
 }
 
-export function tokenName(connectorId: string): string {
-  return `connector/${connectorId}/token`;
+/** One of a connector's sealed values. All are under `connector/<id>/`, so they can go together. */
+export function secretSlot(
+  secrets: SecretStore,
+  connectorId: string,
+  name: ConnectorSecret,
+): SecretSlot {
+  const key = `connector/${connectorId}/${name}`;
+  return {
+    get: () => secrets.get(key),
+    set: (value) => secrets.set(key, value),
+    delete: () => secrets.delete(key),
+  };
 }
 
 /** A connector from the config that could not be set up. */
@@ -87,13 +165,17 @@ export interface ConnectorProblem {
   readonly problem: string;
 }
 
-/** Adds one configured connector to its workspace's host. Null when it worked. */
+export type ConnectorSetup =
+  | { readonly ok: true; readonly signIn: ConnectorSignIn | null }
+  | { readonly ok: false; readonly problem: ConnectorProblem };
+
+/** Adds one configured connector to its workspace's host. */
 export async function setUpConnector(
   entry: ConnectorEntry,
   host: ConnectorHost,
   providers: ConnectorProviders,
   ctx: ConnectorContext,
-): Promise<ConnectorProblem | null> {
+): Promise<ConnectorSetup> {
   const { id, kind, provider } = entry;
   try {
     const factory = providers.get(provider);
@@ -101,15 +183,15 @@ export async function setUpConnector(
       const known = [...providers.keys()].join(", ");
       throw new Error(`unknown provider ${JSON.stringify(provider)} (known: ${known})`);
     }
-    const connector = factory(entry, ctx);
+    const { connector, signIn } = factory(entry, ctx);
     if (connector.kind !== kind) {
       throw new Error(`kind must be ${JSON.stringify(connector.kind)} for provider ${provider}`);
     }
     const { enabled, capabilities, act_types } = commonSchema.parse(entry);
     await host.add(connector, { enabled, capabilities, act_types });
-    return null;
+    return { ok: true, signIn: signIn ?? null };
   } catch (err) {
-    return { id, kind, provider, problem: describe(err) };
+    return { ok: false, problem: { id, kind, provider, problem: describe(err) } };
   }
 }
 

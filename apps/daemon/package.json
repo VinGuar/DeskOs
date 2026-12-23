@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@deskos/connector-github": "workspace:^",
+    "@deskos/connector-google": "workspace:^",
+    "@deskos/connector-oauth": "workspace:^",
     "@deskos/core": "workspace:*",
     "@deskos/keychain": "workspace:*",
     "@deskos/os-system": "workspace:^",
