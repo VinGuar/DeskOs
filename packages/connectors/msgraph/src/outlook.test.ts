@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fetchPageSchema, type RawItem } from "@deskos/core";
+import { type FetchPage, fetchPageSchema, type RawItem } from "@deskos/core";
 import { FakeClock } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { GraphClient } from "./client.ts";
@@ -146,6 +146,24 @@ describe("OutlookConnector", () => {
     expect(items[4]).toMatchObject({ data: { labels: [], subject: "secret" } });
     outlook.move("m1", "inbox");
     expect((await round(after)).ids).toEqual(["m1"]);
+  });
+
+  it("passes over a message that keeps failing, after three tries", async () => {
+    const { outlook, connector, add } = setup();
+    for (const id of ["a", "b", "c"]) add(id);
+    add("d", { hasAttachments: true });
+    outlook.refuse.set("b", () => new Response("{}", { status: 500 }));
+    outlook.refuse.set("attachments", () => new Response("{}", { status: 503 }));
+    const seen = new Set<string>();
+    let next: string | null = null;
+    for (let i = 0; i < 10 && seen.size < 3; i++) {
+      const page: FetchPage | null = await connector.fetchSince(next, signal()).catch(() => null);
+      if (page === null) continue;
+      for (const item of page.items) seen.add(idOf(item));
+      next = page.next;
+    }
+    expect([...seen].sort()).toEqual(["a", "c", "d"]);
+    expect(await connector.health(signal())).toMatchObject({ status: "degraded" });
   });
 
   it("leaves out drafts", async () => {

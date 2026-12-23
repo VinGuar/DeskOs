@@ -34,6 +34,8 @@ const FUTURE = 180 * DAY;
 const RELIST = 7 * DAY;
 /** A call takes on no further calendar once it has done this much. The host allows 60 s. */
 const ENOUGH_ITEMS = 100;
+/** Failures of one calendar in a row before the others go first. */
+const MAX_TRIES = 3;
 const ENOUGH_MS = 15_000;
 const MAX_LIST_PAGES = 4;
 /** The host takes 512 characters for a whole `source_id`; Google's event ids go to 1024. */
@@ -66,6 +68,8 @@ export class GoogleCalendarConnector implements Connector {
   readonly #clock: Clock;
   /** Calendars Google refused when last asked, by key, with the reason. For `health`. */
   readonly #unreadable = new Map<string, string>();
+  /** Failures of Google's own, in a row, by calendar. */
+  readonly #failures = new Map<string, number>();
   #read = 0;
   #leftOut = 0;
 
@@ -122,9 +126,10 @@ export class GoogleCalendarConnector implements Connector {
         items.push(...result.items);
         walk = result.walk;
         this.#unreadable.delete(stop.key);
+        this.#failures.delete(stop.key);
       } catch (err) {
         signal.throwIfAborted();
-        if (!isRefusal(err)) {
+        if (!isRefusal(err) && !this.#failedTooOften(stop.key, err)) {
           // Hand over what earlier calendars gave. The next call meets the failure first.
           if (at > first) break;
           throw err;
@@ -140,6 +145,22 @@ export class GoogleCalendarConnector implements Connector {
     const next = stops[at];
     if (next) cursor.at = walk ?? { cal: next.key };
     return { items, next: JSON.stringify(cursor), more: next !== undefined };
+  }
+
+  /**
+   * Counts a failure of Google's own (5xx) for one calendar. True from the
+   * third in a row on: then it holds up the others no more, until it reads again.
+   */
+  #failedTooOften(key: string, err: unknown): err is GoogleFailure {
+    const isGoogles =
+      err instanceof GoogleFailure &&
+      err.status === "error" &&
+      err.httpStatus !== null &&
+      err.httpStatus >= 500;
+    if (!isGoogles) return false;
+    const failures = (this.#failures.get(key) ?? 0) + 1;
+    this.#failures.set(key, failures);
+    return failures >= MAX_TRIES;
   }
 
   /** The calendars to read, always in the same order: the main one, then by id. */
@@ -164,6 +185,7 @@ export class GoogleCalendarConnector implements Connector {
     this.#leftOut = wanted.length - stops.length;
     const keys = new Set(stops.map((s) => s.key));
     for (const key of this.#unreadable.keys()) if (!keys.has(key)) this.#unreadable.delete(key);
+    for (const key of this.#failures.keys()) if (!keys.has(key)) this.#failures.delete(key);
     return stops;
   }
 

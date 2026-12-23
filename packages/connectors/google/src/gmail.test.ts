@@ -1,4 +1,4 @@
-import type { RawItem } from "@deskos/core";
+import type { FetchPage, RawItem } from "@deskos/core";
 import { FakeClock } from "@deskos/testkit";
 import { describe, expect, it } from "vitest";
 import { GoogleClient } from "./client.ts";
@@ -125,6 +125,22 @@ describe("GmailConnector", () => {
     const three = await connector.fetchSince(two.next, signal());
     expect(three.items.map(idOf)).toEqual(["b", "c"]);
     expect((await round(three.next)).ids).toEqual(["d"]);
+  });
+
+  it("passes over a message that keeps failing, after three tries", async () => {
+    const { google, connector } = setup();
+    for (const id of ["a", "b", "c"]) google.add({ id });
+    google.refuse.set("b", () => new Response("{}", { status: 500 }));
+    const seen: string[] = [];
+    let next: string | null = null;
+    for (let i = 0; i < 6 && !seen.includes("a"); i++) {
+      const page: FetchPage | null = await connector.fetchSince(next, signal()).catch(() => null);
+      if (page === null) continue;
+      seen.push(...page.items.map(idOf));
+      next = page.next;
+    }
+    expect(seen).toEqual(["c", "a"]);
+    expect(await connector.health(signal())).toMatchObject({ status: "degraded" });
   });
 
   it("walks many changes over several calls, also when one change is about many messages", async () => {

@@ -44,6 +44,8 @@ const PAST_MS = 30 * 86_400_000;
 const MAX_STEPS = 25;
 /** A call starts on nothing further after this long. The host allows 60 s. */
 const ENOUGH_MS = 15_000;
+/** Failures of one message in a row before it is passed over. */
+const MAX_TRIES = 3;
 
 export interface OutlookConnectorOptions {
   id: string;
@@ -76,6 +78,8 @@ export class OutlookConnector implements Connector {
   #folders: Folders | null = null;
   /** Messages whose answer could not be read. For `health`. */
   readonly #unreadable = new Set<string>();
+  /** Failed reads in a row, by message. */
+  readonly #failures = new Map<string, number>();
   /** Folders whose listing could not be finished. */
   readonly #stoppedShort = new Set<Followed>();
 
@@ -208,6 +212,18 @@ export class OutlookConnector implements Connector {
     }
   }
 
+  /** Counts a failure of `key`. True when it has failed too often to try again. */
+  #failedTooOften(key: string, err: unknown): boolean {
+    if (!isMessageFault(err)) return false;
+    const failures = (this.#failures.get(key) ?? 0) + 1;
+    if (failures < MAX_TRIES) {
+      this.#failures.set(key, failures);
+      return false;
+    }
+    this.#failures.delete(key);
+    return true;
+  }
+
   /** One message as it is now, wherever it is. Null: nothing to hand over. */
   async #read(id: string, folders: Folders, signal: AbortSignal): Promise<RawItem | null> {
     let message: GraphMessage;
@@ -215,13 +231,16 @@ export class OutlookConnector implements Connector {
     try {
       message = await this.#client.get(endpoints.message(id), signal);
       this.#unreadable.delete(id);
+      this.#failures.delete(id);
     } catch (err) {
       if (answered(err, 404)) {
         this.#unreadable.delete(id);
+        this.#failures.delete(id);
         return goneItem(id);
       }
-      // Too large, or not in a shape DeskOS knows. One message must not hold up the rest.
-      if (!answered(err, 200)) throw err;
+      // Too large, or not in a shape DeskOS knows, or failing again and again.
+      // One message must not hold up the rest.
+      if (!answered(err, 200) && !this.#failedTooOften(id, err)) throw err;
       this.#unreadable.add(id);
       return null;
     }
@@ -234,7 +253,7 @@ export class OutlookConnector implements Connector {
       } catch (err) {
         if (answered(err, 404)) return goneItem(id);
         // What the message says is worth having without the names of its files.
-        if (!answered(err, 200)) throw err;
+        if (!answered(err, 200) && !this.#failedTooOften(`${id}/attachments`, err)) throw err;
         this.#unreadable.add(id);
       }
     }
@@ -276,5 +295,12 @@ export class OutlookConnector implements Connector {
 }
 
 /** Microsoft answered, with this HTTP status. */
+/** An answer about the message itself, not the account, the limits, or the network. */
+const isMessageFault = (err: unknown): boolean =>
+  err instanceof GraphFailure &&
+  err.status === "error" &&
+  err.httpStatus !== null &&
+  (err.httpStatus >= 500 || err.httpStatus === 400);
+
 const answered = (err: unknown, status: number): boolean =>
   err instanceof GraphFailure && err.httpStatus === status;

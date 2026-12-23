@@ -1,4 +1,4 @@
-import type { RawItem } from "@deskos/core";
+import type { FetchPage, RawItem } from "@deskos/core";
 import { FakeClock } from "@deskos/testkit";
 import { describe, expect, it } from "vitest";
 import { GoogleCalendarConnector } from "./calendar.ts";
@@ -194,6 +194,23 @@ describe("GoogleCalendarConnector", () => {
       { calendar: ME, query: { timeMin: expect.any(String) } },
       { calendar: TEAM, query: { syncToken: "sync-1" } },
     ]);
+  });
+
+  it("passes over a calendar that keeps failing, after three tries", async () => {
+    const { google, connector, addTeam } = setup();
+    addTeam();
+    google.put(TEAM, { id: "t" });
+    google.refuse.set(ME, () => new Response("{}", { status: 500 }));
+    const seen: string[] = [];
+    let next: string | null = null;
+    for (let i = 0; i < 4 && !seen.includes("t"); i++) {
+      const page: FetchPage | null = await connector.fetchSince(next, signal()).catch(() => null);
+      if (page === null) continue;
+      seen.push(...page.items.map((item) => (item.data as { id: string }).id));
+      next = page.next;
+    }
+    expect(seen).toEqual(["t"]);
+    expect(await connector.health(signal())).toMatchObject({ status: "degraded" });
   });
 
   it("does not go round in circles when Google refuses every second page", async () => {

@@ -46,6 +46,8 @@ const PAST = 30 * 86_400;
 const ENOUGH_MS = 15_000;
 /** Empty pages of changes to walk past before giving up. */
 const MAX_EMPTY_PAGES = 10;
+/** Failures of one message in a row before it is passed over. */
+const MAX_TRIES = 3;
 
 export interface GmailConnectorOptions {
   id: string;
@@ -77,6 +79,8 @@ export class GmailConnector implements Connector {
   readonly #clock: Clock;
   /** Messages whose answer could not be read. For `health`. */
   readonly #unreadable = new Set<string>();
+  /** Failed reads in a row, by message. */
+  readonly #failures = new Map<string, number>();
   /** The first listing could not be finished. */
   #stoppedShort = false;
 
@@ -252,6 +256,7 @@ export class GmailConnector implements Connector {
     try {
       const message = await this.#client.get(endpoints.message(id), signal);
       this.#unreadable.delete(id);
+      this.#failures.delete(id);
       work.requests++;
       const labels = new Set(message.labelIds);
       if (labels.has("TRASH") || labels.has("SPAM")) return "gone";
@@ -271,11 +276,29 @@ export class GmailConnector implements Connector {
         this.#unreadable.add(id);
         return "skip";
       }
+      // Google failing on this one message, again and again, must not hold up the rest for good.
+      if (isMessageFault(err)) {
+        const failures = (this.#failures.get(id) ?? 0) + 1;
+        this.#failures.set(id, failures);
+        if (failures >= MAX_TRIES) {
+          work.requests++;
+          this.#failures.delete(id);
+          this.#unreadable.add(id);
+          return "skip";
+        }
+      }
       if (work.requests > 0) return "stop";
       throw err;
     }
   }
 }
+
+/** An answer about the message itself, not the account, the limits, or the network. */
+const isMessageFault = (err: unknown): boolean =>
+  err instanceof GoogleFailure &&
+  err.status === "error" &&
+  err.httpStatus !== null &&
+  (err.httpStatus >= 500 || err.httpStatus === 400);
 
 function messagesOf(record: HistoryRecord): string[] {
   const { messagesAdded, messagesDeleted, labelsAdded, labelsRemoved } = record;
