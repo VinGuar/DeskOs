@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 37)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 38)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2387 tests pass and 37 are skipped locally on Windows (overnight pass 37; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 35). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2420 tests pass and 37 are skipped locally on Windows (overnight pass 38; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 35). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Outlook replies, shown to the owner and sent through the gate (M4-T06 part 6): `packages/connectors/msgraph/src/reply.test.ts`, on a scripted mailbox. Off by default. Not tried with an account.
 - Gmail replies, shown to the owner and sent through the gate (M4-T06 part 5): `packages/connectors/google/src/reply.test.ts`, on a scripted mailbox. Off by default. Not tried with an account.
 - Slack messages and thread replies, shown to the owner and sent through the gate (M4-T06 part 4): `packages/connectors/slack/src/send.test.ts`, on a scripted Slack. Off by default. Not tried with a token.
 - The pull request on the job page (M4-T06 part 3b-3): `apps/daemon/src/pull-requests.test.ts`, `packages/ui-core/src/shell/jobs.test.tsx`, `apps/web/e2e/queue.spec.ts`. Scripted GitHub; not tried on the real one.
@@ -78,7 +79,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- Nothing half done. Next: M4-T06 part 6 (HANDOFF.md "Next, in order").
+- Nothing half done. M4-T06 waits for a green macOS job. Next: M4-T07 (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -121,7 +122,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T06 part 6 (Outlook), then M4-T07 (HANDOFF.md).
+1. Flip M4-T06 once macOS is green, then M4-T07 (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -131,6 +132,13 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 38
+- Did: M4-T06 part 6 (`37c53bd`): the Outlook mail connector can answer a message as the owner, off by default, with the same rules as Gmail (now shared in the mail package). All parts of M4-T06 are built.
+- Verified by: static checks clean; `pnpm test:coverage` 2420 passed (37 skipped), floors met. CI run 51357628708 on `37c53bd`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner after 10 minutes, so M4-T06 parts 4 to 6 are not checked on macOS yet. Playwright not run locally (no UI or route change; CI runs it).
+- Not verified: a real Outlook account, in particular the sender Microsoft fills in and whether a reply stays in its conversation.
+- Left off at: M4-T06 unchecked until a macOS job is green; then M4-T07, the sync engine.
+- Decisions: DECISIONS.md "Outlook replies (M4-T06, part 6)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 37
 - Did: M4-T06 part 5 (`597bede`): the Gmail connector can answer a message as the owner, off by default. The approval names the addresses, and only those get it. Permission to send is asked for only once replies are turned on, with a new sign-in.
