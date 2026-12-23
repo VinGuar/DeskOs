@@ -202,6 +202,11 @@ export {
   DEFAULT_CONNECTOR_CALL_TIMEOUT_MS,
 } from "./connectors/connector-host.ts";
 export {
+  type ConnectorRequestInput,
+  ConnectorRequests,
+  type ConnectorRequestsOptions,
+} from "./connectors/connector-requests.ts";
+export {
   type FolderLimits,
   type FolderListing,
   type FoundFile,

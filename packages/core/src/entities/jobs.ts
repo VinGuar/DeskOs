@@ -144,6 +144,14 @@ export const jobSchema = z.looseObject({
       meta: z.record(z.string(), z.string()).optional(),
     })
     .optional(),
+  /** What was asked of the owner because of the delivery, so it is asked only once. */
+  follow_up: z
+    .object({
+      /** The request in Approvals. Null: it could not be made; `error` says why. */
+      request: z.string().nullable(),
+      at: z.iso.datetime({ offset: true }),
+    })
+    .optional(),
 });
 export type Job = z.output<typeof jobSchema>;
 

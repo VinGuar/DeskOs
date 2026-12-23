@@ -114,7 +114,7 @@ export type ConnectorFactory = (entry: ConnectorEntry, ctx: ConnectorContext) =>
 export type ConnectorProviders = ReadonlyMap<string, ConnectorFactory>;
 
 /** `strict`, so a token pasted into the config is refused, not quietly kept. */
-const githubSchema = z
+export const githubSchema = z
   .object({
     ...commonSchema.shape,
     // Checked here, so a typo does not look like an approval that never goes through.

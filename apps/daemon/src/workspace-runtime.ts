@@ -61,6 +61,7 @@ import {
   secretSlot,
   setUpConnector,
 } from "./connectors.ts";
+import { JobPullRequests, pullTargets } from "./pull-requests.ts";
 import { SignIns } from "./sign-ins.ts";
 
 export const WORKSPACE_TYPES = [
@@ -219,6 +220,7 @@ export class WorkspaceRuntime {
   readonly modes: ModeStore;
   readonly #inbox: ApprovalInbox;
   readonly #proposals: WorkspaceProposalActions;
+  readonly #pulls: JobPullRequests;
   readonly #scratch: ScratchSandboxProvider;
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
@@ -246,6 +248,7 @@ export class WorkspaceRuntime {
     jobQueue: JobManager;
     chat: ChatEngine;
     proposals: WorkspaceProposalActions;
+    pulls: JobPullRequests;
     unsent: UnsentStore;
     scratch: ScratchSandboxProvider;
     onError: (err: unknown) => void;
@@ -272,6 +275,7 @@ export class WorkspaceRuntime {
     this.jobQueue = parts.jobQueue;
     this.chat = parts.chat;
     this.#proposals = parts.proposals;
+    this.#pulls = parts.pulls;
     this.#scratch = parts.scratch;
     this.#onError = parts.onError;
   }
@@ -393,6 +397,17 @@ export class WorkspaceRuntime {
     const scratch = new ScratchSandboxProvider(withClock);
     const providers = (id: string): SandboxProvider | undefined =>
       id === SCRATCH_PROVIDER_ID ? scratch : packs.contribution(sandboxProviderPoint, id)?.value;
+    const pulls = new JobPullRequests({
+      workspaceId,
+      targets: pullTargets(config.connectors, connectors),
+      connectors,
+      approvals,
+      unsent,
+      jobs,
+      bus: opts.bus,
+      onError,
+      ...withClock,
+    });
     const jobQueue = new JobManager({
       workspaceId,
       internalDir,
@@ -407,6 +422,7 @@ export class WorkspaceRuntime {
       ...(config.jobs.test_command ? { testCommand: config.jobs.test_command } : {}),
       ...(config.jobs.test_timeout_ms ? { testTimeoutMs: config.jobs.test_timeout_ms } : {}),
       aiEnabled: () => aiEnabled(config),
+      destinations: () => pulls.destinations,
       ...withClock,
     });
     // Core sources first, then any from enabled packs. All read only this workspace.
@@ -497,6 +513,7 @@ export class WorkspaceRuntime {
       jobQueue,
       chat,
       proposals,
+      pulls,
       unsent,
       scratch,
       onError,
@@ -511,6 +528,7 @@ export class WorkspaceRuntime {
     await unsent.start();
     // Reply drafts still in the inbox from before a restart are sent once approved.
     proposals.start();
+    await pulls.start();
     if (opts.paused) await runtime.pause();
     // After the packs, so jobs that need a pack's sandbox provider find it.
     await jobQueue.start({ paused: opts.paused ?? false });
@@ -538,7 +556,7 @@ export class WorkspaceRuntime {
 
   /** Why approving a request would send nothing now. Null: it can be approved. */
   blocked(request: PendingAction): string | null {
-    return this.#proposals.blocked(request);
+    return this.#proposals.blocked(request) ?? this.#pulls.blocked(request);
   }
 
   /** A request that could not be sent keeps waiting: approving would only use it up. */
@@ -668,6 +686,7 @@ export class WorkspaceRuntime {
     this.#proposals.close();
     // Running agents stop first and their jobs become interrupted (F1 AC2).
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
+    await this.#pulls.close();
     await this.packs.close();
     await this.scheduler.stop(graceMs);
     this.approvals.close();

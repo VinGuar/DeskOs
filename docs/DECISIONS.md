@@ -836,6 +836,17 @@
 - After a push the sandbox and the local `deskos/<id>` branch are removed like after a merge; the work is on the remote.
 - No new dependencies.
 
+## 2026-12-23: The pull request after a push (M4-T06, part 3b-2)
+- Pushing is offered for `github.com/<owner/name>` of each GitHub connector that is on, has `draft` and `act` in `capabilities`, and `pull_request.open` in `act_types`. No setting of its own: a push without the pull request act is not offered, so the default config still has only merge. Without `draft` there would be nothing to show the owner.
+- After a job is approved with a push, the daemon (`JobPullRequests` in `pull-requests.ts`) puts a `pull_request.open` request in Approvals for the pushed commit, with the job's own branch and target branch. It listens for the job's state; core knows nothing of pull requests. Alternative: a hook on `JobManager`; rejected, the event and the job record already say everything.
+- The job records `follow_up` (the request's id), so it is asked once. At every start, approved jobs with a push and no `follow_up` are asked for, which covers a stop between the push and the request. A stop between the request and the record is covered by looking for a waiting request with the same branch and commit.
+- Turned off between the push and the next start: nothing is asked until it is turned on again.
+- The title is the job's title, the description is the agent's last answer: untrusted text, shown word for word before the owner approves. Likely secrets and hidden characters are taken out first (hidden ones first, so they cannot split a secret), and both are cut to GitHub's limits. Not removed: mentions, `fixes #12`, and paths on this machine that the agent wrote. The owner has to look for those; the text cannot be edited yet.
+- When no request can be made (for example a target branch name DeskOS does not send), the job says so in `error` and that the branch is on GitHub. It is not tried again: a draft is local, so it would fail the same way.
+- `ConnectorRequests` in core (`connectors/connector-requests.ts`) is the submit, wait, send, and blocked logic that replies from Ask had, now shared. One object per `source`. So a pull request that cannot be sent keeps waiting with its reason, and one that did not go through shows under Approvals with its text, like a reply.
+- A rejected or expired request is not asked again. The branch stays on GitHub.
+- No new outside dependencies.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

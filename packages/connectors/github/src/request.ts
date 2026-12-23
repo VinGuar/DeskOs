@@ -4,7 +4,7 @@ import { ConnectorFailure } from "@deskos/core";
  * Characters nobody sees on the review screen, or that change the order of the
  * others there: control characters, direction overrides, and tag characters.
  */
-const HIDDEN = /(?![\t\n\r])\p{Cc}|[\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/u;
+export const HIDDEN = /(?![\t\n\r])\p{Cc}|[\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/u;
 
 /** GitHub's limit for a comment or a description as remembered: its pages do not state one. */
 export const MAX_TEXT_CHARS = 65_536;
