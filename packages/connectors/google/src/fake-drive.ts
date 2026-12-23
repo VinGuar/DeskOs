@@ -30,7 +30,9 @@ export class FakeDrive {
   /** Adds a file, or edits it. */
   put(file: FakeFile): void {
     const old = this.#files.find((f) => f.id === file.id);
-    const now = { name: file.id, mimeType: DOC, trashed: false, ...old, ...file };
+    // Like Drive, every edit gives the file a new time.
+    const modifiedTime = new Date(Date.UTC(2026, 0, 1) + this.#at * 1000).toISOString();
+    const now = { name: file.id, mimeType: DOC, trashed: false, ...old, modifiedTime, ...file };
     this.#files = [now, ...this.#files.filter((f) => f.id !== file.id)];
     this.change({ fileId: file.id, removed: false });
   }

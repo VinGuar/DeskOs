@@ -48,6 +48,21 @@ function idOf(item: RawItem): string {
 }
 
 describe("DriveConnector", () => {
+  it("loses no edit when a call stopped on a page whose order changed since", async () => {
+    const { google, connector, round } = setup();
+    for (const id of ["A", "B", "C"]) google.put({ id, text: `${id.toLowerCase()}1` });
+    const { next } = await round(null);
+    for (const id of ["A", "B", "C"]) google.put({ id, text: `${id.toLowerCase()}2` });
+    google.refuse.set("C", () => new Response("", { status: 500 }));
+    const one = await connector.fetchSince(next, signal());
+    expect(one.items.map((i) => (i.data as { text: string }).text)).toEqual(["a2", "b2"]);
+    google.refuse.delete("C");
+    // B moves to the end of the changes, behind C.
+    google.put({ id: "B", text: "b3" });
+    const rest = await round(one.next);
+    expect(rest.items.map((i) => (i.data as { text: string }).text)).toEqual(["c2", "b3"]);
+  });
+
   it("lists documents of the last 90 days first, then only what changed", async () => {
     const { google, round, clock, asked, sent } = setup();
     google.put({ id: "a" });

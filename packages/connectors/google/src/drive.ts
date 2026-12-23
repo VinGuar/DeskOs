@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type Clock,
   type Connector,
@@ -119,8 +120,8 @@ export class DriveConnector implements Connector {
     const files = got.files.map((file) => ({ id: file.id, file }));
     return this.#walk(
       files,
-      cursor.done,
-      (done) => ({ ...listed, list, done }),
+      cursor,
+      (handed) => ({ ...listed, list, handed }),
       next === undefined ? listed : { ...listed, list: { ...list, page: next } },
       true,
       signal,
@@ -138,19 +139,24 @@ export class DriveConnector implements Connector {
     }
     return this.#walk(
       got.changes.flatMap(entryOf),
-      cursor.done,
-      (done) => ({ ...cursor, done }),
+      cursor,
+      (handed) => ({ v: 1, t: cursor.t, ...(cursor.fresh ? { fresh: true } : {}), handed }),
       { v: 1, t },
       got.nextPageToken !== undefined,
       signal,
     );
   }
 
-  /** Hands over the entries after `done`: to the end of the page, or as many as one call may. */
+  /**
+   * Hands over the entries not handed over yet: to the end of the page, or as
+   * many as one call may. Read again, a page can be in another order, and a
+   * file edited since comes again: so what was handed over is known by file
+   * and time, not by place.
+   */
   async #walk(
     entries: readonly Entry[],
-    done: string | undefined,
-    midway: (done: string | undefined) => DriveCursor,
+    from: Pick<DriveCursor, "done" | "handed">,
+    midway: (handed: string[]) => DriveCursor,
     finished: DriveCursor,
     more: boolean,
     signal: AbortSignal,
@@ -162,19 +168,22 @@ export class DriveConnector implements Connector {
       byId.delete(id);
       byId.set(id, file);
     }
-    let last = done;
-    for (const id of after([...byId.keys()], done)) {
+    const handed = [...(from.handed ?? [])];
+    const skip = new Set(handed);
+    for (const id of after([...byId.keys()], from.done)) {
       const file = byId.get(id) ?? null;
+      const key = handedKey(id, file);
+      if (skip.has(key)) continue;
       if (file === null || isDocument(file)) {
         const gone = file === null || file.trashed;
         if (gone) this.#failures.delete(id);
         const item = gone ? goneItem(id) : await this.#read(file, work, signal);
         if (item === "stop") {
-          return { items: work.items, next: JSON.stringify(midway(last)), more: true };
+          return { items: work.items, next: JSON.stringify(midway(handed)), more: true };
         }
         work.items.push(item);
+        handed.push(key);
       }
-      last = id;
     }
     return { items: work.items, next: JSON.stringify(finished), more };
   }
@@ -227,4 +236,10 @@ function entryOf({ changeType, fileId, removed, file }: DriveChange): Entry[] {
   // What kind of file it was is not said, so every one that goes is handed over.
   if (removed) return [{ id: fileId, file: null }];
   return file === undefined ? [] : [{ id: fileId, file }];
+}
+
+/** A file as handed over: another one once it changes. Short, so a page of them fits a cursor. */
+function handedKey(id: string, file: DriveFile | null): string {
+  const state = file === null ? "removed" : `${file.trashed}/${file.modifiedTime ?? ""}`;
+  return createHash("sha256").update(`${id}\n${state}`).digest("base64url").slice(0, 8);
 }

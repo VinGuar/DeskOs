@@ -17,8 +17,16 @@ const cursorSchema = z.object({
       again: z.literal(true).optional(),
     })
     .optional(),
-  /** The last file handled of that page. */
+  /**
+   * Cursors before the 2026-12-23 review: the last file handled of that page.
+   * Read, never written: a page read again can be in another order.
+   */
   done: fileId.optional(),
+  /** What was handed over of that page, as `handedKey` gives it. */
+  handed: z
+    .array(z.string().regex(/^[\w-]{8}$/))
+    .max(200)
+    .optional(),
 });
 export type DriveCursor = z.output<typeof cursorSchema>;
 
