@@ -14,6 +14,7 @@ import type {
   WindowRef,
 } from "@deskos/core";
 import { unsupported } from "@deskos/core";
+import { MacOsAdapter } from "@deskos/os-mac";
 import { WindowsOsAdapter } from "@deskos/os-windows";
 
 /** Maps Node's platform names to DeskOS's. Anything else runs as `linux` (best effort). */
@@ -111,15 +112,30 @@ export class SystemOsAdapter implements OsAdapter {
   }
 }
 
+export interface SystemOsAdapterOptions {
+  /** Trouble with no caller to tell: a helper that stopped, a hotkey lost on restart. */
+  onError?: (err: unknown) => void;
+  /** macOS: show the Accessibility prompt when access is missing. Default true; tests say false. */
+  promptForAccess?: boolean;
+}
+
 /**
  * The adapter for the machine DeskOS runs on: the Windows adapter on
- * Windows (M3-T03); elsewhere paths only, until M3-T02 and M3-T04.
+ * Windows (M3-T03), the Mac adapter on macOS (M3-T02); on Linux paths
+ * only, until M3-T04.
  */
-export function createSystemOsAdapter(opts: { onError?: (err: unknown) => void } = {}): OsAdapter {
+export function createSystemOsAdapter(opts: SystemOsAdapterOptions = {}): OsAdapter {
   const system = new SystemOsAdapter();
-  if (system.platform !== "windows") return system;
-  return new WindowsOsAdapter({
-    configDir: system.configDir(),
-    ...(opts.onError ? { onError: opts.onError } : {}),
-  });
+  const onError = opts.onError ? { onError: opts.onError } : {};
+  if (system.platform === "windows") {
+    return new WindowsOsAdapter({ configDir: system.configDir(), ...onError });
+  }
+  if (system.platform === "mac") {
+    return new MacOsAdapter({
+      configDir: system.configDir(),
+      ...onError,
+      ...(opts.promptForAccess === undefined ? {} : { promptForAccess: opts.promptForAccess }),
+    });
+  }
+  return system;
 }

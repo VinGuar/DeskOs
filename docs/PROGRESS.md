@@ -1,13 +1,14 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 8)
 
 ## Status
-- Current milestone: M3 (T01, T03 Windows adapter, T06 Modes UI, T07 checklist done: CI run 51211260072 green on all six jobs; T05 waits on the mac and Linux adapters; T02 mac and T04 Linux next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M3 (T01, T03 Windows adapter, T06 Modes UI, T07 checklist done: CI run 51211260072 green on all six jobs; T02 mac adapter built and pushed, waiting on its first macOS CI run; T05 waits on mac and Linux; T04 Linux next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1290 passed and 4 opt-in skipped locally on Windows; Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1300 passed and 4 opt-in skipped locally on Windows before the mac adapter (which adds 95 tests that run everywhere, plus real-Mac tests that skip off a Mac); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
 - Windows desk adapter (M3-T03): monitors with work area and DPI, open apps (Start menu name, exe, packaged apps), web pages (new browser window), folders, terminals, then place them to the pixel (DPI aware, border compensated, maximize for full), reuse open windows (AC4), global hotkeys, window list for Save current layout, display-change events, toasts. One PowerShell helper per daemon, restarted on loss. Unit tests on a scripted desk on every OS (`packages/adapters/os-windows/src/*.test.ts`), the contract suite against the real adapter (`os-system`), real-helper tests on Windows, opt-in real windows (`DESKOS_DESK_TESTS=1`), and TESTING.md D1 to D11 on this machine.
+- mac desk adapter (M3-T02, built, CI pending, never run on a real Mac): the same features as Windows through an Objective-C helper built with the Command Line Tools on first use; Accessibility for moving windows (macOS's prompt once, then a failed result naming the setting); Carbon hotkeys that follow the keyboard layout; no Spaces. Decisions tested on a scripted Mac desk on every OS (`packages/adapters/os-mac/src/*.test.ts`); the real helper and the contract suite run on the macOS CI job.
 - Modes UI (M3-T06): Modes view, editor, hotkey recorder, Save current layout, results per window, palette `Mode: <name>`, a bar for hotkey and palette runs over other views: `packages/ui-core/src/shell/modes.test.tsx`, Playwright `apps/web/e2e/modes.spec.ts` on a fake two-screen desk. macOS and Linux desks say "not supported" until their adapters land.
 - UI redesign (owner's request): sidebar shell, Home as the full-page chat with an Agent switch, safe markdown (`packages/ui-core/src/shell/markdown.test.tsx`), tool steps as sentences (`steps.test.ts`), job page with status card and tabs (`jobs.test.tsx`, `job-chat.test.tsx`), sidebar and views (`render.test.tsx`, `chat.test.tsx`, `home.test.tsx`), Playwright `apps/web/e2e/*.spec.ts` 16/16. Screenshots of every view in light and dark checked by hand.
 - Home assistant (owner's request): "Make this a job" checkbox, one-click Start of a fully written job card, job chat that takes messages while the agent works, Queue form removed: `packages/core/src/chat/chat-proposals.test.ts` ("Make this a job"), `packages/core/src/jobs/job-manager.test.ts` (talk while it works), `apps/daemon/src/chat-safety.test.ts`, `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/home.test.tsx`, Playwright `apps/web/e2e/home.spec.ts`. Local: vitest 1136 passed, 2 skipped; e2e 16/16.
@@ -48,7 +49,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M3-T02 `os-mac`: research and design. See `docs/HANDOFF.md`.
+- M3-T02 `os-mac`: built and pushed; waiting for the macOS CI job to compile and run `helper.m` for the first time. See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -86,10 +87,11 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 - Windows modes: the windows a mode placed are remembered in memory only, so after a daemon restart the first run of a mode opens new web pages and terminals instead of reusing the old ones (apps and folders are still found): low. Persist the remembered windows (by process start time, not pid alone).
 - Windows modes: no virtual desktops (no documented API to create or switch them) and no DeskOS views as targets (needs one-time sign-in links): spec deviations, low.
+- mac modes: the helper is built on the owner's Mac, so the first desk action needs Apple's Command Line Tools and takes a few seconds; without the tools every desk action fails with how to install them: low (documented in RUNBOOK). Notifications show under Script Editor (osascript): low until DeskOS has an app.
 - macOS CI job sometimes gets no hosted runner and is cancelled (three runs on 2026-12-22, then green again): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M3-T02 `os-mac` (research first; CI's mac runner and the owner's mac for the final check).
+1. M3-T02 `os-mac`: read the CI run; fix `helper.m` if clang or the real-helper tests fail; flip on all six green. The owner's mac runs TESTING.md D1 to D12 for the M3 exit.
 2. M3-T04 `os-linux` best effort. With both in, M3-T05 is done.
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -99,6 +101,11 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-22 session 8 (mac adapter)
+- Did: `@deskos/os-helper` (`241ecea`): the helper protocol, client, and session the Windows adapter used inline, now shared. M3-T02, `packages/adapters/os-mac`: an Objective-C helper (`helper.m`: NSScreen, CGWindowList, the Accessibility API, NSWorkspace, Carbon hotkeys), built with clang on first use and cached by hash; the adapter's decisions (launch planning, which window, reuse, re-placing, Accessibility prompts and messages, hotkey labels in Mac terms); `createSystemOsAdapter` returns it on macOS. Research recorded in DECISIONS.md "Verified external facts" (read, not yet run on a Mac).
+- Verified by: 95 tests on a scripted Mac desk (they caught a window argument named `id`, which the protocol's request id overwrote; renamed `window`), the adapters suite (238 passed), tsc and Biome. A read-through of `helper.m` found booleans boxed as numbers (1 or 0), which the adapter's schemas would refuse; fixed with `DKBool`. Not compiled here (Windows): the macOS CI job is the first build.
+- Decisions: DECISIONS.md "mac adapter (M3-T02)", a spec deviation (no Hammerspoon or Rectangle; no Spaces), a dependency line (Apple's Command Line Tools on the owner's Mac).
 
 ### 2026-12-22 session 8 (Windows adapter)
 - Did: M3-T07 checklist written (`448e103`). M3-T03, `packages/adapters/os-windows`: a Windows PowerShell helper compiling a small C# class (Win32 calls only), a client for its JSON lines, and the adapter that decides what to start, which window is the new one, where it goes, and when to reuse one. `registerHotkey` became async and adapters can `close()`; `createSystemOsAdapter` picks the Windows adapter on Windows; the daemon closes the adapter it made.
