@@ -47,7 +47,7 @@ describe("GraphClient", () => {
   it("checks the calendar with the calendar's own address", async () => {
     const { client, sent } = setup([Response.json({ id: "c1" })]);
     expect(await client.get(endpoints.calendar(), signal())).toEqual({ id: "c1" });
-    expect(sent[0]?.url).toBe(`${GRAPH}/me/calendar?%24select=id`);
+    expect(sent[0]?.url).toBe(`${GRAPH}/me/calendar?%24select=id%2Cname%2Cowner`);
   });
 
   it("asks for another token once when Microsoft refuses one", async () => {

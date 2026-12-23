@@ -89,3 +89,82 @@ export const ATTACHMENT_FIELDS = Object.keys(attachmentSchema.shape);
 export const attachmentsSchema = z
   .object({ value: z.array(attachmentSchema) })
   .transform((page) => page.value);
+
+export const calendarSchema = z.object({
+  id: z.string().min(1),
+  name: text,
+  owner: z.object({ address: text }).nullish(),
+});
+export type GraphCalendar = z.output<typeof calendarSchema>;
+
+/**
+ * A calendar's list of changes is used only as "something is new": Microsoft
+ * does not say what it holds of a repeating event, and "removed" also means
+ * changed outside the window.
+ */
+export const eventChangesSchema = deltaPage(z.unknown());
+
+/** Written without an offset, in the zone it names. UTC unless asked otherwise. */
+const timeSchema = z.object({ dateTime: text, timeZone: text }).nullish();
+export type GraphTime = z.output<typeof timeSchema>;
+const responseSchema = z.object({ response: text }).nullish();
+
+/** An occurrence of a repeating event is an event with an id of its own. */
+export const eventSchema = z.object({
+  id,
+  /** Differs between the occurrences of a repeating event. */
+  iCalUId: text,
+  seriesMasterId: text,
+  subject: text,
+  body: z.object({ contentType: text, content: text }).nullish(),
+  location: z.object({ displayName: text }).nullish(),
+  start: timeSchema,
+  end: timeSchema,
+  isAllDay: z.boolean().nullish(),
+  /** Called off by the organizer, but still in the calendar. */
+  isCancelled: z.boolean().nullish(),
+  isOrganizer: z.boolean().nullish(),
+  organizer: personSchema,
+  attendees: z
+    .array(
+      z.object({
+        emailAddress: z.object({ name: text, address: text }).nullish(),
+        type: text,
+        status: responseSchema,
+      }),
+    )
+    .nullish(),
+  /** The owner's own answer. */
+  responseStatus: responseSchema,
+  showAs: text,
+  sensitivity: text,
+  webLink: text,
+  onlineMeeting: z.object({ joinUrl: text }).nullish(),
+  onlineMeetingUrl: text,
+  lastModifiedDateTime: text,
+});
+export type GraphEvent = z.output<typeof eventSchema>;
+export const EVENT_FIELDS = Object.keys(eventSchema.shape);
+
+const idOnly = z.object({ id });
+export interface EventPage {
+  readonly events: GraphEvent[];
+  /** Ids of events that are there but could not be read. */
+  readonly unreadable: string[];
+  /** The next page. Absent on the last one. */
+  readonly next?: string;
+}
+/** One odd event must not hold up the calendar. One without an id says nothing at all. */
+export const eventPageSchema = z
+  .object({ value: z.array(idOnly.loose()), "@odata.nextLink": graphLink.optional() })
+  .transform((page): EventPage => {
+    const events: GraphEvent[] = [];
+    const unreadable: string[] = [];
+    for (const raw of page.value) {
+      const event = eventSchema.safeParse(raw);
+      if (event.success) events.push(event.data);
+      else unreadable.push(raw.id);
+    }
+    const next = page["@odata.nextLink"];
+    return { events, unreadable, ...(next === undefined ? {} : { next }) };
+  });

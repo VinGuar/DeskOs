@@ -2,9 +2,17 @@ import { z } from "zod";
 import {
   ATTACHMENT_FIELDS,
   attachmentsSchema,
+  calendarSchema,
   type DeltaPage,
+  EVENT_FIELDS,
+  type EventPage,
+  eventChangesSchema,
+  eventPageSchema,
+  eventSchema,
   GRAPH,
   type GraphAttachment,
+  type GraphCalendar,
+  type GraphEvent,
   type GraphMessage,
   graphLink,
   MESSAGE_FIELDS,
@@ -29,6 +37,8 @@ export interface Endpoint<T> {
 
 /** Messages named on one page of a folder's changes. */
 export const MESSAGES_PER_PAGE = 50;
+/** Events on one page, with all they say. */
+export const EVENTS_PER_PAGE = 50;
 /** Changes to anything else are not reported. */
 const TRACKED = ["subject", "receivedDateTime", "isRead", "isDraft"];
 
@@ -45,6 +55,31 @@ const messages = (url: string): Endpoint<DeltaPage<{ id: string }>> => ({
   schema: messagePageSchema,
 });
 
+/** From when to when, in milliseconds. */
+export interface EventRange {
+  readonly from: number;
+  readonly to: number;
+}
+const rangeQuery = ({ from, to }: EventRange) => ({
+  startDateTime: new Date(from).toISOString(),
+  endDateTime: new Date(to).toISOString(),
+});
+const AS_TEXT = 'outlook.body-content-type="text"';
+
+const eventChanges = (url: string): Endpoint<DeltaPage<unknown>> => ({
+  url,
+  label: "/me/calendarView/delta",
+  prefer: [`odata.maxpagesize=${EVENTS_PER_PAGE}`],
+  schema: eventChangesSchema,
+});
+
+const events = (url: string): Endpoint<EventPage> => ({
+  url,
+  label: "/me/calendarView",
+  prefer: [AS_TEXT],
+  schema: eventPageSchema,
+});
+
 /** Everything DeskOS asks Microsoft Graph for. */
 export const endpoints = {
   /** A mail folder, by a well-known name such as `inbox`. */
@@ -55,12 +90,41 @@ export const endpoints = {
     schema: idSchema,
   }),
 
-  /** Whether the calendar can be read. */
-  calendar: (): Endpoint<{ id: string }> => ({
-    url: at("/me/calendar", { $select: "id" }),
+  /** The owner's main calendar. */
+  calendar: (): Endpoint<GraphCalendar> => ({
+    url: at("/me/calendar", { $select: "id,name,owner" }),
     label: "/me/calendar",
     prefer: [],
-    schema: idSchema,
+    schema: calendarSchema,
+  }),
+
+  /** The first page of that calendar's changes. Starts with everything in the range. */
+  eventChanges: (range: EventRange): Endpoint<DeltaPage<unknown>> =>
+    eventChanges(at("/me/calendarView/delta", rangeQuery(range))),
+
+  /** Goes on from a page's `next` or `delta`. Throws when the link leads anywhere but Graph. */
+  moreEventChanges: (link: string): Endpoint<DeltaPage<unknown>> =>
+    eventChanges(graphLink.parse(link)),
+
+  /** What is in that calendar in the range, repeating events as single occurrences. */
+  events: (range: EventRange): Endpoint<EventPage> =>
+    events(
+      at("/me/calendarView", {
+        ...rangeQuery(range),
+        $select: EVENT_FIELDS.join(","),
+        $top: String(EVENTS_PER_PAGE),
+      }),
+    ),
+
+  /** The next page. Throws when the link leads anywhere but Graph. */
+  moreEvents: (link: string): Endpoint<EventPage> => events(graphLink.parse(link)),
+
+  /** One event or occurrence. */
+  event: (id: string): Endpoint<GraphEvent> => ({
+    url: at(`/me/events/${encodeURIComponent(id)}`, { $select: EVENT_FIELDS.join(",") }),
+    label: "/me/events/{id}",
+    prefer: [AS_TEXT],
+    schema: eventSchema,
   }),
 
   /**
@@ -85,7 +149,7 @@ export const endpoints = {
   message: (id: string): Endpoint<GraphMessage> => ({
     url: at(`/me/messages/${encodeURIComponent(id)}`, { $select: MESSAGE_FIELDS.join(",") }),
     label: "/me/messages/{id}",
-    prefer: ['outlook.body-content-type="text"'],
+    prefer: [AS_TEXT],
     schema: messageSchema,
   }),
 
