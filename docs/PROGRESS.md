@@ -82,7 +82,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T07: parts 1 and 2 of 4 done. Next: part 3, the health panel (HANDOFF.md "Next, in order").
+- M4-T07: parts 1, 2, and 3a of 4 done. Next: part 3b, connecting from the Connectors view (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -125,7 +125,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T07 part 3 (HANDOFF.md).
+1. M4-T07 part 3b (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -135,6 +135,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 41
+- Did: M4-T07 part 3a (`dce53da`): the Connectors view (state, last good sync, failure and next try, items kept, "Sync now", count in the sidebar), its routes, health asked again after a complete sync, and the audit view without regular syncs. The e2e daemon now syncs a scripted GitHub.
+- Verified by: static checks clean; full run 2462 passed (37 skipped) with `connectors.test.ts` lost to the known 0xC0000409 crash, then all of `apps/daemon` alone: 260 passed, 95.6% statements, 87.9% branches; Playwright 28 passed; the view looked at in a headless screenshot. CI run 51372446900 on `dce53da`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner after 8 minutes, and the docs push after it started a new run on the same code, so check macOS there.
+- Left off at: M4-T07 part 3b, connecting from the view.
+- Decisions: DECISIONS.md "Connectors view (M4-T07, part 3a)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 40
 - Did: M4-T07 part 2 (`296524c`): the daemon syncs every connector on its own interval, at once after it is connected, and not while the kill switch is on. Disconnecting deletes what came in, a new sign-in starts over, the Outlook connectors drop the ids they hold in memory then. M4-T06 flipped: run 51366692560 on `1149ac0` was green on all jobs including macOS.
