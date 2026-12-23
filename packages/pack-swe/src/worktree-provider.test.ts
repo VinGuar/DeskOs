@@ -119,6 +119,26 @@ describe("WorktreeSandboxProvider", () => {
     expect(existsSync(path.join(repo, "only-a.txt"))).toBe(false);
   });
 
+  it("makes worktrees of one repository one after another, also when asked together", async () => {
+    const { t, repo, spec } = await setup();
+    // A filter git runs during the checkout says when each `worktree add` is at work.
+    const log = path.join(t.dir, "log").replaceAll("\\", "/");
+    const slow = `echo start >> '${log}'; sleep 0.3; echo end >> '${log}'; cat`;
+    await git(["config", "filter.slow.smudge", slow], repo);
+    writeFileSync(path.join(repo, ".gitattributes"), "readme.md filter=slow\n");
+    await git(["add", "-A"], repo);
+    await git(["commit", "-q", "-m", "attributes"], repo);
+    // A provider each: the lock has to hold across workspaces.
+    const all = await Promise.all(
+      ["job-a", "job-b", "job-c"].map((id) =>
+        new WorktreeSandboxProvider().create(spec(id), signal),
+      ),
+    );
+    expect(all).toHaveLength(3);
+    const steps = readFileSync(log, "utf8").trim().split(/\s+/);
+    expect(steps).toEqual(["start", "end", "start", "end", "start", "end"]);
+  });
+
   it("reports added, modified, deleted, renamed, and binary files", async () => {
     const { provider, spec } = await setup();
     const box = await provider.create(spec("job-diff"), signal);

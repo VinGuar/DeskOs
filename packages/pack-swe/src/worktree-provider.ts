@@ -54,6 +54,16 @@ const REMOTE_CONFIG = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30
  */
 const deliveries = new KeyedLock();
 
+/**
+ * One look at, or change to, a repository's list of worktrees at a time. Git
+ * does not guard it: a call that meets a worktree another call is still
+ * making fails with "failed to read .git/worktrees/<name>/commondir" (seen
+ * on CI, 2026-12-23, with jobs started together). Taken inside `deliveries`,
+ * never around it.
+ */
+const worktrees = new KeyedLock();
+const lockKey = (repo: string) => path.resolve(repo).toLowerCase();
+
 /** Identity for DeskOS's own commit when the user has none configured. */
 const FALLBACK_IDENTITY = ["-c", "user.name=DeskOS", "-c", "user.email=deskos@localhost"];
 
@@ -142,8 +152,12 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     const name = sandboxDirName(spec.jobId);
     const branch = `${BRANCH_PREFIX}${name}`;
     const dir = path.join(spec.root, name);
-    if (existsSync(dir)) throw new Error(`sandbox folder already exists: ${dir}`);
-    await this.#run(["worktree", "add", "-b", branch, dir, base], top, signal);
+    await worktrees.run(lockKey(top), async () => {
+      // It may have been stopped while it waited.
+      signal.throwIfAborted();
+      if (existsSync(dir)) throw new Error(`sandbox folder already exists: ${dir}`);
+      await this.#run(["worktree", "add", "-b", branch, dir, base], top, signal);
+    });
     return Object.freeze({
       provider: "git-worktree",
       path: dir,
@@ -254,9 +268,7 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     if (opts.mode === PUSH_MODE) return this.#push(sandbox, opts.params, opts);
     if (opts.mode !== MERGE_MODE) throw new Error(`unknown delivery mode: ${opts.mode}`);
     const repo = meta(sandbox, "repo");
-    return deliveries.run(path.resolve(repo).toLowerCase(), () =>
-      this.#merge(sandbox, opts.params),
-    );
+    return deliveries.run(lockKey(repo), () => this.#merge(sandbox, opts.params));
   }
 
   /** Refuses unless the sandbox holds exactly the approved commit and nothing else. */
@@ -403,7 +415,9 @@ export class WorktreeSandboxProvider implements SandboxProvider {
 
   /** The worktree that has `branch` checked out, if any. */
   async #worktreeOf(repo: string, branch: string): Promise<string | null> {
-    const out = await this.#run(["worktree", "list", "--porcelain"], repo);
+    const out = await worktrees.run(lockKey(repo), () =>
+      this.#run(["worktree", "list", "--porcelain"], repo),
+    );
     for (const block of out.split(/\r?\n\r?\n/)) {
       const lines = block.split(/\r?\n/);
       const wt = lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length);
@@ -443,10 +457,12 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     if (!branch.startsWith(BRANCH_PREFIX)) {
       throw new Error(`refusing to delete a branch DeskOS did not create: ${branch}`);
     }
-    if (existsSync(sandbox.path)) {
-      await this.#run(["worktree", "remove", "--force", sandbox.path], repo);
-    }
-    await this.#run(["worktree", "prune"], repo);
+    await worktrees.run(lockKey(repo), async () => {
+      if (existsSync(sandbox.path)) {
+        await this.#run(["worktree", "remove", "--force", sandbox.path], repo);
+      }
+      await this.#run(["worktree", "prune"], repo);
+    });
     const exists = await this.#exec(
       ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
       repo,
