@@ -1,13 +1,14 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 39)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 40)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2442 tests pass and 37 are skipped locally on Windows (overnight pass 39; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 35). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2458 tests pass and 37 are skipped locally on Windows (overnight pass 40; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 40). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Sync engine in core (M4-T07 part 1): `packages/core/src/connectors/connector-sync.test.ts`, on the fake connector. The daemon does not run it yet, and it has not met a real connector.
+- Connectors synced on a schedule by the daemon (M4-T07 part 2): `apps/daemon/src/sync-schedule.test.ts`, on the fake connector. No real service was synced yet, and nothing in the UI shows it.
+- Sync engine in core (M4-T07 part 1): `packages/core/src/connectors/connector-sync.test.ts`, on the fake connector.
 - Jobs started together on one repository no longer fail now and then: `packages/pack-swe/src/worktree-provider.test.ts` ("one after another").
 - Outlook replies, shown to the owner and sent through the gate (M4-T06 part 6): `packages/connectors/msgraph/src/reply.test.ts`, on a scripted mailbox. Off by default. Not tried with an account.
 - Gmail replies, shown to the owner and sent through the gate (M4-T06 part 5): `packages/connectors/google/src/reply.test.ts`, on a scripted mailbox. Off by default. Not tried with an account.
@@ -81,7 +82,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T07: part 1 of 4 done. Next: part 2, the daemon runs the engine (HANDOFF.md "Next, in order"). M4-T06 waits only for a green macOS job.
+- M4-T07: parts 1 and 2 of 4 done. Next: part 3, the health panel (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -124,7 +125,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T07 part 2 (HANDOFF.md).
+1. M4-T07 part 3 (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -134,6 +135,13 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 40
+- Did: M4-T07 part 2 (`296524c`): the daemon syncs every connector on its own interval, at once after it is connected, and not while the kill switch is on. Disconnecting deletes what came in, a new sign-in starts over, the Outlook connectors drop the ids they hold in memory then. M4-T06 flipped: run 51366692560 on `1149ac0` was green on all jobs including macOS.
+- Verified by: static checks clean; `pnpm test:coverage` 2458 passed (37 skipped), floors met; Playwright 25 passed. CI run 51369242259 on `296524c`: green on all six jobs including macOS.
+- Odd: `connectors.test.ts` lost its worker once to the known 0xC0000409 crash, passed alone and in the full run.
+- Left off at: M4-T07 part 3, the health panel.
+- Decisions: DECISIONS.md "Syncs on a schedule (M4-T07, part 2)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 39
 - Did: M4-T07 part 1 (`6aa4878`): the sync engine and the store for synced items, in core. Fixed a real bug a red CI run showed (`0a5403d`): jobs started together on one repository could fail, because git does not guard `worktree add` against itself. `2537a55` makes one new test behave the same on Linux (run 51361433569 failed on it).
