@@ -500,6 +500,7 @@
 - 2026-10-07: Node floor 22, not 20 (see above).
 - 2026-10-07: Boundary check stricter than "word-boundary grep" (see above).
 - 2026-10-07: SPEC has two sections numbered 4.7 (Operational storage, Config). Docs refer to Config as "4.7 Config" to avoid ambiguity. No behavior change.
+- 2026-12-22: GitHub over REST, not MCP (SPEC 4.2 prefers MCP where reliable): the sync needs etags, page links, and exact error statuses. MCP servers come in through the bridge connector (M4-T05). See "GitHub client (M4-T01, part 1)".
 
 ## Dependencies (name, why, alternatives considered)
 - `typescript` (dev): SPEC language. Alternative: none.

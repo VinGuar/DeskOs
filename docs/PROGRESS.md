@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-22 by the overnight loop, pass 1)
+# Progress (last updated: 2026-12-22 by the overnight loop, pass 2)
 
 ## Status
-- Current milestone: M4 (starting with T01, the GitHub connector). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector: part 1 of 3 done). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1494 passed and 10 skipped locally on Windows (`pnpm check`, session 8, with the mac adapter's 95 and the Linux adapter's 98 tests; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1520 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 2, clean on the first run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- GitHub client (M4-T01 part 1): `packages/connectors/github/src/*.test.ts`: headers, etags, page links, redirects and links to other origins refused, every failure kind, rate limit waits on a fake clock, size cap, abort, no token or response text in errors, one test over real HTTP on this machine; schemas on hand-written fixtures. Not connected to the daemon, not tried with a token.
 - Windows desk adapter (M3-T03): monitors with work area and DPI, open apps (Start menu name, exe, packaged apps), web pages (new browser window), folders, terminals, then place them to the pixel (DPI aware, border compensated, maximize for full), reuse open windows (AC4), global hotkeys, window list for Save current layout, display-change events, toasts. One PowerShell helper per daemon, restarted on loss. Unit tests on a scripted desk on every OS (`packages/adapters/os-windows/src/*.test.ts`), the contract suite against the real adapter (`os-system`), real-helper tests on Windows, opt-in real windows (`DESKOS_DESK_TESTS=1`), and TESTING.md D1 to D11 on this machine.
 - mac desk adapter (M3-T02, built, CI pending, never run on a real Mac): the same features as Windows through an Objective-C helper built with the Command Line Tools on first use; Accessibility for moving windows (macOS's prompt once, then a failed result naming the setting); Carbon hotkeys that follow the keyboard layout; no Spaces. Decisions tested on a scripted Mac desk on every OS (`packages/adapters/os-mac/src/*.test.ts`); the real helper and the contract suite run on the macOS CI job.
 - Linux desk adapter (M3-T04, wired into `createSystemOsAdapter`; run against a real X server only in CI, on a bare Xvfb display with no window manager, never on a Linux desktop): X11 through a python3 helper (`helper.py`, Xlib and XRandR through ctypes): RandR monitors with per-monitor work areas, EWMH windows, placing with frame and shadow compensation, maximize for full, virtual desktops, `XGrabKey` hotkeys; apps from desktop entries, folders and pages from the mimeapps.list defaults, 15 known terminals; Wayland and no session answer "not supported" per capability. Tested on a scripted desk on every OS (`packages/adapters/os-linux/src/*.test.ts`), and on ubuntu CI against Xvfb (`real-desk.test.ts`: the real helper, a mode run twice, hotkeys with a real XTest key press, and the contract suite).
@@ -50,7 +51,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- Nothing half done. M4-T01 is next, split into parts (HANDOFF.md "Next, in order").
+- M4-T01: part 1 (client) is in; part 2 (the connector itself) and part 3 (config and token) are left (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -90,10 +91,11 @@
 - Windows modes: no virtual desktops (no documented API to create or switch them) and no DeskOS views as targets (needs one-time sign-in links): spec deviations, low.
 - mac modes: the helper is built on the owner's Mac, so the first desk action needs Apple's Command Line Tools and takes a few seconds; without the tools every desk action fails with how to install them: low (documented in RUNBOOK). Notifications show under Script Editor (osascript): low until DeskOS has an app.
 - Linux: `helper.py` has not run against an X server yet: medium until the Xvfb test and a run on a real desktop. On Wayland DeskOS cannot arrange windows or hold hotkeys (compositors allow no app to): by design, documented. X11 has no per-screen scale; every screen reports `Xft.dpi` / 96: low.
+- GitHub: check runs are closed to fine-grained tokens, so results a third-party app reports only as check runs will not show (Actions runs and commit statuses do): low. A GitHub App login would fix it.
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T01 GitHub connector, part 1: package and read-only client on fixtures (HANDOFF.md).
+1. M4-T01 GitHub connector, part 2: `GitHubConnector` with `health` and `fetchSince` (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -103,6 +105,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-22 overnight loop, pass 2
+- Did: M4-T01 part 1 (`e261d6b`): `packages/connectors/github`, a GET-only REST client and typed endpoints for PRs, reviews, issues, commits, workflow runs, statuses, deployments. `packages/connectors/*` added to the workspace and to the vitest and coverage globs.
+- Verified by: `pnpm check` clean on the first run (1520 passed, 36 skipped). Every schema also parsed live answers for the public repository `cli/cli`, without a token. run 51246651708 on `e261d6b`: macOS (first green there with the diff fix), Windows, e2e, gitleaks, audit green; ubuntu failed on one Linux desk test, `real-desk.test.ts` "with openbox > lists, places, focuses, and closes a window": the test window printed nothing within 10 s. Not touched by that commit and green in earlier runs. Likely cause, not proven: openbox announces itself before it can map windows. The wait is now 30 s and a repeat reports the exit code and stderr of the window process. `pnpm test:e2e` not run locally (no UI or route change).
+- Left off at: M4-T01 part 2.
+- Decisions: DECISIONS.md "GitHub client (M4-T01, part 1)" and "Verified external facts". No new outside dependencies.
 
 ### 2026-12-22 overnight loop, pass 1
 - Did: finished the interrupted CI guard for the mac helper (`a7329c5`). Found why Windows CI failed twice at `job-routes.test.ts:172`: the diff was refused for a moment after a job reached review. Fixed in `JobManager.diff` with a deterministic test (`ac8aa22`). Flipped M3-T02, M3-T04, M3-T05.

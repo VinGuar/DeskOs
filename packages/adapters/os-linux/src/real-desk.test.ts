@@ -111,7 +111,14 @@ function xSuite(name: string, withWm: boolean): void {
         stdio: ["pipe", "pipe", "pipe"],
       });
       children.push(child);
-      const line = await readLine(child.stdout as NodeJS.ReadableStream, 10_000);
+      let stderr = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      // openbox announces itself before it can map windows, so on a busy machine the first one waits.
+      const line = await readLine(child.stdout as NodeJS.ReadableStream, 30_000).catch((err) => {
+        throw new Error(`${err} exit code ${child.exitCode}, stderr ${JSON.stringify(stderr)}`);
+      });
       const id = (JSON.parse(line) as { window: number }).window;
       // A window manager takes a moment to list a new window.
       await settle(
