@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-22 by the overnight loop, pass 2)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 3)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector: part 1 of 3 done). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector: parts 1 and 2 of 3 done). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1520 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 2, clean on the first run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1537 passed and 36 skipped locally on Windows (`pnpm check`, overnight pass 3, clean on the first run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- GitHub sync (M4-T01 part 2): `packages/connectors/github/src/connector.test.ts`, on a scripted repository: every kind of item once and a quiet repository gives nothing, items that change between pages are not lost, many issues in one second, late pushes, unfinished runs and deployments asked again, first sync limits, refused listings skipped and caught up later, token, rate limit, and 5xx failures resumed, unreadable cursors, cursor size at the most repositories. Not connected to the daemon, not tried with a token.
 - GitHub client (M4-T01 part 1): `packages/connectors/github/src/*.test.ts`: headers, etags, page links, redirects and links to other origins refused, every failure kind, rate limit waits on a fake clock, size cap, abort, no token or response text in errors, one test over real HTTP on this machine; schemas on hand-written fixtures. Not connected to the daemon, not tried with a token.
 - Windows desk adapter (M3-T03): monitors with work area and DPI, open apps (Start menu name, exe, packaged apps), web pages (new browser window), folders, terminals, then place them to the pixel (DPI aware, border compensated, maximize for full), reuse open windows (AC4), global hotkeys, window list for Save current layout, display-change events, toasts. One PowerShell helper per daemon, restarted on loss. Unit tests on a scripted desk on every OS (`packages/adapters/os-windows/src/*.test.ts`), the contract suite against the real adapter (`os-system`), real-helper tests on Windows, opt-in real windows (`DESKOS_DESK_TESTS=1`), and TESTING.md D1 to D11 on this machine.
 - mac desk adapter (M3-T02, built, CI pending, never run on a real Mac): the same features as Windows through an Objective-C helper built with the Command Line Tools on first use; Accessibility for moving windows (macOS's prompt once, then a failed result naming the setting); Carbon hotkeys that follow the keyboard layout; no Spaces. Decisions tested on a scripted Mac desk on every OS (`packages/adapters/os-mac/src/*.test.ts`); the real helper and the contract suite run on the macOS CI job.
@@ -105,6 +106,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 3
+- Did: M4-T01 part 2 (`593f7b8`): `GitHubConnector` with `health` and an incremental `fetchSince`.
+- Verified by: `pnpm check` clean on the first run (1537 passed, 36 skipped). Live without a token, by a throwaway script: two full rounds on `VinGuar/DeskOs`, and most of one on `vercel/ms` until the script's own request limit stopped it. CI run 51252107441 on `593f7b8`: all six jobs green, macOS included. `pnpm test:e2e` not run locally (no UI or route change).
+- Left off at: M4-T01 part 3 (config and token wiring).
+- Decisions: DECISIONS.md "GitHub sync (M4-T01, part 2)". No new dependencies.
 
 ### 2026-12-22 overnight loop, pass 2
 - Did: M4-T01 part 1 (`e261d6b`): `packages/connectors/github`, a GET-only REST client and typed endpoints for PRs, reviews, issues, commits, workflow runs, statuses, deployments. `packages/connectors/*` added to the workspace and to the vitest and coverage globs.
