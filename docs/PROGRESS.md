@@ -1,13 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 16)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 17)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, the reader for exported mail files done, its connector and paste-in left; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in left; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1887 passed and 37 skipped locally on Windows (overnight pass 16; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1907 passed and 37 skipped locally on Windows (overnight pass 17; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Reading exported mail files (M4-T02 part 5b-1): `packages/connectors/mail/src/*.test.ts` (see TESTING.md), on hand-written messages. No real export tried, and no connector uses it yet.
+- Mail from an import folder (M4-T02 parts 5b-1 and 5b-2): `packages/connectors/mail/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md), on hand-written files in real temp folders. No real export tried.
 - Documents from a local folder (M4-T02 part 5a): `packages/connectors/folder/src/connector.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md), on real temp folders. By hand: only the listing, on this repository in OneDrive. Files kept only in the cloud not tried.
 - Reading Google Docs and Slides (M4-T02 part 4): `packages/connectors/google/src/drive.test.ts` and `apps/daemon/src/sign-ins.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
 - Calendar feeds and files (M4-T02 part 2b): `packages/connectors/ics/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). By hand: a file and a public Google holiday feed through the real daemon and `connect`. No secret address, Outlook, or iCloud feed tried.
@@ -114,6 +114,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 17
+- Did: M4-T02 part 5b-2 (`e302e3d`): a read-only connector for the `.eml` and mbox files in a local folder (provider `mail-files`), with config, daemon wiring, and RUNBOOK steps. Large mailboxes are read over several calls and go on where they grew; mail marked as spam or deleted is left out. The folder listing moved to core, shared with the documents folder.
+- Verified by: `pnpm check` (1907 passed, 37 skipped) and `pnpm test:coverage` (floors met). e2e not run locally (no UI or route change). CI run 51296163897: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS cancelled because no hosted runner picked it up (annotation checked, arm64 capacity). So 5b-1 and 5b-2 are not proven on macOS yet.
+- Left off at: M4-T02 part 5b-3.
+- Decisions: DECISIONS.md "Mail from an import folder (M4-T02, part 5b-2)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 16
 - Did: M4-T02 part 5b-1 (`1d67865`): new package `packages/connectors/mail` that reads `.eml` messages and streams mbox files, items marked `manual_source`. The message shape, address reading, and HTML to text moved there from the Google connector. Part 5b split in three.
