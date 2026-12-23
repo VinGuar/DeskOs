@@ -23,6 +23,7 @@ export default defineConfig({
         "**/*.test.ts",
         "**/*.test.tsx",
         "apps/daemon/src/main.ts",
+        "apps/daemon/src/connect-main.ts",
         "apps/web/src/main.tsx",
         "packages/testkit/src/fake-claude/bin.mjs",
         // Child processes for real-process tests; they run outside the coverage hook.

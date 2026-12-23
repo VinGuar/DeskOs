@@ -9,7 +9,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "start": "node --experimental-strip-types src/main.ts",
-    "connect": "node --experimental-strip-types src/connect.ts"
+    "connect": "node --experimental-strip-types src/connect-main.ts"
   },
   "dependencies": {
     "@deskos/connector-github": "workspace:^",

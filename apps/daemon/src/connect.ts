@@ -1,13 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import type { Readable } from "node:stream";
 import { errorCode, type Keychain } from "@deskos/core";
-import { createSystemOsAdapter } from "@deskos/os-system";
 import { z } from "zod";
 import { TOKEN_ACCOUNT } from "./daemon.ts";
-import { installKeychain } from "./install.ts";
-
-const USAGE = "usage: connect <workspace id> <connector id> [--remove]";
 
 const runningSchema = z.object({
   pid: z.number().int().positive(),
@@ -74,12 +70,21 @@ async function runningPort(configDir: string): Promise<number> {
   return port;
 }
 
+/** What is used of `process.stdin`. */
+export type SecretInput = Readable & {
+  isTTY?: boolean;
+  setRawMode?: (on: boolean) => unknown;
+};
+
 /** Reads a line without showing it. From a pipe, reads everything. */
-async function readSecret(prompt: string): Promise<string> {
-  const { stdin, stderr } = process;
+export async function readSecret(
+  prompt: string,
+  stdin: SecretInput,
+  stderr: { write(text: string): unknown },
+): Promise<string> {
   stdin.setEncoding("utf8");
   let value = "";
-  if (!stdin.isTTY) {
+  if (!stdin.isTTY || !stdin.setRawMode) {
     for await (const chunk of stdin) value += chunk;
     return value.trim();
   }
@@ -103,34 +108,4 @@ async function readSecret(prompt: string): Promise<string> {
     stdin.pause();
     stderr.write("\n");
   }
-}
-
-async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
-  const { values, positionals } = parseArgs({
-    args: argv[0] === "--" ? argv.slice(1) : argv,
-    options: { remove: { type: "boolean", default: false } },
-    allowPositionals: true,
-    strict: true,
-  });
-  const [workspace, connector, extra] = positionals;
-  if (!workspace || !connector) throw new Error(USAGE);
-  // Never as an argument: those end up in the shell's history and in process lists.
-  if (extra !== undefined) throw new Error(`${USAGE}\nThe token is asked for, not passed here.`);
-  const token = values.remove ? null : await readSecret(`Token for ${connector} (not shown): `);
-  if (token === "") throw new Error("no token given");
-  const configDir = createSystemOsAdapter().configDir();
-  const keychain = installKeychain();
-  console.log(await connect({ configDir, keychain, workspace, connector, token }));
-}
-
-const entry = process.argv[1] ? path.resolve(process.argv[1]) : "";
-if (entry === path.resolve(import.meta.filename)) {
-  main().then(
-    () => process.exit(0),
-    (err: unknown) => {
-      console.error("deskos:", err instanceof Error ? err.message : err);
-      process.exit(1);
-    },
-  );
 }

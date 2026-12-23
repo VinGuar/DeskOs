@@ -1,11 +1,12 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import type { HttpFetch } from "@deskos/connector-github";
 import { definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeOsAdapter } from "@deskos/os-fake";
 import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
-import { connect } from "./connect.ts";
+import { connect, readSecret, type SecretInput } from "./connect.ts";
 import { builtInConnectors } from "./connectors.ts";
 import { Daemon } from "./daemon.ts";
 
@@ -197,6 +198,14 @@ describe("connector tokens", () => {
     expect(github.calls).toEqual([]);
   });
 
+  it("answers 409 when the stored secrets cannot be opened", async () => {
+    const { t, call } = await setup({ side: [gh] });
+    writeFileSync(path.join(t.dir, "side", ".deskos", "secrets.json"), "{}");
+    const body = JSON.stringify({ token: GOOD[0] });
+    expect((await call("PUT", "side/connectors/gh/token", body)).status).toBe(409);
+    expect((await call("DELETE", "side/connectors/gh/token")).status).toBe(409);
+  });
+
   it("refuses bad bodies without quoting them, and unknown connectors", async () => {
     const { workspace, call, errors } = await setup({ side: [gh] });
     const token = fakeToken("bad");
@@ -263,11 +272,78 @@ describe("the connect command", () => {
     );
   });
 
+  it("sends nothing when the daemon that wrote daemon.json is gone, or has no key", async () => {
+    const { configDir, keychain, github } = await setup({ side: [gh] });
+    const opts = { configDir, keychain, workspace: "side", connector: "gh", token: GOOD[0] ?? "" };
+    await expect(connect({ ...opts, keychain: new FakeKeychain() })).rejects.toThrow(
+      /no DeskOS key/,
+    );
+    const file = path.join(configDir, "daemon.json");
+    const running = JSON.parse(readFileSync(file, "utf8"));
+    // Above every system's highest pid.
+    writeFileSync(file, JSON.stringify({ ...running, pid: 2 ** 31 - 1 }));
+    await expect(connect(opts)).rejects.toThrow(/not running/);
+    expect(github.calls).toEqual([]);
+  });
+
+  it("says when the connector is turned off in config", async () => {
+    const { configDir, keychain } = await setup({ side: [{ ...gh, enabled: false }] });
+    const opts = { configDir, keychain, workspace: "side", connector: "gh" };
+    expect(await connect({ ...opts, token: GOOD[0] ?? "" })).toMatch(/turned off in config/);
+  });
+
   it("says so when DeskOS is not running", async () => {
     const { configDir, keychain, stop } = await setup({ side: [gh] });
     await stop();
     await expect(
       connect({ configDir, keychain, workspace: "side", connector: "gh", token: "x" }),
     ).rejects.toThrow(/not running/);
+  });
+});
+
+describe("the token prompt", () => {
+  /** A scripted terminal: records raw mode and everything shown. */
+  function terminal(isTTY = true) {
+    const raw: boolean[] = [];
+    const stdin: SecretInput = Object.assign(new PassThrough(), {
+      isTTY,
+      setRawMode: (on: boolean) => raw.push(on),
+    });
+    let shown = "";
+    const stderr = { write: (text: string) => (shown += text) };
+    return { stdin: stdin as SecretInput & PassThrough, stderr, raw, shown: () => shown };
+  }
+  const key = (code: number) => String.fromCharCode(code);
+
+  it("reads up to Enter, handles backspace, and shows only the prompt", async () => {
+    const t = terminal();
+    const value = readSecret("Token: ", t.stdin, t.stderr);
+    t.stdin.write(` abx${key(127)}`);
+    t.stdin.write(`cy${key(8)}${key(27)}d${key(13)}ignored`);
+    expect(await value).toBe("abcd");
+    expect(t.shown().trim()).toBe("Token:");
+    expect(t.raw).toEqual([true, false]);
+  });
+
+  it("Ctrl+C or a closed terminal cancels and leaves raw mode", async () => {
+    for (const act of [
+      (s: PassThrough) => s.write(`ab${key(3)}`),
+      (s: PassThrough) => s.end("ab"),
+    ]) {
+      const t = terminal();
+      const value = readSecret("Token: ", t.stdin, t.stderr);
+      act(t.stdin);
+      await expect(value).rejects.toThrow("cancelled");
+      expect(t.raw).toEqual([true, false]);
+    }
+  });
+
+  it("reads everything from a pipe, without a prompt", async () => {
+    const t = terminal(false);
+    t.stdin.write("ab");
+    t.stdin.end(`cd${key(10)}`);
+    expect(await readSecret("Token: ", t.stdin, t.stderr)).toBe("abcd");
+    expect(t.shown()).toBe("");
+    expect(t.raw).toEqual([]);
   });
 });
