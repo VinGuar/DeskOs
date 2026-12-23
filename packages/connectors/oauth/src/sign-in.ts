@@ -29,7 +29,7 @@ export async function signIn(opts: SignInOptions): Promise<TokenSet> {
   const { name } = client.provider;
   const state = randomToken();
   const verifier = randomToken();
-  const listener = await listenForCallback(state, clock);
+  const listener = await listenForCallback(state, clock, client.provider.redirectHost);
   const stop = giveUp(name, opts);
   try {
     const { redirectUri } = listener;

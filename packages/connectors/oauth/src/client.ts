@@ -129,7 +129,11 @@ export class OAuthClient {
       throw new OAuthFailure("unauthorized", `the ${this.provider.name} sign-in has ended`);
     }
     return this.#grant(
-      { grant_type: "refresh_token", refresh_token: tokens.refresh_token },
+      {
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        ...(this.provider.scopesOnRefresh ? { scope: tokens.scopes.join(" ") } : {}),
+      },
       tokens,
     );
   }
@@ -149,7 +153,8 @@ export class OAuthClient {
     before: { scopes: readonly string[]; refresh_token: string | null },
     signal?: AbortSignal,
   ): Promise<TokenSet> {
-    const secret = await this.#secret();
+    const { noSecret, readScopes } = this.provider;
+    const secret = noSecret === undefined ? await this.#secret() : null;
     const { status, body, retryAfter } = await this.#post(
       this.provider.tokenUrl,
       {
@@ -161,7 +166,11 @@ export class OAuthClient {
     );
     if (status !== 200) {
       // Some services want a secret even from desktop apps, and only say so like this.
-      if (secret === null && readCode(body?.error) === "invalid_request") {
+      if (
+        secret === null &&
+        noSecret === undefined &&
+        readCode(body?.error) === "invalid_request"
+      ) {
         throw new OAuthFailure(
           "error",
           `${this.provider.name} refused the request: this client id may need its client secret`,
@@ -178,7 +187,10 @@ export class OAuthClient {
         `${this.provider.name} sent a token answer DeskOS cannot read: ${names.join(", ")}`,
       );
     }
-    const { access_token, expires_in, refresh_token, scope } = parsed.data;
+    const { access_token, expires_in, scope } = parsed.data;
+    const refresh_token = parsed.data.refresh_token ?? before.refresh_token;
+    const asked = before.scopes;
+    const granted = scope === undefined ? [...asked] : scope.split(" ").filter((s) => s !== "");
     return {
       version: 1,
       provider: this.provider.id,
@@ -186,8 +198,8 @@ export class OAuthClient {
       access_token,
       expires_at:
         expires_in === undefined ? null : this.#clock.now() + Math.floor(expires_in * 1000),
-      refresh_token: refresh_token ?? before.refresh_token,
-      scopes: scope === undefined ? [...before.scopes] : scope.split(" ").filter((s) => s !== ""),
+      refresh_token,
+      scopes: readScopes?.({ granted, asked, lasting: refresh_token !== null }) ?? granted,
     };
   }
 
@@ -252,9 +264,14 @@ export class OAuthClient {
       case "invalid_client":
       case "unauthorized_client":
       case "deleted_client":
-        return new OAuthFailure("unauthorized", `${name} refused the client id or its secret`, {
-          code,
-        });
+        return new OAuthFailure(
+          "unauthorized",
+          `${name} refused the client id${this.provider.noSecret === undefined ? " or its secret" : `: ${this.provider.noSecret}`}`,
+          { code },
+        );
+      case "consent_required":
+      case "interaction_required":
+        return new OAuthFailure("unauthorized", `${name} wants you to sign in again`, { code });
       case "admin_policy_enforced":
         return new OAuthFailure("unauthorized", blockedByAdmin(name), { code });
       default:

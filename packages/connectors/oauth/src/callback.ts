@@ -21,7 +21,12 @@ const MAX_CODE = 4096;
  * without the right `state` is refused and the wait goes on: it can neither
  * hand in its own code nor cancel the owner's sign-in.
  */
-export async function listenForCallback(state: string, clock: Clock): Promise<CallbackListener> {
+export async function listenForCallback(
+  state: string,
+  clock: Clock,
+  /** What the redirect address calls this machine. It listens on 127.0.0.1 either way. */
+  name: "127.0.0.1" | "localhost" = "127.0.0.1",
+): Promise<CallbackListener> {
   let settle: (result: CallbackResult) => void = () => {};
   const result = new Promise<CallbackResult>((resolve) => {
     settle = resolve;
@@ -60,7 +65,7 @@ export async function listenForCallback(state: string, clock: Clock): Promise<Ca
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
-  host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  host = `${name}:${(server.address() as AddressInfo).port}`;
   return {
     redirectUri: `http://${host}`,
     result,
