@@ -555,6 +555,23 @@
 - Limits: 1,000,000 steps of repetition per file, then the file is refused; the first 5000 occurrences, with the rest counted (`leftOut`); 200 zones; more than 100 attendees are left out, with `attendeesOmitted`. The size of the file is for the connector to limit (8 MB of single events read in 0.25 s here).
 - Known gaps: durations count days as 24 hours, so an event with `DURATION:P1D` over a clock change ends an hour off. Tested with hand-written files only, not with a real export yet.
 
+## 2026-12-23: Calendar feed and file connector (M4-T02, part 2b-2a)
+- Part 2b-2 is split: 2b-2a is the connector (`IcsConnector`, provider `ics`, kind `calendar`) with its two sources, 2b-2b the config, the daemon wiring, and the `connect` command.
+- Decision: the whole calendar is read each time and compared with a snapshot of what was handed over: id, fingerprint, start, and end of each event, never its contents. The snapshot does not fit in a cursor (4096 characters), so it is a file in a folder of the connector's own (`stateDir`), named by a hash of its contents, and the cursor holds that name. The last one and the one before are kept. So a caller that lost an answer, or never saved the cursor, gets the same changes again. Alternative: one "latest" file; rejected, a crash between our write and the caller's would lose changes for good.
+- A lost or damaged snapshot, or an unreadable cursor, starts over: every event is handed over again. Deletions from before that are not noticed.
+- A call hands over at most 500 changes, and its snapshot holds only those, so the next call finds the rest by comparing again. No paging state. The calendar that was read is reused for up to 5 minutes while `more` is true.
+- Window as for Google: 30 days back, 180 ahead, moving with every read.
+- Deleted means missing, except: what ended before the window (plus a day, for time zones) is forgotten quietly; what lies beyond the cut when there are over 5000 occurrences, in the last day of the window, or belongs to an event that could not be read or repeated (`doubtful` from `readIcs`, by UID) stays remembered and is judged at a later read. A calendar that is damaged as a whole changes nothing. An intact calendar with no events does count as everything deleted.
+- `updated` is not part of the fingerprint: some services write the time of the download there.
+- Items: `source_id` is `event:<hash of the id>`, always hashed because UIDs can be long or hold an email address, and the audit log keeps source ids. A deleted event carries `id`, `status: "cancelled"`, and the calendar. `calendar.id` is the connector's id. A changed address or file in the same connector shows as old events deleted, new ones added.
+- Feed: GET, https only (`webcal:` means https), at most 5 redirects by hand, 20 MB, no cookies or credentials. Refused before connecting: any host with an address on this machine or a private network, also after a redirect. DNS could change between check and connection, but the server must then still present a valid certificate for the name before a request is sent. Consequence: a calendar server on the home network does not work as a feed; revisit if the owner has one.
+- 198.18.0.0/15 is not refused: some VPN and proxy apps answer every name with it.
+- Messages never hold the address, any part of it, or the server's text. A 401 or no stored address is `unauthorized`; 403, 404, and 410 are `error` with a hint that the address may have been replaced.
+- `health` reads the whole calendar and is `degraded`, with counts, for unreadable or unfollowed events, left out ones, and unknown time zones. Names from the file are not in the message.
+- `readIcs` now cuts texts (description 20,000 characters, others 1000) and hashes UIDs over 255: each occurrence repeats them, so one long text could count 5000 times.
+- Not done: conditional requests (ETag), which would save downloads. For the sync engine (M4-T07) if polling turns out heavy.
+- No new outside dependencies (`zod` is now used in this package too).
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

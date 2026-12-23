@@ -10,6 +10,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@deskos/core": "workspace:*"
+    "@deskos/core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@deskos/testkit": "workspace:*"
   }
 }

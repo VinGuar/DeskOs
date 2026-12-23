@@ -46,6 +46,7 @@ describe("readIcs", () => {
       unrepeated: 0,
       leftOut: 0,
       unknownZones: [],
+      doubtful: new Set(),
       events: [
         {
           id: "a@example.com",

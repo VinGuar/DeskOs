@@ -78,10 +78,22 @@ export interface IcsCalendar {
   leftOut: number;
   /** Zones the file does not explain, ten at most. Their times were read in the calendar's own. */
   unknownZones: string[];
+  /**
+   * UIDs of the events behind `unreadable` and `unrepeated`: what is missing of
+   * them may still exist. An empty one stands for an event without a UID.
+   */
+  doubtful: Set<string>;
 }
 
 const MAX_OCCURRENCES = 5000;
 const MAX_ATTENDEES = 100;
+/** Every occurrence of an event carries its texts, so a long one counts up to 5000 times. */
+const MAX_TEXT = 20_000;
+const MAX_SHORT_TEXT = 1000;
+const MAX_LINK = 4000;
+const MAX_UID = 255;
+/** Starts the UIDs made here. */
+export const MADE_UP = "deskos-";
 /** Days looked at for all repeating events of a file together. A second or so. */
 const MAX_STEPS = 1_000_000;
 
@@ -97,6 +109,7 @@ export function readIcs(bytes: Uint8Array, window: IcsWindow): IcsCalendar {
     unrepeated: 0,
     leftOut: 0,
     unknownZones: [],
+    doubtful: new Set(),
   };
   const found: Occurrence[] = [];
   const unknown = new Set<string>();
@@ -160,6 +173,7 @@ function seriesOf(
     const entry = readEntry(component, zones, floating);
     if (!entry) {
       result.unreadable++;
+      result.doubtful.add(uidOf(component) ?? "");
       continue;
     }
     let one = series.get(entry.uid);
@@ -208,7 +222,7 @@ function readEntry(component: Component, zones: Zones, floating: Zone): Entry | 
   const recurrence = first(component, "RECURRENCE-ID");
   const original = recurrence && parseMoment(recurrence.value);
   if (recurrence && !original) return null;
-  const uid = first(component, "UID")?.value.trim() || madeUpUid(component);
+  const uid = uidOf(component) ?? madeUpUid(component);
   return {
     component,
     uid,
@@ -224,10 +238,20 @@ function readEntry(component: Component, zones: Zones, floating: Zone): Entry | 
 const zoneOf = (property: Property, moment: Moment, zones: Zones, floating: Zone): Zone =>
   moment.kind === "date" || moment.utc ? UTC : zones.of(property, floating);
 
+/** Undefined when the event has none. */
+function uidOf(component: Component): string | undefined {
+  const uid = first(component, "UID")?.value.trim() ?? "";
+  if (uid === "") return undefined;
+  return uid.length <= MAX_UID ? uid : MADE_UP + digest(uid);
+}
+
+const digest = (value: string): string =>
+  createHash("sha256").update(value).digest("hex").slice(0, 32);
+
 /** Required by the standard, and still missing in some files. */
 const madeUpUid = (component: Component): string => {
   const parts = ["DTSTART", "SUMMARY", "LOCATION"].map((name) => first(component, name)?.value);
-  return `deskos-${createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32)}`;
+  return MADE_UP + digest(JSON.stringify(parts));
 };
 
 /** Names one occurrence: its day, or its moment in UTC, as in Google's ids. */
@@ -268,7 +292,10 @@ function* occurrences(
   }
   const rule = ruleText === undefined ? null : parseRule(ruleText);
   const until = rule ? untilOf(rule, main) : undefined;
-  if (ruleText !== undefined && (!rule || until === null)) result.unrepeated++;
+  if (ruleText !== undefined && (!rule || until === null)) {
+    result.unrepeated++;
+    result.doubtful.add(main.uid);
+  }
   const walls = new Set([start.wall]);
   if (rule && until !== null) {
     // Two days wider than the window, so that no zone can matter. What repeats
@@ -388,13 +415,18 @@ function withOffset(instant: number, zone: Zone): string {
 }
 
 function text(component: Component, name: string): string | undefined {
-  const value = unescapeText(first(component, name)?.value ?? "").trim();
+  const limit = name === "DESCRIPTION" ? MAX_TEXT : MAX_SHORT_TEXT;
+  const value = unescapeText(cut(first(component, name)?.value ?? "", limit)).trim();
   return value === "" ? undefined : value;
 }
 
+/** Leaves no half character or escape at the end. */
+const cut = (value: string, limit: number): string =>
+  value.length <= limit ? value : value.slice(0, limit).replace(/[\uD800-\uDBFF\\]$/, "");
+
 function person(property: Property): IcsPerson {
-  const [, email] = /^mailto:(.+)$/i.exec(property.value.trim()) ?? [];
-  const name = property.params.get("CN")?.trim();
+  const [, email] = /^mailto:(.{1,320})$/i.exec(property.value.trim()) ?? [];
+  const name = cut(property.params.get("CN")?.trim() ?? "", MAX_SHORT_TEXT);
   return { ...(email && { email }), ...(name && { displayName: name }) };
 }
 
@@ -417,5 +449,7 @@ function attendee(property: Property): IcsPerson & { responseStatus?: string; re
 
 function webLink(property: Property | undefined): string | undefined {
   const value = property?.value.trim();
-  return value && /^https?:\/\//i.test(value) && URL.canParse(value) ? value : undefined;
+  return value && value.length <= MAX_LINK && /^https?:\/\//i.test(value) && URL.canParse(value)
+    ? value
+    : undefined;
 }
