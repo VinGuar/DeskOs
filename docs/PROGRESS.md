@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 40)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 42)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2458 tests pass and 37 are skipped locally on Windows (overnight pass 40; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (25, pass 40). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2480 tests pass and 37 are skipped locally on Windows (overnight pass 42, one file rerun alone; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (28, pass 42). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Connecting and disconnecting GitHub, Slack, and calendar addresses in the Connectors view (M4-T07 part 3b-1): `packages/ui-core/src/shell/connectors.test.tsx`, `apps/web/e2e/connectors.spec.ts`, on a scripted GitHub. Not tried with a real token.
 - Connectors synced on a schedule by the daemon (M4-T07 part 2): `apps/daemon/src/sync-schedule.test.ts`, on the fake connector. No real service was synced yet, and nothing in the UI shows it.
 - Sync engine in core (M4-T07 part 1): `packages/core/src/connectors/connector-sync.test.ts`, on the fake connector.
 - Jobs started together on one repository no longer fail now and then: `packages/pack-swe/src/worktree-provider.test.ts` ("one after another").
@@ -82,7 +83,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T07: parts 1, 2, and 3a of 4 done. Next: part 3b, connecting from the Connectors view (HANDOFF.md "Next, in order").
+- M4-T07: parts 1, 2, 3a, and 3b-1 done. Next: part 3b-2, the sign-in button and server values in the Connectors view (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -125,7 +126,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T07 part 3b (HANDOFF.md).
+1. M4-T07 part 3b-2 (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -135,6 +136,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 42
+- Did: M4-T07 part 3b-1 (`77b06b6`): a token or a secret address is pasted, replaced, and removed in the Connectors view; `has_secret` in `GET connectors`; a good check overrules an older refusal.
+- Verified by: static checks clean; `pnpm test:coverage` 2467 passed (37 skipped) with oauth's `microsoft.test.ts` lost to the known 0xC0000409 crash, then the oauth package alone (55 passed) and `apps/daemon` alone (260 passed, 95.6% statements, 87.8% branches); Playwright 28 passed; looked at in headless screenshots. CI run 51375748797 on `77b06b6`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner, and the docs push after it started a new run on the same code, so check macOS there.
+- Left off at: M4-T07 part 3b-2, the browser sign-in and server values in the view.
+- Decisions: DECISIONS.md "Connecting from the Connectors view (M4-T07, part 3b-1)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 41
 - Did: M4-T07 part 3a (`dce53da`): the Connectors view (state, last good sync, failure and next try, items kept, "Sync now", count in the sidebar), its routes, health asked again after a complete sync, and the audit view without regular syncs. The e2e daemon now syncs a scripted GitHub.
