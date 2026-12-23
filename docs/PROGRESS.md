@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 14)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 15)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, the docs and mail fallbacks left; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, the mail fallback left; not tried against Google). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1835 passed and 36 skipped locally on Windows (overnight pass 14; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1859 passed and 37 skipped locally on Windows (overnight pass 15; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Documents from a local folder (M4-T02 part 5a): `packages/connectors/folder/src/connector.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md), on real temp folders. By hand: only the listing, on this repository in OneDrive. Files kept only in the cloud not tried.
 - Reading Google Docs and Slides (M4-T02 part 4): `packages/connectors/google/src/drive.test.ts` and `apps/daemon/src/sign-ins.test.ts` (see TESTING.md). Against a scripted Google, not the real one.
 - Calendar feeds and files (M4-T02 part 2b): `packages/connectors/ics/src/*.test.ts` and `apps/daemon/src/connectors.test.ts` (see TESTING.md). By hand: a file and a public Google holiday feed through the real daemon and `connect`. No secret address, Outlook, or iCloud feed tried.
 - Reading Google Calendar events (M4-T02 part 2a): `packages/connectors/google/src/calendar.test.ts` (see TESTING.md). Against scripted calendars, not the real Google.
@@ -112,6 +113,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 15
+- Did: M4-T02 part 5a (`e4468c7`): a read-only connector for the Markdown and text files in a local folder, with config, daemon wiring, and RUNBOOK steps. `SnapshotStore` and the text cleaning moved to core, shared with the calendar file, Gmail, and Google Docs connectors.
+- Verified by: every part of `pnpm check`, with `pnpm test:coverage` for the tests (1859 passed, 37 skipped, floors met). e2e not run locally (no UI or route change). CI run 51288081479 on `e4468c7`: green on all six jobs including macOS, which also covers part 4b (`1eb2bc2`).
+- Left off at: M4-T02 part 5b.
+- Decisions: DECISIONS.md "Documents from a local folder (M4-T02, part 5a)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 14
 - Did: M4-T02 part 4b (`1eb2bc2`): Google Docs can be turned on from the config (`kind: "docs"`), with its own sign-in and only `drive.readonly`. RUNBOOK "Google Docs". Found that the docs and email fallbacks SPEC section 8 requires were not tracked; added them as part 5.
