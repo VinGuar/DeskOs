@@ -468,7 +468,8 @@
 - Hotkeys: `XGrabKey` on the root for the keysym's key on this keyboard, with and without Caps Lock and Num Lock. BadAccess means another program holds it. Detectable auto-repeat plus a held-key check make one press one hotkey. A Linux label says Super, not Meta.
 - Notifications: `notify-send --app-name=DeskOS` (libnotify); a failed result says to install it when it is missing.
 - Which window, reuse (F2 AC4), one mode at a time, helper restarts: as on Windows and mac. Not in v1: window control on Wayland (above), DeskOS views as mode targets.
-- Status: built and tested on a scripted desk; `helper.py` has not run against an X server yet, and `createSystemOsAdapter` does not return the adapter yet. Next: an Xvfb test on ubuntu CI, then wiring and the contract suite (HANDOFF.md).
+- Status: built and tested on a scripted desk; `createSystemOsAdapter` returns it on Linux (session 9).
+- Real X server in CI (session 9): `src/real-desk.test.ts` starts a private Xvfb display (`-displayfd`, so it never clashes with a running desk) with no window manager, opens windows with `src/helper/window.fixture.py` (ctypes, like the helper), and checks monitors, the bare window list, `XMoveResizeWindow` placing, focus, `WM_DELETE_WINDOW` closing, a mode that starts an app and moves the same window on its second run, hotkey grabs (BadAccess from a second client), and a real key press through XTest. The shared contract suite runs against the same display. Missing Xvfb, python3, or libX11 skips it, except where `DESKOS_REQUIRE_X=1`, which the ubuntu CI job sets so a skip cannot pass for green. The ubuntu check job installs `xvfb libxtst6 libxrandr2` with apt for this. Alternative: running it in Docker locally first (no CI cost per try, but a slow start on this Windows machine and nothing CI would not check anyway). Not covered: a window manager (EWMH paths); an apt-installed openbox would add that later.
 
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
@@ -506,7 +507,7 @@
 
 - Apple's Command Line Tools (on the owner's Mac, not an npm package): clang and the macOS SDK build the mac adapter's helper on first use (M3-T02). Installed with `xcode-select --install`; Xcode works too. Nothing else is installed.
 
-- python3 (3.6 or newer, standard library only) with libX11 and libXrandr (on the owner's Linux machine, not npm packages): the Linux adapter's helper (M3-T04). Both come with common desktop installs. `notify-send` (libnotify) for notifications, optional. The package's `zod` is the repo's existing version.
+- python3 (3.6 or newer, standard library only) with libX11 and libXrandr (on the owner's Linux machine, not npm packages): the Linux adapter's helper (M3-T04). Both come with common desktop installs. `notify-send` (libnotify) for notifications, optional. The package's `zod` is the repo's existing version. CI only: `xvfb`, `libxtst6`, `libxrandr2` from Ubuntu's apt on the ubuntu check job, for the Xvfb desk test. `@deskos/os-contract` (workspace) is a dev dependency of os-linux, and `@deskos/os-linux` a dependency of os-system.
 
 - `fast-check` (core and os-windows dev, ^5.0.1, MIT, one dependency `pure-rand`, Node >= 22.12): property tests for the layout resolver (SPEC F2 tests, M3-T01). Alternatives: a hand-written seeded generator in testkit (no shrinking, so failures are hard to read); `jsverify` (unmaintained).
 

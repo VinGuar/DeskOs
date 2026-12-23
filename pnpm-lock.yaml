@@ -164,6 +164,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@deskos/os-contract':
+        specifier: workspace:*
+        version: link:../os-contract
       '@deskos/testkit':
         specifier: workspace:*
         version: link:../../testkit
@@ -189,6 +192,9 @@ importers:
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
+      '@deskos/os-linux':
+        specifier: workspace:*
+        version: link:../os-linux
       '@deskos/os-mac':
         specifier: workspace:*
         version: link:../os-mac

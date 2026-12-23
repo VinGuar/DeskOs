@@ -1,10 +1,11 @@
 import { osAdapterContract } from "@deskos/os-contract";
 import { createSystemOsAdapter } from "./system-os-adapter.ts";
 
-// The adapter for the OS the tests run on: on Windows and macOS the real
-// one, which starts its helper (safe: the contract opens and moves nothing,
-// and never shows macOS's Accessibility prompt). Linux (M3-T04) passes the
-// same suite here when it lands.
+// The adapter for the OS the tests run on, which starts its helper (safe:
+// the contract opens and moves nothing, and never shows macOS's
+// Accessibility prompt). On Linux it is whatever session the tests run in:
+// CI has none, so every capability answers "not supported". The Linux
+// adapter on a real X server runs the suite in os-linux's real-desk.test.ts.
 const onMac = process.platform === "darwin";
 
 osAdapterContract("system, this machine", () => createSystemOsAdapter({ promptForAccess: false }), {

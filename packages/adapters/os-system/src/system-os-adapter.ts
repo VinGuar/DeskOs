@@ -14,6 +14,7 @@ import type {
   WindowRef,
 } from "@deskos/core";
 import { unsupported } from "@deskos/core";
+import { LinuxOsAdapter } from "@deskos/os-linux";
 import { MacOsAdapter } from "@deskos/os-mac";
 import { WindowsOsAdapter } from "@deskos/os-windows";
 
@@ -121,8 +122,9 @@ export interface SystemOsAdapterOptions {
 
 /**
  * The adapter for the machine DeskOS runs on: the Windows adapter on
- * Windows (M3-T03), the Mac adapter on macOS (M3-T02); on Linux paths
- * only, until M3-T04.
+ * Windows (M3-T03), the Mac adapter on macOS (M3-T02), the Linux adapter
+ * elsewhere (M3-T04; X11 only, it answers "not supported" on Wayland and
+ * without a graphical session).
  */
 export function createSystemOsAdapter(opts: SystemOsAdapterOptions = {}): OsAdapter {
   const system = new SystemOsAdapter();
@@ -137,5 +139,5 @@ export function createSystemOsAdapter(opts: SystemOsAdapterOptions = {}): OsAdap
       ...(opts.promptForAccess === undefined ? {} : { promptForAccess: opts.promptForAccess }),
     });
   }
-  return system;
+  return new LinuxOsAdapter({ configDir: system.configDir(), ...onError });
 }
