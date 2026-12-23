@@ -325,6 +325,9 @@ importers:
 
   packages/connectors/mcp-bridge:
     dependencies:
+      '@deskos/connector-mail':
+        specifier: workspace:*
+        version: link:../mail
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core

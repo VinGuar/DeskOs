@@ -1,5 +1,5 @@
 import type { Clock, TimerHandle } from "@deskos/core";
-import { McpFailure } from "./failure.ts";
+import { McpServerEnded } from "./failure.ts";
 import type { ServerProcess } from "./process.ts";
 import { type Message, messageSchema } from "./schemas.ts";
 
@@ -22,7 +22,7 @@ export class RpcError extends Error {
 }
 
 /** No answer in time. */
-export class RpcTimeout extends McpFailure {
+export class RpcTimeout extends McpServerEnded {
   constructor(method: string) {
     super(`the MCP server did not answer in time (${method})`);
     this.name = "RpcTimeout";
@@ -43,7 +43,7 @@ export class Connection {
   #size = 0;
   #nextId = 1;
   /** Why it ended or is ending. Null while it can be used. */
-  #ended: McpFailure | null = null;
+  #ended: McpServerEnded | null = null;
   #quit = false;
   #closeTimer: TimerHandle | null = null;
   /** Set once the older protocol is in use, where servers send requests too. */
@@ -110,7 +110,7 @@ export class Connection {
   /** Ends the server: closes its input, and kills it when that is not enough. */
   close(): void {
     if (this.#ended) return;
-    this.#end(new McpFailure("the MCP server was stopped"));
+    this.#end(new McpServerEnded("the MCP server was stopped"));
     this.#process.closeInput();
     this.#closeTimer = this.#clock.setTimeout(() => this.#process.kill(), CLOSE_MS);
   }
@@ -128,7 +128,7 @@ export class Connection {
       this.#size += piece.length;
       if (this.#size > MAX_MESSAGE_BYTES) {
         this.#chunks = [];
-        this.#end(new McpFailure("the MCP server sent a far too large answer"));
+        this.#end(new McpServerEnded("the MCP server sent a far too large answer"));
         this.#process.kill();
         return;
       }
@@ -179,10 +179,10 @@ export class Connection {
   #exit(code: number | null, error?: Error): void {
     this.#closeTimer?.cancel();
     this.#quit = !this.#ended && !error;
-    this.#end(new McpFailure(exitReason(code, error)));
+    this.#end(new McpServerEnded(exitReason(code, error)));
   }
 
-  #end(why: McpFailure): void {
+  #end(why: McpServerEnded): void {
     if (this.#ended) return;
     this.#ended = why;
     for (const pending of [...this.#pending.values()]) pending.reject(why);

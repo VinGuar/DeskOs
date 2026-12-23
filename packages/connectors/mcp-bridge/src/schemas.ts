@@ -57,8 +57,18 @@ export const readResultSchema = z
   .transform((v) => v.contents);
 
 export const toolResultSchema = z.object({
-  /** Text, pictures, sound, links. Only `text` parts have `text`. */
-  content: z.array(z.object({ type: z.string(), text: z.string().optional() })).default([]),
+  /** Text, pictures, sound, links, and whole resources. */
+  content: z
+    .array(
+      z.object({
+        type: z.string(),
+        /** Of a `text` part. */
+        text: z.string().optional(),
+        /** Of a `resource` part. */
+        resource: resourceContentSchema.optional().catch(undefined),
+      }),
+    )
+    .default([]),
   structuredContent: z.unknown().optional(),
   /** The tool ran and says it failed. */
   isError: z.boolean().default(false),

@@ -14,3 +14,11 @@ export class McpFailure extends ConnectorFailure {
     this.code = code;
   }
 }
+
+/** The server is gone or stuck, so there is no use in asking it for the next thing. */
+export class McpServerEnded extends McpFailure {
+  constructor(message: string) {
+    super(message);
+    this.name = "McpServerEnded";
+  }
+}

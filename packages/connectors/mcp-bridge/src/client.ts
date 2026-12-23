@@ -87,7 +87,12 @@ export class McpClient {
     }));
   }
 
-  async get<T>(endpoint: Endpoint<T>, signal: AbortSignal): Promise<T> {
+  /** `timeoutMs`: how long the server gets for its answer, its start not counted. */
+  async get<T>(
+    endpoint: Endpoint<T>,
+    signal: AbortSignal,
+    { timeoutMs = REQUEST_MS }: { timeoutMs?: number } = {},
+  ): Promise<T> {
     const { method } = endpoint;
     if (method === "tools/call" && !this.#tools.has(String(endpoint.params.name))) {
       throw new McpFailure("this MCP tool is not on the connector's list of tools");
@@ -96,7 +101,7 @@ export class McpClient {
       const params = modern ? { ...endpoint.params, _meta: META } : endpoint.params;
       let result: unknown;
       try {
-        result = await connection.request(method, params, { timeoutMs: REQUEST_MS, signal });
+        result = await connection.request(method, params, { timeoutMs, signal });
       } catch (err) {
         // It may be stuck for good. The next call starts a fresh one.
         if (err instanceof RpcTimeout) connection.close();
