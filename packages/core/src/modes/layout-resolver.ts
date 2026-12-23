@@ -45,6 +45,11 @@ function fractions(zone: Zone): readonly [number, number, number, number] {
   return [zone.x, zone.y, Math.min(1, zone.x + zone.width), Math.min(1, zone.y + zone.height)];
 }
 
+/** `Math.round` gives -0 for -0.5, which is not equal to 0 everywhere. Adding 0 makes it plain. */
+function toPixel(value: number): number {
+  return Math.round(value) + 0;
+}
+
 /**
  * A zone's rectangle in a work area, in whole pixels. Each edge is rounded
  * on its own, so zones that share an edge (left and right, the thirds) meet
@@ -52,12 +57,12 @@ function fractions(zone: Zone): readonly [number, number, number, number] {
  */
 export function zoneRect(workArea: Rect, zone: Zone): Rect {
   const [fx0, fy0, fx1, fy1] = fractions(zone);
-  const right = Math.round(workArea.x + workArea.width);
-  const bottom = Math.round(workArea.y + workArea.height);
-  const x0 = Math.min(Math.round(workArea.x + workArea.width * fx0), right - 1);
-  const y0 = Math.min(Math.round(workArea.y + workArea.height * fy0), bottom - 1);
-  const x1 = Math.max(Math.round(workArea.x + workArea.width * fx1), x0 + 1);
-  const y1 = Math.max(Math.round(workArea.y + workArea.height * fy1), y0 + 1);
+  const right = toPixel(workArea.x + workArea.width);
+  const bottom = toPixel(workArea.y + workArea.height);
+  const x0 = Math.min(toPixel(workArea.x + workArea.width * fx0), right - 1);
+  const y0 = Math.min(toPixel(workArea.y + workArea.height * fy0), bottom - 1);
+  const x1 = Math.max(toPixel(workArea.x + workArea.width * fx1), x0 + 1);
+  const y1 = Math.max(toPixel(workArea.y + workArea.height * fy1), y0 + 1);
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 

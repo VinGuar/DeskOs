@@ -397,6 +397,11 @@ describe("layout resolver properties", () => {
     );
   });
 
+  it("an edge that rounds to zero from below is 0, not -0", () => {
+    const wa = { x: -1435, y: -1435, width: 2869, height: 2869 };
+    expect(zoneRect(wa, "bottom-right")).toEqual({ x: 0, y: 0, width: 1434, height: 1434 });
+  });
+
   it("zones that share an edge meet exactly, on any work area", () => {
     const pairs: [keyof typeof ZONES, keyof typeof ZONES][] = [
       ["left", "right"],
