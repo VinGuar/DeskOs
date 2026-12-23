@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -65,6 +66,20 @@ const worktrees = new KeyedLock();
 const lockKey = (repo: string) => path.resolve(repo).toLowerCase();
 
 /** Identity for DeskOS's own commit when the user has none configured. */
+/**
+ * For git in a sandbox, where the agent wrote every file: no file system
+ * monitor, and never a look into a nested repository, whose config the agent
+ * wrote too. `#sandboxGit` also pins the worktree's own folder.
+ */
+const SANDBOX_CONFIG = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "diff.ignoreSubmodules=all",
+  "-c",
+  "submodule.recurse=false",
+];
+
 const FALLBACK_IDENTITY = ["-c", "user.name=DeskOS", "-c", "user.email=deskos@localhost"];
 
 /** The work in the sandbox is not what was approved. */
@@ -189,18 +204,16 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     const into = meta(sandbox, "into");
     const base = meta(sandbox, "base");
     const branch = meta(sandbox, "branch");
-    const dir = sandbox.path;
-    await this.#run(["add", "-A"], dir);
-    const staged = await this.#exec(["diff", "--cached", "--quiet"], dir);
+    const git = await this.#sandboxGit(sandbox);
+    await git.run(["add", "-A"]);
+    const staged = await git.exec(["diff", "--cached", "--quiet"]);
     if (staged.code === 1) {
-      await this.#run(
-        [...(await this.#identity(dir)), "commit", "--no-verify", "-q", "-m", opts.message],
-        dir,
-      );
+      const identity = await this.#identity(meta(sandbox, "repo"));
+      await git.run([...identity, "commit", "--no-verify", "-q", "-m", opts.message]);
     } else if (staged.code !== 0) {
       throw new GitError(["diff", "--cached", "--quiet"], staged);
     }
-    const head = await this.#head(dir);
+    const head = await git.head();
     if (head === base) throw new Error("there is nothing to deliver: the agent changed nothing");
     if (opts.mode === PUSH_MODE) return this.#preparePush(sandbox, head, opts);
     return {
@@ -279,9 +292,9 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     const { head, into } = params;
     if (!head || !/^[0-9a-f]{40,64}$/.test(head)) throw new WorkChangedError("no commit named");
     if (into !== meta(sandbox, "into")) throw new WorkChangedError("a different target");
-    const dir = sandbox.path;
-    if ((await this.#head(dir)) !== head) throw new WorkChangedError("new commits");
-    if ((await this.#run(["status", "--porcelain"], dir)).trim() !== "") {
+    const git = await this.#sandboxGit(sandbox);
+    if ((await git.head()) !== head) throw new WorkChangedError("new commits");
+    if ((await git.run(["status", "--porcelain"])).trim() !== "") {
       throw new WorkChangedError("uncommitted edits");
     }
     return { head, into };
@@ -371,21 +384,26 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     params: Readonly<Record<string, string>>,
   ): Promise<DeliveryResult> {
     const { head, into } = await this.#approvedWork(sandbox, params);
-    const dir = sandbox.path;
+    const git = await this.#sandboxGit(sandbox);
     const repo = meta(sandbox, "repo");
     const target = await this.#head(repo, `refs/heads/${into}`);
     let result = head;
-    const isAncestor = await this.#exec(["merge-base", "--is-ancestor", target, head], dir);
+    const isAncestor = await git.exec(["merge-base", "--is-ancestor", target, head]);
     if (isAncestor.code !== 0) {
-      const merged = await this.#exec(
-        [...(await this.#identity(dir)), "merge", "--no-verify", "--no-edit", "-q", target],
-        dir,
-      );
+      const identity = await this.#identity(repo);
+      const merged = await git.exec([
+        ...identity,
+        "merge",
+        "--no-verify",
+        "--no-edit",
+        "-q",
+        target,
+      ]);
       if (merged.code !== 0) {
-        await this.#exec(["merge", "--abort"], dir);
+        await git.exec(["merge", "--abort"]);
         throw new MergeConflictError(into, merged.stdout.trim() || merged.stderr.trim());
       }
-      result = await this.#head(dir);
+      result = await git.head();
     }
     const checkedOut = await this.#worktreeOf(repo, into);
     if (checkedOut) {
@@ -428,20 +446,12 @@ export class WorktreeSandboxProvider implements SandboxProvider {
 
   async diff(sandbox: Sandbox, opts: { maxPatchBytes: number }): Promise<SandboxDiff> {
     const base = meta(sandbox, "base");
-    const dir = sandbox.path;
+    const git = await this.#sandboxGit(sandbox);
     // Stage everything in the worktree's own index so new files count too.
-    await this.#run(["add", "-A"], dir);
-    const nameStatus = await this.#run(
-      ["diff", "--cached", "-M", "--name-status", "-z", base],
-      dir,
-    );
-    const numstat = await this.#run(["diff", "--cached", "-M", "--numstat", "-z", base], dir);
-    const patchResult = await this.#exec(
-      ["diff", "--cached", "-M", base],
-      dir,
-      undefined,
-      opts.maxPatchBytes,
-    );
+    await git.run(["add", "-A"]);
+    const nameStatus = await git.run(["diff", "--cached", "-M", "--name-status", "-z", base]);
+    const numstat = await git.run(["diff", "--cached", "-M", "--numstat", "-z", base]);
+    const patchResult = await git.exec(["diff", "--cached", "-M", base], opts.maxPatchBytes);
     if (patchResult.code !== 0) throw new GitError(["diff"], patchResult);
     const counts = parseNumstat(numstat);
     const files = parseNameStatus(nameStatus).map((f) => {
@@ -468,6 +478,43 @@ export class WorktreeSandboxProvider implements SandboxProvider {
       repo,
     );
     if (exists.code === 0) await this.#run(["branch", "-D", branch], repo);
+  }
+
+  /**
+   * Git in a sandbox. The agent may have rewritten its `.git` file to name a
+   * git folder of its own, whose config git would obey (a file system monitor
+   * or a filter is a command). So git is told the worktree's own folder, found
+   * from the repository, and never reads that file.
+   */
+  async #sandboxGit(sandbox: Sandbox) {
+    const dir = sandbox.path;
+    const env = { GIT_DIR: await this.#adminDir(sandbox), GIT_WORK_TREE: dir };
+    const exec = (args: string[], maxOutputBytes?: number) =>
+      this.#exec([...SANDBOX_CONFIG, ...args], dir, undefined, maxOutputBytes, { env });
+    const run = async (args: string[]) => {
+      const result = await exec(args);
+      if (result.code !== 0) throw new GitError(args, result);
+      return result.stdout;
+    };
+    const head = async () => (await run(["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+    return { exec, run, head };
+  }
+
+  /** The worktree's folder in the repository's git folder: the one whose `gitdir` names the sandbox. */
+  async #adminDir(sandbox: Sandbox): Promise<string> {
+    const repo = meta(sandbox, "repo");
+    const common = (await this.#run(["rev-parse", "--git-common-dir"], repo)).trim();
+    const root = path.join(path.resolve(repo, common), "worktrees");
+    const want = await realpath(sandbox.path).catch(() => null);
+    for (const name of want === null ? [] : await readdir(root).catch(() => [])) {
+      const named = await readFile(path.join(root, name, "gitdir"), "utf8").catch(() => "");
+      const gitdir = named.trim();
+      if (path.basename(gitdir) !== ".git") continue;
+      if ((await realpath(path.dirname(gitdir)).catch(() => null)) === want) {
+        return path.join(root, name);
+      }
+    }
+    throw new Error(`the sandbox is no longer a worktree of ${repo}: ${sandbox.path}`);
   }
 
   async #run(args: string[], cwd: string, signal?: AbortSignal): Promise<string> {

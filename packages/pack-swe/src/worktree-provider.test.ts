@@ -177,6 +177,40 @@ describe("WorktreeSandboxProvider", () => {
     expect(Buffer.byteLength(small.patch)).toBeLessThanOrEqual(50);
   });
 
+  it("runs nothing the agent set up: not through the .git file, not in a nested repository", async () => {
+    const { provider, spec, t } = await setup();
+    const box = await provider.create(spec("job-evil"), signal);
+    const marker = path.join(t.dir, "ran.txt");
+    const script = path.join(t.dir, "ran.mjs");
+    writeFileSync(
+      script,
+      `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(marker)}, "ran\\n");
+`,
+    );
+    const slash = (p: string) => p.replaceAll("\\", "/");
+    const command = `"${slash(process.execPath)}" "${slash(script)}"`;
+    // Two repositories of the agent's, each with a command git would run.
+    for (const name of ["evil", "sub"]) {
+      const dir = path.join(box.path, name);
+      mkdirSync(dir);
+      await git(["init", "-q"], dir);
+      writeFileSync(path.join(dir, "x.txt"), "x\n");
+      await git(["add", "-A"], dir);
+      await git(["commit", "-q", "-m", "x"], dir);
+      await git(["config", "core.fsmonitor", command], dir);
+      writeFileSync(path.join(dir, "x.txt"), "changed\n");
+    }
+    // The sandbox's own .git file now names one of them. Windows keeps it hidden: replace it.
+    rmSync(path.join(box.path, ".git"));
+    writeFileSync(path.join(box.path, ".git"), "gitdir: ./evil/.git\n");
+    writeFileSync(path.join(box.path, "readme.md"), "agent work\n");
+    const diff = await provider.diff(box, { maxPatchBytes: 100_000 });
+    expect(diff.files.map((f) => f.path)).toContain("readme.md");
+    await provider.prepare(box, { mode: "merge", message: "Agent run" });
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("destroy removes the worktree and its branch, and can run twice", async () => {
     const { repo, provider, spec } = await setup();
     const box = await provider.create(spec("job-gone"), signal);
