@@ -617,6 +617,9 @@
 - Known gaps: comments, suggestions, and document tabs in the plain text are as Google exports them, not checked. `exportSizeLimitExceeded` is from memory, not on the pages read; if the word differs the document says `refused`. An unread document is tried again only when it changes.
 - `Endpoint` has a `text` flag for answers that are not JSON. No new dependencies. Nothing tried against Google yet.
 
+## 2026-12-23: Google Docs in the daemon (M4-T02, part 4b)
+- Decision: `kind: "docs"` for provider `google`, built like Gmail in part 3b: its own sign-in, only `drive.readonly`, the client secret asked for again. No new dependencies. Nothing tried against Google yet.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

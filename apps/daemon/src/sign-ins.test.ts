@@ -21,9 +21,10 @@ const SECRET = ["fake", "client", "value"].join("-");
 const clientId = (project: number, name = "abc") => `${project}-${name}.apps.googleusercontent.com`;
 const gcal = { id: "gcal", kind: "calendar", provider: "google", client_id: clientId(1) };
 const gmail = { id: "gmail", kind: "email", provider: "google", client_id: clientId(1) };
+const gdocs = { id: "gdocs", kind: "docs", provider: "google", client_id: clientId(1) };
 const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
 
-/** Google's sign-in, calendar, and mail, as far as DeskOS uses them. */
+/** Google's sign-in, calendar, mail, and Drive, as far as DeskOS uses them. */
 function fakeGoogle() {
   const google = {
     calls: [] as string[],
@@ -84,11 +85,15 @@ function fakeGoogle() {
       const token = new Headers(init.headers).get("authorization")?.replace("Bearer ", "") ?? "";
       const allowed = google.live.get(token);
       if (allowed === undefined) return Response.json({}, { status: 401 });
-      const mail = url.host === "gmail.googleapis.com";
-      if (!allowed.includes(mail ? "/gmail." : "/calendar.")) {
-        return Response.json({}, { status: 403 });
-      }
-      return Response.json(mail ? { historyId: "1000" } : { id: "me@example.com" });
+      // Drive and the calendar share a host.
+      const [scope, answer] =
+        url.host === "gmail.googleapis.com"
+          ? ["/gmail.", { historyId: "1000" }]
+          : url.pathname.startsWith("/drive/")
+            ? ["/drive.", { startPageToken: "7" }]
+            : ["/calendar.", { id: "me@example.com" }];
+      if (!allowed.includes(scope)) return Response.json({}, { status: 403 });
+      return Response.json(answer);
     }) as HttpFetch,
   };
   const codes = new Map<string, { challenge: string | null; scope: string }>();
@@ -227,26 +232,36 @@ describe("signing a connector in", () => {
     expect(health?.status).toBe("ok");
   });
 
-  it("signs calendar and mail in separately, each with its own scopes", async () => {
+  it.each([
+    {
+      entry: gmail,
+      scope: "gmail.readonly",
+      asked: "gmail.googleapis.com/gmail/v1/users/me/profile",
+    },
+    {
+      entry: gdocs,
+      scope: "drive.readonly",
+      asked: "www.googleapis.com/drive/v3/changes/startPageToken",
+    },
+  ])("signs $entry.kind in apart from the calendar, with only $scope", async (service) => {
+    const { entry, scope, asked } = service;
     const { google, start, ended, signedIn, call, names, daemon } = await setup({
-      side: [gcal, gmail],
+      side: [gcal, entry],
     });
     await signedIn();
-    const mail = "side/connectors/gmail";
-    expect((await call("POST", `${mail}/check`)).json.connector.health).toEqual(
+    const path = `side/connectors/${entry.id}`;
+    expect((await call("POST", `${path}/check`)).json.connector.health).toEqual(
       expect.objectContaining({ status: "unauthorized", message: "not signed in to Google" }),
     );
-    const { url } = await start(mail);
-    expect(new URL(url).searchParams.get("scope")).toBe(
-      "https://www.googleapis.com/auth/gmail.readonly",
-    );
+    const { url } = await start(path);
+    expect(new URL(url).searchParams.get("scope")).toBe(`https://www.googleapis.com/auth/${scope}`);
     await google.approve(url);
-    expect(await ended(mail)).toMatchObject({
+    expect(await ended(path)).toMatchObject({
       sign_in: { state: "done" },
       connector: { health: { status: "ok" }, effective: ["read"] },
     });
-    expect(google.calls.at(-1)).toBe("gmail.googleapis.com/gmail/v1/users/me/profile");
-    expect(await names()).toEqual(["connector/gcal/oauth", "connector/gmail/oauth"]);
+    expect(google.calls.at(-1)).toBe(asked);
+    expect(await names()).toEqual(["connector/gcal/oauth", `connector/${entry.id}/oauth`]);
     // Neither sign-in took the place of the other.
     const health = await daemon.workspace("side")?.connectors.checkHealth("gcal");
     expect(health?.status).toBe("ok");
@@ -326,7 +341,11 @@ describe("signing a connector in", () => {
     ["a client id that is something else", { client_id: "abc" }, /client_id: must look like/],
     ["no client id", { client_id: undefined }, /client_id/],
     ["a client secret in the config", { client_secret: SECRET }, /client_secret/],
-    ["a kind that is not built yet", { kind: "docs" }, /^kind: must be "calendar" or "email"/],
+    [
+      "a kind that is not built yet",
+      { kind: "chat" },
+      /^kind: must be "calendar", "email", or "docs"/,
+    ],
   ])("%s turns the connector off", async (_name, change, message) => {
     const { call } = await setup({ side: [{ ...gcal, ...change }] });
     const { text, json } = await call("GET", "side/connectors");

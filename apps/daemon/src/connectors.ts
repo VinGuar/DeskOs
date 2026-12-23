@@ -8,6 +8,8 @@ import {
 } from "@deskos/connector-github";
 import {
   CALENDAR_SCOPES,
+  DRIVE_SCOPES,
+  DriveConnector,
   GMAIL_SCOPES,
   GmailConnector,
   GoogleCalendarConnector,
@@ -92,12 +94,16 @@ const GOOGLE_CLIENT_ID = /^(\d+)(?:-[a-z0-9_]+)?\.apps\.googleusercontent\.com$/
 const GOOGLE_SERVICES = {
   calendar: { scopes: CALENDAR_SCOPES, Service: GoogleCalendarConnector },
   email: { scopes: GMAIL_SCOPES, Service: GmailConnector },
+  docs: { scopes: DRIVE_SCOPES, Service: DriveConnector },
 } as const;
 
 const googleSchema = z
   .object({
     ...commonSchema.shape,
-    kind: z.enum(["calendar", "email"], 'must be "calendar" or "email" for provider google'),
+    kind: z.enum(
+      ["calendar", "email", "docs"],
+      'must be "calendar", "email", or "docs" for provider google',
+    ),
     client_id: z
       .string()
       .max(200)
