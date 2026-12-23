@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { type FileHandle, open } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import {
   type Clock,
@@ -12,6 +11,7 @@ import {
   type HealthReport,
   isGone,
   listFolder,
+  openInFolder,
   type RawItem,
   SnapshotStore,
   systemClock,
@@ -324,13 +324,9 @@ export class MailFilesConnector implements Connector {
 }
 
 /** Never follows a link where the OS can refuse to. */
-export async function openFile(root: string, file: string): Promise<FileHandle> {
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
-  const handle = await open(path.join(root, file), flags);
-  if ((await handle.stat()).isFile()) return handle;
-  await handle.close();
-  throw new Error("not a file");
-}
+/** Never one outside `root`, also when a folder on the way became a link. */
+export const openFile = (root: string, file: string): Promise<FileHandle> =>
+  openInFolder(root, file);
 
 /** A hash of what stands right before a place in a file, "" at its beginning. */
 async function checkOf(handle: FileHandle, at: number): Promise<string> {

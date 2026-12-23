@@ -1,5 +1,5 @@
-import type { Dirent, Stats } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
+import { constants, type Dirent, type Stats } from "node:fs";
+import { type FileHandle, lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { errorCode } from "../storage/atomic.ts";
 import { ConnectorFailure } from "./connector.ts";
@@ -80,6 +80,32 @@ export async function listFolder(
     }
   }
   return { found, unreadable, full: false };
+}
+
+/**
+ * Opens, read only, a file `listFolder` found. A folder on the way may have
+ * been swapped for a link since, and Windows cannot refuse to follow one, so
+ * the file opened must be the very one that is inside the folder now.
+ */
+export async function openInFolder(root: string, file: string): Promise<FileHandle> {
+  const full = path.join(root, file);
+  const handle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile()) throw new Error("not a file");
+    const [realRoot, realFile] = await Promise.all([realpath(root), realpath(full)]);
+    const rel = path.relative(realRoot, realFile);
+    const inside =
+      rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+    const there = inside ? await stat(realFile, { bigint: true }) : null;
+    if (there === null || there.ino !== opened.ino || there.dev !== opened.dev) {
+      throw new Error("the file is no longer inside the folder");
+    }
+    return handle;
+  } catch (err) {
+    await handle.close();
+    throw err;
+  }
 }
 
 /** Whether a file that a listing does not show is really gone. */

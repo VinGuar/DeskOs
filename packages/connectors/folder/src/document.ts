@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import path from "node:path";
-import { cutText, type FoundFile, type RawItem, shortLine, tidyText } from "@deskos/core";
+import {
+  cutText,
+  type FoundFile,
+  openInFolder,
+  type RawItem,
+  shortLine,
+  tidyText,
+} from "@deskos/core";
 
 /** Of a file. Larger ones are data, not something to read. */
 export const MAX_BYTES = 5 * 1024 * 1024;
@@ -27,17 +32,15 @@ export interface FolderDocument {
   readonly unread?: Unread;
 }
 
-/** The contents of a file, or null when it is too large. Never follows a link where the OS can refuse to. */
+/** The contents of a file, or null when it is too large. Never one outside `root`. */
 export async function readContents(
   root: string,
   file: string,
   signal: AbortSignal,
 ): Promise<Buffer | null> {
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
-  const handle = await open(path.join(root, file), flags);
+  const handle = await openInFolder(root, file);
   try {
     const stats = await handle.stat();
-    if (!stats.isFile()) throw new Error("not a file");
     if (stats.size > MAX_BYTES) return null;
     return await handle.readFile({ signal });
   } finally {

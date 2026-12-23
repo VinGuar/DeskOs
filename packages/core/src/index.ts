@@ -224,6 +224,7 @@ export {
   isGone,
   isMissing,
   listFolder,
+  openInFolder,
 } from "./connectors/folder-listing.ts";
 export {
   isRemoval,
