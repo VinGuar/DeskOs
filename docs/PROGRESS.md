@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 28)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 29)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, under way: its client and connector done, config and daemon wiring next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2173 passed and 37 skipped locally on Windows (overnight pass 28, `sign-ins.test.ts` in a second run; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 26). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2195 passed and 37 skipped locally on Windows (overnight pass 29; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (pass 29). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- MCP servers in the daemon (M4-T05 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md), on a small real server. Not tried with a third-party server.
 - MCP bridge connector (M4-T05 part 2): `packages/connectors/mcp-bridge/src/connector.test.ts` (see TESTING.md), on scripted servers. Not tried with a third-party server.
 - MCP client (M4-T05 part 1): `packages/connectors/mcp-bridge/src/{client,process}.test.ts` (see TESTING.md), on scripted servers and a small real process. Not tried with a third-party server.
 - Outlook in the daemon (M4-T04 part 4): `apps/daemon/src/sign-ins.test.ts`, "Microsoft" (see TESTING.md), on a scripted Microsoft. Not tried with an account.
@@ -123,6 +124,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 29
+- Did: M4-T05 part 3 (`2e0d26d`, `707fa8d`): MCP servers can be configured (`provider: "mcp"`), `connect` asks for the values a server needs and seals them, and the daemon stops the server, killing it if it must, before it ends. M4-T05 is done.
+- Verified by: lint, typecheck, boundary, em dash, and secret checks, `pnpm audit` (clean at high), `pnpm test:coverage` (2195 passed, 37 skipped, floors met), all e2e specs in two runs. CI run 51334938675 on `2e0d26d` failed on ubuntu: a new test expected Windows' wording for a missing program. Fixed in `707fa8d`; run 51335472526: green on all six jobs including macOS. The `connect` command was not run by hand.
+- Left off at: M4-T06 part 1, drafts.
+- Decisions: DECISIONS.md "MCP bridge: config and daemon (M4-T05, part 3)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 28
 - Did: M4-T05 part 2 (`559a6cb`): the MCP bridge connector. It reads a server's resources and the results of the tools the owner listed, compares them with what was handed over before, and passes on what is new, changed, or gone. A broken resource or server holds nothing else up. Not used by the daemon yet.
