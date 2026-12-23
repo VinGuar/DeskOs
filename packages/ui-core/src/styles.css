@@ -3499,3 +3499,82 @@ select.dk-input {
     flex-wrap: wrap;
   }
 }
+
+/* Pastes */
+.dk-pastes {
+  display: grid;
+  gap: 16px;
+}
+
+.dk-paste-form {
+  display: grid;
+  gap: 12px;
+}
+
+.dk-paste-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.dk-paste-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dk-paste-example {
+  margin: 10px 0;
+  text-align: left;
+}
+
+.dk-paste-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+}
+
+.dk-paste {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 12px 16px;
+}
+
+.dk-paste + .dk-paste {
+  border-top: 1px solid var(--dk-border);
+}
+
+.dk-paste-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dk-paste-title {
+  font-weight: 600;
+}
+
+.dk-paste-snippet {
+  color: var(--dk-text-2);
+  font-size: 13px;
+}
+
+.dk-paste-about {
+  color: var(--dk-text-3);
+  font-size: 12.5px;
+}
+
+.dk-paste-row-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 50%;
+}

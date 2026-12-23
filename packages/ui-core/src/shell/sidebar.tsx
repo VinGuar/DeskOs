@@ -10,7 +10,7 @@ import { Icon, type IconName, Logo } from "./icons.tsx";
  * accessible name stays its view's name.
  */
 
-export type NavView = "home" | "jobs" | "approvals" | "modes" | "audit";
+export type NavView = "home" | "jobs" | "approvals" | "modes" | "pastes" | "audit";
 export type Theme = "system" | "light" | "dark";
 
 const NEXT_THEME: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };

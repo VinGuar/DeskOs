@@ -39,6 +39,11 @@ writeFileSync(
         type: "employer",
         path: path.join(root, "work"),
         packs: ["garden"],
+        // Places to paste (M4-T02): one of each kind. The other workspace has none.
+        connectors: [
+          { id: "team-chat", kind: "chat", provider: "paste", capabilities: ["read"] },
+          { id: "old-mail", kind: "email", provider: "paste", capabilities: ["read"] },
+        ],
         // A mode from config (F2): listed read only, its hotkey bound at start.
         modes: [
           {

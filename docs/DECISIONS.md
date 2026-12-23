@@ -672,6 +672,15 @@
 - Routes: `GET` and `POST .../connectors/:id/pastes`, `DELETE .../pastes/:paste`. The audit log gets the id of the paste, never its content. The list shows the first 200 characters.
 - Known gaps: a request holds at most 64 KB, like all others, so the full source of a large email does not fit: save it as `.eml` instead. Source with characters that are not ASCII, unencoded, in another character set than UTF-8 comes out garbled. A damaged record is counted in `health` but cannot be listed or deleted; pasting the same again repairs it.
 
+## 2026-12-23: The UI for pasting (M4-T02, part 5b-3b)
+- Decision: a view of its own, "Pastes" (`shell/pastes.tsx`), with the form and the list. In the sidebar only where the workspace has a paste connector (or a broken config entry for one), because most workspaces never need it. The palette command "Paste email or chat" is always there: without a connector the view shows what to add to config.json. Alternative: a dialog from the palette only; rejected, there is no place in it for the list and deleting.
+- The draft lives in the shell, not the view, so a look at another view does not lose it. It is lost on a workspace switch, on purpose: text of one workspace must not be offered to another.
+- After a refusal the draft stays, with the reason. After saving it is cleared, also when the same was pasted before.
+- The size (64 KB, counted in bytes of the request) is checked in the page too: the daemon refuses a large body before reading it, and a browser can report that as a lost connection.
+- The date field is local time and is sent as UTC.
+- The view says that Ask does not read pastes yet. Take that out with M4-T07 and T09.
+- Pastes is not in the list of DeskOS views a mode can open: those are "not supported" by every adapter so far.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

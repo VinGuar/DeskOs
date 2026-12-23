@@ -40,6 +40,7 @@ import {
   modeName,
   useModes,
 } from "./modes.tsx";
+import { type PastesState, PastesView, usePastes } from "./pastes.tsx";
 import { type NavItem, type NavView, Sidebar, type Theme } from "./sidebar.tsx";
 import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
@@ -87,6 +88,7 @@ export interface AppProps {
     chat: Partial<ChatState>;
     chatPanelOpen: boolean;
     modes: Partial<ModesState>;
+    pastes: Partial<PastesState>;
   }>;
 }
 
@@ -153,6 +155,13 @@ export function App(props: AppProps): ReactNode {
     workspaceId: current,
     onUnauthorized: fail,
     ...(init.modes ? { initial: init.modes } : {}),
+  });
+
+  const pastes = usePastes({
+    client,
+    workspaceId: current,
+    onUnauthorized: fail,
+    ...(init.pastes ? { initial: init.pastes } : {}),
   });
 
   const loadPending = useCallback(
@@ -243,9 +252,10 @@ export function App(props: AppProps): ReactNode {
   const goTo = useCallback(
     (v: NavView) => {
       if (v === "jobs") openReview(null);
+      if (v === "pastes") pastes.refresh();
       setView(v);
     },
-    [openReview],
+    [openReview, pastes.refresh],
   );
 
   const openJobPage = useCallback(
@@ -462,6 +472,9 @@ export function App(props: AppProps): ReactNode {
   const labels = jobLabels(vocabulary);
   const askLabels = chatLabels(vocabulary);
   const waitingJobs = jobs.filter((j) => needsOwner(j.state)).length;
+  // Only where it is set up, or open: most workspaces never need it.
+  const hasPastes =
+    view === "pastes" || (pastes.state.places ?? []).length > 0 || pastes.state.problems.length > 0;
   const nav: NavItem[] = [
     { id: "home", label: "Home", icon: "home" },
     {
@@ -479,6 +492,7 @@ export function App(props: AppProps): ReactNode {
       countLabel: "waiting",
     },
     { id: "modes", label: "Modes", icon: "layout" },
+    ...(hasPastes ? [{ id: "pastes", label: "Pastes", icon: "file" } as const] : []),
     { id: "audit", label: "Audit log", icon: "log" },
   ];
   const jobsWord = labels.job.plural;
@@ -508,6 +522,13 @@ export function App(props: AppProps): ReactNode {
       hint: "Ctrl J",
       keywords: ["chat", "question", "panel"],
       run: () => toggleChatPanel(true),
+    });
+    // Always listed, unlike the sidebar's item: without a place to paste, the view says how to add one.
+    list.push({
+      id: "view.pastes",
+      title: "Paste email or chat",
+      keywords: ["pastes", "message", "import"],
+      run: () => goTo("pastes"),
     });
     const platform = modes.state.desk?.platform ?? "";
     for (const { mode } of modes.state.modes ?? []) {
@@ -690,6 +711,16 @@ export function App(props: AppProps): ReactNode {
         onCopy={modes.startCopy}
         onDelete={(id) => void modes.remove(id)}
         onDismiss={modes.dismiss}
+      />
+    );
+  } else if (view === "pastes") {
+    content = (
+      <PastesView
+        state={pastes.state}
+        onPick={pastes.pick}
+        onChange={pastes.change}
+        onSave={() => void pastes.save()}
+        onDelete={(id) => void pastes.remove(id)}
       />
     );
   } else if (view === "approvals") {

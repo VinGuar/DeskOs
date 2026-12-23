@@ -128,6 +128,7 @@ test("the kill switch pauses and resumes automation", async ({ page }) => {
     /^Jobs/,
     /^Approvals/,
     /^Modes$/,
+    /^Pastes$/,
     /^Audit log$/,
   ]);
   await page.getByRole("button", { name: "Pause automation" }).click();

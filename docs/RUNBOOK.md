@@ -78,9 +78,10 @@ This also sets `core.hooksPath` to `.githooks`, which turns on the pre-commit se
   2. Add to the workspace's `connectors`: `{ "id": "old-mail", "kind": "email", "provider": "mail-files", "folder": "<full path of the folder>", "capabilities": ["read"] }` (in JSON on Windows, `/` or `\\` between folders). Restart DeskOS.
   3. `pnpm --filter @deskos/daemon connect -- <workspace id> old-mail` prints the status; there is nothing to paste.
   - Not read: Outlook's `.msg` and `.pst`, zip files, what attachments contain (only their names and sizes), and mail marked as spam or deleted (Gmail labels in English only). Taking a file out of the folder does not delete the messages that were read from it.
-- Pasted email and chat: keeps what you paste, for services that cannot be connected. Only through the API so far (the UI is the next step), and nothing shows pastes in answers yet (M4-T07).
+- Pasted email and chat: keeps what you paste, for services that cannot be connected. Nothing shows pastes in answers yet (M4-T07).
   1. Add to the workspace's `connectors`: `{ "id": "chat-notes", "kind": "chat", "provider": "paste", "capabilities": ["read"] }`, or with `"kind": "email"`. Restart DeskOS.
-  2. `POST /api/workspaces/<workspace id>/connectors/chat-notes/pastes` with `{ "text": "..." }`. Optional: `from`, `at` (like `2026-12-23T10:00:00-05:00`), `channel` (chat), `subject` (email; `from` is an address there). `GET` lists them, `DELETE .../pastes/<paste id>` deletes one, its text too.
+  2. Open Pastes in the sidebar (or Ctrl+K, "Paste email or chat"), paste, and press Save paste. The rest is optional. The list below the form deletes a paste, its text too.
+  - The same through the API: `POST /api/workspaces/<workspace id>/connectors/chat-notes/pastes` with `{ "text": "..." }`. Optional: `from`, `at` (like `2026-12-23T10:00:00-05:00`), `channel` (chat), `subject` (email; `from` is an address there). `GET` lists them, `DELETE .../pastes/<paste id>` deletes one, its text too.
   - An email pasted with its headers ("Show original" in Gmail) needs no other fields. At most 64 KB at once; save larger mail as `.eml` and use the folder above.
 - Start: `pnpm --filter @deskos/daemon start` (optionally `-- --port 0` for a free port). Listens on `127.0.0.1:47821` by default.
 - In an interactive terminal it prints `Open: http://127.0.0.1:<port>/#token=...`. Open that link in a browser: it is the web UI. The token never goes to logs.
@@ -90,7 +91,7 @@ This also sets `core.hooksPath` to `.githooks`, which turns on the pre-commit se
 - Default place for jobs started from Home: `"jobs": { "default_provider": "<provider id>", "default_target": "<path>" }`. Unset: the first pack sandbox provider when the workspace folder holds `.git` (target: the workspace folder), else a scratch folder.
 
 ## Using the app
-- The sidebar holds everything: the workspace switcher, New chat, the views (Home, Jobs, Approvals, Modes, Audit log; a count shows what needs you), your past chats, and at the bottom Ask, Commands, Pause automation, the connection status, and the theme.
+- The sidebar holds everything: the workspace switcher, New chat, the views (Home, Jobs, Approvals, Modes, Pastes where it is set up, Audit log; a count shows what needs you), your past chats, and at the bottom Ask, Commands, Pause automation, the connection status, and the theme.
 - Home is the assistant. Ask a question, ask for something written, or ask how to do something. Answers cite their sources; click a citation number to open it. Your jobs are listed on the right (on a wide enough window).
 - To hand work to an agent, turn on "Agent" in the message box before sending. The reply is one job card, already written. Start runs it; Edit changes it first; Dismiss drops it. With Agent off it is only conversation. The switch turns itself off after each message.
 - Agents work in a sandbox copy. They can read, search, and change files, but they cannot run commands or reach the network. If the workspace has `jobs.test_command`, DeskOS runs it after the agent stops and shows the result.

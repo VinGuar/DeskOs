@@ -352,6 +352,47 @@ export interface NewJobInput {
 
 export type JobAction = "cancel" | "resume" | "discard" | "reject";
 
+/** One configured connector, as far as the shell uses it. */
+export const connectorViewSchema = z.looseObject({
+  id: z.string(),
+  kind: z.string(),
+  provider: z.string(),
+  config: z.looseObject({ enabled: z.boolean() }),
+});
+export type ConnectorView = z.output<typeof connectorViewSchema>;
+
+/** A connector in the config that could not be used, and why. */
+export const connectorProblemSchema = z.looseObject({
+  id: z.string(),
+  kind: z.string(),
+  provider: z.string(),
+  problem: z.string(),
+});
+export type ConnectorProblemView = z.output<typeof connectorProblemSchema>;
+
+/** The beginning of something the owner pasted. All of it but the id and `pasted_at` is untrusted. */
+export const pasteViewSchema = z.looseObject({
+  id: z.string(),
+  pasted_at: z.string(),
+  occurred_at: z.string().optional(),
+  from: z.string().optional(),
+  subject: z.string().optional(),
+  channel: z.string().optional(),
+  snippet: z.string(),
+});
+export type PasteView = z.output<typeof pasteViewSchema>;
+
+export interface PasteInputView {
+  text: string;
+  from?: string;
+  /** When it was sent, with a time zone. */
+  at?: string;
+  /** Email only. */
+  subject?: string;
+  /** Chat only. */
+  channel?: string;
+}
+
 /** A daemon call failed. `code` is the daemon's error code, or `network` / `malformed`. */
 export class DaemonError extends Error {
   readonly status: number;
@@ -767,6 +808,51 @@ export class DaemonClient {
     return r.capture;
   }
 
+  async connectors(
+    workspaceId: string,
+  ): Promise<{ connectors: ConnectorView[]; problems: ConnectorProblemView[] }> {
+    return this.#call(
+      "GET",
+      `${ws(workspaceId)}/connectors`,
+      z.object({
+        connectors: z.array(connectorViewSchema),
+        problems: z.array(connectorProblemSchema),
+      }),
+    );
+  }
+
+  /** What the owner pasted into this connector, the latest first. */
+  async pastes(workspaceId: string, connectorId: string): Promise<PasteView[]> {
+    const r = await this.#call(
+      "GET",
+      pastes(workspaceId, connectorId),
+      z.object({ pastes: z.array(pasteViewSchema) }),
+    );
+    return r.pastes;
+  }
+
+  /** `is_new` is false when the same was pasted before. */
+  async addPaste(
+    workspaceId: string,
+    connectorId: string,
+    input: PasteInputView,
+  ): Promise<{ paste: PasteView; is_new: boolean }> {
+    return this.#call(
+      "POST",
+      pastes(workspaceId, connectorId),
+      z.object({ paste: pasteViewSchema, is_new: z.boolean() }),
+      input,
+    );
+  }
+
+  async deletePaste(workspaceId: string, connectorId: string, pasteId: string): Promise<void> {
+    await this.#call(
+      "DELETE",
+      `${pastes(workspaceId, connectorId)}/${encodeURIComponent(pasteId)}`,
+      z.object({ removed: z.literal(true) }),
+    );
+  }
+
   async automation(): Promise<boolean> {
     return (await this.#call("GET", "/api/automation", z.object({ paused: z.boolean() }))).paused;
   }
@@ -820,6 +906,10 @@ function ws(id: string): string {
 
 function mode(workspaceId: string, id: string): string {
   return `${ws(workspaceId)}/modes/${encodeURIComponent(id)}`;
+}
+
+function pastes(workspaceId: string, connectorId: string): string {
+  return `${ws(workspaceId)}/connectors/${encodeURIComponent(connectorId)}/pastes`;
 }
 
 function job(workspaceId: string, jobId: string): string {
