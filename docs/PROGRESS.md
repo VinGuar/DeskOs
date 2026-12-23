@@ -1,10 +1,10 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 22)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 23)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, is next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, under way: sign-in and read-only client done, mail connector next). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2031 passed and 37 skipped locally on Windows (overnight pass 22; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 19). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2072 passed and 37 skipped locally on Windows (overnight pass 23; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 23/23 locally (pass 19). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
 - Slack in the daemon (M4-T03 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md), on a scripted Slack. Not tried with a token.
@@ -64,7 +64,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M4-T02: part 5b-3b, the UI for pasting (HANDOFF.md "Next, in order").
+- M4-T04: part 2, the Outlook mail connector (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -108,7 +108,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T02 part 5b-2, then 5b-3 (HANDOFF.md).
+1. M4-T04 parts 2 to 4, then T05 (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -118,6 +118,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 23
+- Did: M4-T04 part 1 (`cab9c74`): Microsoft's docs read and logged, sign-in with Microsoft accounts (localhost redirect, no secret, scopes compared by meaning), and a read-only Graph client with message pages. Not used by the daemon yet.
+- Verified by: lint, typecheck, boundary, em dash, and secret checks, `pnpm audit` (clean at high), `pnpm test:coverage` (2072 passed, 37 skipped, floors met; the first full run lost the new `microsoft.test.ts` to the known 0xC0000409 worker crash, it passed four times alone and in the second full run). No e2e run locally: no UI or daemon change. CI run 51315428494 on `cab9c74`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS had no runner after more than 10 minutes and was then replaced by the docs push, so this code is not proven on macOS yet: check the macOS job of the docs push after it.
+- Left off at: M4-T04 part 2, the Outlook mail connector.
+- Decisions: DECISIONS.md "Microsoft sign-in and Graph client (M4-T04, part 1)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 22
 - Did: M4-T03 part 3 (`aebe1c6`): Slack in the daemon (config with channels, pasted user token), RUNBOOK steps with an app manifest. Checking the connector names missing permissions and unknown channels; tokens that are not a user's are refused unsent. The provider factories in `connectors.ts` share one helper for clock and fetch.
