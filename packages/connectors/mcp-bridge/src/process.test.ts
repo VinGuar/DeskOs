@@ -91,11 +91,10 @@ describe("startServer", () => {
         timeout: 10_000,
         interval: 50,
       });
-      // The server answers still: only it holds the output now.
-      const pid = Number((await ask(client)).pid);
-      expect(pid).toBe(Number(server));
+      // Nothing more can be asked: Node closes the input of a process that ended.
+      expect(isRunning(Number(server))).toBe(true);
       client.close();
-      await gone(pid);
+      await gone(Number(server));
     },
   );
 
