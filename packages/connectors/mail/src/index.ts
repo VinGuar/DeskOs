@@ -1,0 +1,12 @@
+export { decodeEntities } from "./html.ts";
+export { readMail } from "./mail-file.ts";
+export { type FoundMail, MAX_MAIL_BYTES, readMbox } from "./mbox.ts";
+export {
+  type MailContent,
+  type MailMessage,
+  type MailPart,
+  type MailPerson,
+  type MailSource,
+  readContent,
+  sourceId,
+} from "./message.ts";

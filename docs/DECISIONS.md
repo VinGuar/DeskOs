@@ -635,6 +635,19 @@
 - Checked by hand: the listing of this repository, which lies in OneDrive. Files that are only in the cloud were not tried.
 - No new outside dependencies.
 
+## 2026-12-23: Reading exported mail files (M4-T02, part 5b-1)
+- Part 5b is split: 5b-1 reads the files (`.eml` and mbox), 5b-2 is the connector over an import folder with its config, 5b-3 paste-in and chat. Forwarding to DeskOS would need a mail address and a server that receives mail; left out, SPEC section 8 offers the three as alternatives.
+- Decision: a package `packages/connectors/mail` (`@deskos/connector-mail`). It holds what Gmail and files share (`MailMessage`, people, HTML to text; moved out of the Google package, which now depends on it), `readMail` for one message, and `readMbox` for a file of many.
+- The MIME reader is our own, about 250 lines. Alternatives: `mailparser` or `postal-mime`. Rejected: we need names, sizes, and text only, never the contents of attachments, and want limits of our own on hostile mail. No new outside dependencies.
+- "Manual source" (SPEC section 8): items carry `manual_source: true`. It means that no mail service vouches for the message: anyone can write a file that claims any sender or date.
+- Item ids are a hash of what is handed over, not of `Message-ID`: the same message from two exports is one item, and one that only claims another's id cannot replace it. Consequence: when a later version reads messages differently, their ids change and importing again gives them twice.
+- Names in headers are decoded after the addresses are taken apart, so an encoded name cannot add people or pass for an address.
+- Character sets: what the message names, else UTF-8, else Windows-1252. Gmail's rule stays the other way round (UTF-8 first), because Gmail already converts.
+- mbox: a message begins at a `From ` line with a date (or nothing) after it, after an empty line. `>From ` marks are undone. Files are streamed with one message in memory, at most 50 MB each; larger ones are passed over and reported as `bytes: null`. Each message says where it ends, so 5b-2 can go on from there.
+- Limits: 20 levels and 1000 parts, 20,000 header lines per part, 8 MB of source per text part.
+- Not read: attached messages (also those forwarded as an attachment; they are listed as attachments), Outlook `.msg` and `.pst`, encrypted mail. Google Takeout's own label header is not used yet: 5b-2 should decide what to do with exported spam and trash.
+- Tried on hand-written messages only, no real export yet.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

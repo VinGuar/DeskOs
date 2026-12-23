@@ -271,6 +271,9 @@ importers:
 
   packages/connectors/google:
     dependencies:
+      '@deskos/connector-mail':
+        specifier: workspace:*
+        version: link:../mail
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
@@ -294,6 +297,12 @@ importers:
       '@deskos/testkit':
         specifier: workspace:*
         version: link:../../testkit
+
+  packages/connectors/mail:
+    dependencies:
+      '@deskos/core':
+        specifier: workspace:*
+        version: link:../../core
 
   packages/connectors/oauth:
     dependencies:
