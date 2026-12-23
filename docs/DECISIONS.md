@@ -580,6 +580,22 @@
 - `ConnectorContext.stateDir` is `<workspace>/.deskos/connectors/<id>`: inside the workspace, so two workspaces with the same connector id share nothing. `connect --remove` keeps it (it holds ids and fingerprints, no event text), so connecting again only brings what changed.
 - `builtInConnectors` takes `resolve` beside `fetch`: tests of feeds must pass both, or they look up real names.
 
+## 2026-12-23: Reading Gmail (M4-T02, part 3a)
+- Part 3 is split: 3a is the connector on a scripted mailbox, 3b its config and daemon wiring.
+- Decision: `GmailConnector` (provider `google`, kind `email`, read only, scope `gmail.readonly`). First it lists the last 30 days, then it follows the mailbox's history. The place in the history is asked for before the listing starts, so mail that arrives meanwhile comes as a change.
+- `gmail.metadata` was the narrower scope: it gives headers but not what a message says, which triage and Ask need. Google classes both as restricted.
+- Cost: a message takes a request of its own, 60 quota units in full, and a user has 6,000 a minute. So a call reads at most 25 messages, or for 15 s. A busy mailbox's first 30 days take minutes. No pacing here: a rate limit ends the call with what it has, and the next one waits. No batch requests: they are POSTs, and the client can only send GET.
+- Cursor: `h`, the last history record handled (any record's id works as a start, so no page tokens for changes); `list` while the first listing goes on; `done`, the last message handled within a page or a record, so a call that stops midway loses nothing.
+- Every change, also of a label, hands over the whole message as it is now. A bulk change of old mail therefore reads all of it again, and can bring in mail older than 30 days. Alternative: items that hold only labels; rejected, whoever reads an item would have to merge.
+- Deleted, trashed, and spam messages come as `id` and `status: "deleted"`, nothing else. Drafts and chats are left out.
+- History too old (404, after about a week): list the last 30 days again. A page of the listing refused (400): start it over once, then go on with new mail and say so in `health`. A message whose answer cannot be read, or is over 20 MB, is left out and counted in `health`, in memory only.
+- Items: kind `email.message`, `source_id` `message:<id>`, `occurred_at` when Gmail got it. Unlike the calendar, `data` has a shape of our own (`MailMessage`), because Gmail hands out nested MIME parts: people as address and name, subject, thread, labels, message ids, `bulk`, text up to 20,000 characters, and names, types, and sizes of attachments. The Outlook connector (M4-T04) can use the same shape. Attachments are never fetched.
+- Text is the plain part, else the HTML turned into text by a small reader of our own that takes linear time. Control and invisible characters are dropped, since they can hide text from the owner that a model would see. Text hidden by styles in HTML is still in there: it is untrusted content like the rest.
+- Alternatives: `html-to-text`, `mailparser` (dependencies for a small job; Gmail already splits the parts); `threads.get` (120 units, sends a whole thread again for one new message).
+- Known gaps: what was deleted while the history had lapsed stays, and mail older than 30 days from such a gap is not read (as for the calendar, for M4-T07). Labels of the owner's own come as ids, not names. Whether Gmail decodes encoded headers (RFC 2047) and always hands out UTF-8 is from memory: check with the first real mailbox.
+- `GoogleClient` now sends to two fixed addresses, named per endpoint. `dailyLimitExceeded` counts as a rate limit.
+- No new outside dependencies. Nothing tried against Google yet.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".
@@ -645,6 +661,13 @@
   - `end` is exclusive. `description` can hold HTML. Event ids: 5 to 1024 characters. Above `maxAttendees` only the participant is returned.
   - `calendarList.list`: `maxResults` 100 by default, at most 250; `calendar.calendarlist.readonly` is enough. `selected` means shown in the calendar UI, `summaryOverride` is the user's own name for it.
   - Not documented there: how long tokens are, how far repeating events expand without `timeMax`, whether a sync token keeps the first request's window (assumed here), what free/busy access returns.
+- Gmail API (read 2026-12-23 through a page-reading helper, from developers.google.com `/workspace/gmail/api/guides/sync`, `/guides/filtering`, `/guides/labels`, `/guides/handle-errors`, `/reference/quota`, `/reference/rest/v1/Format`, and the pages of `users.messages` with `list`, `get`, and `attachments`, `users.history/list`, `users/getProfile`; nothing tried yet):
+  - Address: `https://gmail.googleapis.com/gmail/v1/users/me/...`. `gmail.readonly` is enough for profile, messages, and history. `gmail.metadata` allows neither `q` nor the formats `full` and `raw`.
+  - `messages.list`: 100 by default, at most 500, ids and thread ids only. `q` takes `after:` with epoch seconds; plain dates mean midnight Pacific time. The guide calls the first message in the list the most recent; the reference does not state an order.
+  - `history.list`: in order of rising id, ids have gaps, 100 by default, at most 500. A start that is too old is a 404: list in full. Kept "at least a week", in rare cases only hours. `messagesDeleted` means deleted for good, not trashed. The answer's own `historyId` is the mailbox's current one.
+  - `body.data` is base64url; with `attachmentId` the contents need a request of their own.
+  - Quota units: profile 1, history 2, list 5, get 20 (60 with `full` or `raw`), `threads.get` 40 (120). 6,000 a minute per user, 1,200,000 per project. Limits answer 403 (`rateLimitExceeded`, `userRateLimitExceeded`, `dailyLimitExceeded`) or 429.
+  - Not documented there: how long page tokens live, the character set of `data`, whether headers come decoded, the `CHAT` label (from memory).
 - GitHub REST API (read 2026-12-22 from docs.github.com, the pages under /en/rest; schemas then checked against live answers for the public repository `cli/cli` without a token; nothing tried with a token yet):
   - Versions `2026-03-10` (used here) and `2022-11-28` (until March 10, 2028; the default without `X-GitHub-Api-Version`). A retired version answers 410. `User-Agent` is required.
   - Fine-grained token permissions (all read): pulls and reviews "Pull requests", issues "Issues", commits "Contents", `/actions/runs` "Actions", `/commits/{ref}/status` "Commit statuses", deployments and their statuses "Deployments", the repository "Metadata". `GET /user` is open to them. No check runs endpoint appears in either the permissions page or the list of endpoints open to fine-grained tokens.

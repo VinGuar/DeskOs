@@ -10,8 +10,8 @@ const HASH = /^[\w-]{8}$/;
 /** Printable, and nothing JSON would have to escape. */
 const TOKEN = /^[!#-[\]-~]+$/;
 const syncToken = z.string().max(MAX_SYNC_TOKEN).regex(TOKEN);
-const pageToken = z.string().max(MAX_PAGE_TOKEN).regex(TOKEN);
-const seconds = z.number().int().nonnegative().max(1e11);
+export const pageToken = z.string().max(MAX_PAGE_TOKEN).regex(TOKEN);
+export const seconds = z.number().int().nonnegative().max(1e11);
 
 const cursorSchema = z.object({
   v: z.literal(1),

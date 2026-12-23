@@ -1,12 +1,17 @@
 import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
 import type { z } from "zod";
-import { type Endpoint, GOOGLE_API } from "./endpoints.ts";
+import type { Endpoint } from "./endpoints.ts";
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
 const DEFAULT_RETRY_MS = 60_000;
 const MAX_RETRY_MS = 3_600_000;
-const LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
+const LIMIT_REASONS = new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "quotaExceeded",
+  "dailyLimitExceeded",
+]);
 const API_OFF_REASONS = new Set(["accessNotConfigured", "SERVICE_DISABLED"]);
 
 export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -45,8 +50,8 @@ export class GoogleFailure extends ConnectorFailure {
 }
 
 /**
- * Read-only client for Google's APIs: it can only send GET, only to Google's
- * API address, and follows no redirects. A refused token is replaced once.
+ * Read-only client for Google's APIs: it can only send GET, only to the API
+ * addresses in `endpoints.ts`, and follows no redirects. A refused token is replaced once.
  * Nothing else is retried: failures say how long to wait and the sync engine
  * decides.
  */
@@ -142,9 +147,9 @@ export class GoogleClient {
   }
 }
 
-function urlOf({ path, query }: Endpoint<unknown>): string {
+function urlOf({ origin, path, query }: Endpoint<unknown>): string {
   const search = new URLSearchParams(query).toString();
-  return GOOGLE_API + path + (search === "" ? "" : `?${search}`);
+  return origin + path + (search === "" ? "" : `?${search}`);
 }
 
 /** The error's reason words, from both shapes Google uses. Anything unlike a word is dropped. */
@@ -190,7 +195,11 @@ async function readText(res: Response, maxBytes: number, signal: AbortSignal): P
     for await (const chunk of res.body) {
       size += chunk.byteLength;
       // Leaving the loop cancels the rest of the download.
-      if (size > maxBytes) throw new GoogleFailure("error", "Google sent a far too large answer");
+      if (size > maxBytes) {
+        throw new GoogleFailure("error", "Google sent a far too large answer", {
+          httpStatus: res.status,
+        });
+      }
       text += decoder.decode(chunk, { stream: true });
     }
   } catch (err) {

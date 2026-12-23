@@ -77,3 +77,66 @@ export const eventPageSchema = z.object({
   nextSyncToken: z.string().min(1).optional(),
 });
 export type EventPage = z.output<typeof eventPageSchema>;
+
+/** A 64-bit number, sent as text. */
+export const historyId = z.string().regex(/^\d{1,20}$/);
+export const messageId = z.string().regex(/^[\w-]{1,128}$/);
+const messageRef = z.object({ id: messageId });
+
+export const messagePageSchema = z.object({
+  /** Newest first, as far as Google's guide says. Absent when there are none. */
+  messages: z.array(messageRef).default([]),
+  nextPageToken: z.string().min(1).optional(),
+});
+export type MessagePage = z.output<typeof messagePageSchema>;
+
+const changes = z.array(z.object({ message: messageRef })).default([]);
+const historyRecordSchema = z.object({
+  id: historyId,
+  messagesAdded: changes,
+  /** Deleted for good. Moving to the trash is a label. */
+  messagesDeleted: changes,
+  labelsAdded: changes,
+  labelsRemoved: changes,
+});
+export type HistoryRecord = z.output<typeof historyRecordSchema>;
+
+export const historyPageSchema = z.object({
+  history: z.array(historyRecordSchema).default([]),
+  nextPageToken: z.string().min(1).optional(),
+  /** Where the mailbox stands now, not where this page ends. */
+  historyId,
+});
+export type HistoryPage = z.output<typeof historyPageSchema>;
+
+/** One part of a message. Parts hold parts. */
+const partSchema = z.object({
+  mimeType: z.string().default(""),
+  /** Set for attachments only. */
+  filename: z.string().default(""),
+  headers: z.array(z.object({ name: z.string(), value: z.string() })).default([]),
+  body: z
+    .object({
+      /** The contents are not here and take a request of their own. */
+      attachmentId: z.string().optional(),
+      size: z.number().optional(),
+      /** base64url */
+      data: z.string().optional(),
+    })
+    .default({}),
+  get parts(): z.ZodOptional<z.ZodArray<typeof partSchema>> {
+    return z.array(partSchema).optional();
+  },
+});
+export type MessagePart = z.output<typeof partSchema>;
+
+export const gmailMessageSchema = z.object({
+  id: messageId,
+  threadId: z.string().optional(),
+  labelIds: z.array(z.string()).default([]),
+  snippet: z.string().default(""),
+  /** When Gmail got it, in milliseconds, as text. */
+  internalDate: z.string().optional(),
+  payload: partSchema.optional(),
+});
+export type GmailMessage = z.output<typeof gmailMessageSchema>;
