@@ -58,9 +58,11 @@ describe("DaemonClient", () => {
     const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
     await client.audit("w");
     await client.audit("w", { action: "approval.*", limit: 5 });
+    await client.audit("w", { limit: 5, syncs: false });
     expect(seen.map((s) => s.url)).toEqual([
       "/api/workspaces/w/audit",
       "/api/workspaces/w/audit?action=approval.*&limit=5",
+      "/api/workspaces/w/audit?limit=5&syncs=0",
     ]);
   });
 

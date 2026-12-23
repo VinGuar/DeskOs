@@ -135,6 +135,88 @@ describe("syncs on a schedule", () => {
   });
 });
 
+describe("what the owner is told", () => {
+  it("says how it went, how much is kept, and when it is read next", async () => {
+    const { open } = setup();
+    const { w, later } = await open();
+    await w.scheduler.idle();
+    const first = await w.syncStatus("mail");
+    expect(first).toMatchObject({ every_minutes: 15, running: false, more: false, error: null });
+    expect(first.items).toBe(3);
+    expect(Date.parse(first.next_at ?? "") - Date.parse(first.last_ok_at ?? "")).toBe(15 * MINUTE);
+    await later(15);
+    const second = await w.syncStatus("mail");
+    expect(Date.parse(second.last_ok_at ?? "")).toBe(Date.parse(first.next_at ?? ""));
+  });
+
+  it("names the first sync that asks the source again, not one that only waits", async () => {
+    const { source, open, reads } = setup();
+    source.failNext("read", "unauthorized");
+    const { w, later } = await open();
+    await w.scheduler.idle();
+    const { next_at, error, last_ok_at } = await w.syncStatus("mail");
+    expect(last_ok_at).toBeNull();
+    const next = Date.parse(next_at ?? "");
+    const retry = Date.parse(error?.retry_at ?? "");
+    expect(next).toBeGreaterThanOrEqual(retry);
+    expect(next - retry).toBeLessThan(15 * MINUTE);
+    // Step by step: a jump would run the early ones at the time it ends.
+    const runs = (next - Date.parse(error?.at ?? "")) / (15 * MINUTE);
+    for (let i = 1; i < runs; i++) await later(15);
+    expect(reads()).toBe(1);
+    await later(15);
+    expect(reads()).toBe(2);
+  });
+
+  it("has nothing to say about one that is not read, and does not sync it", async () => {
+    const { open, reads } = setup();
+    const { w } = await open([{ ...mail, enabled: false }]);
+    expect(await w.syncStatus("mail")).toEqual({
+      every_minutes: null,
+      next_at: null,
+      running: false,
+      last_ok_at: null,
+      more: false,
+      error: null,
+      items: 0,
+    });
+    expect(await w.syncNow("mail")).toBe(false);
+    expect(reads()).toBe(0);
+  });
+
+  it("keeps what the connector says it left out, which a read cannot tell", async () => {
+    const { source, open } = setup();
+    source.healthReport = { status: "degraded", message: "one folder cannot be read" };
+    const { w } = await open();
+    await w.scheduler.idle();
+    expect((await w.syncStatus("mail")).error).toBeNull();
+    expect(w.connectors.get("mail")?.health).toMatchObject({
+      status: "degraded",
+      message: "one folder cannot be read",
+    });
+  });
+
+  it("does not let that question hold up the kill switch", async () => {
+    const { source, open } = setup();
+    source.failNext("health", "hang");
+    const { w } = await open();
+    await expect.poll(() => source.calls.some((c) => c.op === "health"), WAIT).toBe(true);
+    await w.pause();
+    expect(w.scheduler.paused).toBe(true);
+    expect(await w.synced.count("mail")).toBe(3);
+  });
+
+  it("says that a sync runs", async () => {
+    const { source, open, reads } = setup();
+    source.failNext("read", "hang");
+    const { w } = await open();
+    await expect.poll(reads, WAIT).toBe(1);
+    expect((await w.syncStatus("mail")).running).toBe(true);
+    await w.pause();
+    expect((await w.syncStatus("mail")).running).toBe(false);
+  });
+});
+
 describe("the kill switch", () => {
   it("stops a sync that runs, and nothing is read until it is off", async () => {
     const { source, open, reads } = setup();

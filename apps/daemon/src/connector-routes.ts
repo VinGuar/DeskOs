@@ -2,7 +2,7 @@ import { type PasteConnector, PasteError, pasteInputSchema } from "@deskos/conne
 import { CorruptSecretsError, SecretsLockedError } from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import type { ConnectorAuth } from "./connectors.ts";
+import { type ConnectorAuth, connectorLabel } from "./connectors.ts";
 import { serverValuesSchema } from "./server-values.ts";
 import { SignInError } from "./sign-ins.ts";
 import { OWNER, type WorkspaceRuntime } from "./workspace-runtime.ts";
@@ -54,11 +54,16 @@ export function registerConnectorRoutes(
   readBody: ReadBody,
 ): void {
   api.get("/workspaces/:ws/connectors", (c) =>
-    withWorkspace(c, (w) =>
+    withWorkspace(c, async (w) =>
       c.json({
-        connectors: w.connectors
-          .list()
-          .map((info) => ({ ...info, auth: w.connectorAuth.get(info.id) })),
+        connectors: await Promise.all(
+          w.connectors.list().map(async (info) => ({
+            ...info,
+            label: connectorLabel(info),
+            auth: w.connectorAuth.get(info.id),
+            sync: await w.syncStatus(info.id),
+          })),
+        ),
         problems: w.connectorProblems,
       }),
     ),
@@ -94,6 +99,19 @@ export function registerConnectorRoutes(
     withWorkspace(c, async (w) => {
       const connector = await w.checkConnector(c.req.param("id") ?? "");
       return connector ? c.json({ connector }) : c.json({ error: "unknown_connector" }, 404);
+    }),
+  );
+
+  /** Starts a sync and does not wait for it: the bus says when it ends. */
+  api.post("/workspaces/:ws/connectors/:id/sync", (c) =>
+    withWorkspace(c, async (w) => {
+      const id = c.req.param("id") ?? "";
+      if (!w.connectors.get(id)) return c.json({ error: "unknown_connector" }, 404);
+      if (w.paused) return c.json({ error: "paused", detail: "automation is paused" }, 409);
+      if (!(await w.syncNow(id))) {
+        return c.json({ error: "not_read", detail: "this connector is not read" }, 409);
+      }
+      return c.json({ started: true }, 202);
     }),
   );
 

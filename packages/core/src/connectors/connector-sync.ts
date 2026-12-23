@@ -130,6 +130,10 @@ export class ConnectorSync {
     return result;
   }
 
+  isRunning(id: string): boolean {
+    return this.#running.has(id);
+  }
+
   /** Undefined: never synced. */
   state(id: string): Promise<SyncState | undefined> {
     return this.#load(id);

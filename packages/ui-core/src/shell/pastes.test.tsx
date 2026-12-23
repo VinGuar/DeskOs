@@ -22,7 +22,20 @@ const place = (id: string, kind: string, enabled = true): ConnectorView => ({
   id,
   kind,
   provider: "paste",
+  label: `Pasted ${kind}`,
+  auth: "none",
+  effective: ["read"],
+  health: { status: "unknown" },
   config: { enabled },
+  sync: {
+    every_minutes: 60,
+    next_at: null,
+    running: false,
+    last_ok_at: null,
+    more: false,
+    error: null,
+    items: 0,
+  },
 });
 
 const paste: PasteView = {

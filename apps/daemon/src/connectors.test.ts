@@ -24,6 +24,7 @@ import {
 } from "./connect.ts";
 import { type BuiltInConnectorOptions, builtInConnectors } from "./connectors.ts";
 import { Daemon } from "./daemon.ts";
+import { OWNER } from "./workspace-runtime.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -64,7 +65,11 @@ function fakeGitHub() {
 
 const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
 
-async function setup(connectors: Record<string, unknown[]>, network?: BuiltInConnectorOptions) {
+async function setup(
+  connectors: Record<string, unknown[]>,
+  network?: BuiltInConnectorOptions,
+  syncConnectors = false,
+) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const configDir = path.join(t.dir, "config");
@@ -88,7 +93,7 @@ async function setup(connectors: Record<string, unknown[]>, network?: BuiltInCon
     port: 0,
     os: new FakeOsAdapter(),
     connectorProviders: builtInConnectors(network ?? { fetch: github.fetch }),
-    syncConnectors: false,
+    syncConnectors,
     onError: (e) => errors.push(String(e)),
   });
   let stopped = false;
@@ -113,6 +118,54 @@ async function setup(connectors: Record<string, unknown[]>, network?: BuiltInCon
   };
   return { t, configDir, keychain, github, errors, daemon, stop, workspace, call };
 }
+
+describe("syncs in the API", () => {
+  it("shows where a sync stands and starts one, and the audit log can leave them out", async () => {
+    const off = { ...gh, id: "old", enabled: false };
+    const s = await setup({ side: [gh, off] }, undefined, true);
+    const w = s.workspace("side");
+    await w.scheduler.idle();
+    const list = async () => (await s.call("GET", "side/connectors")).json.connectors;
+    expect(await list()).toMatchObject([
+      {
+        label: "GitHub",
+        sync: { every_minutes: 10, last_ok_at: null, error: { kind: "unauthorized" }, items: 0 },
+      },
+      { label: "GitHub", sync: { every_minutes: null, error: null } },
+    ]);
+
+    await w.setConnectorToken("gh", GOOD[0] ?? "", OWNER);
+    await w.scheduler.idle();
+    const before = s.github.calls.length;
+    expect(await s.call("POST", "side/connectors/gh/sync")).toMatchObject({ status: 202 });
+    await w.scheduler.idle();
+    expect(s.github.calls.length).toBeGreaterThan(before);
+    const [first] = await list();
+    expect(first.sync).toMatchObject({ error: null, running: false });
+    expect(first.sync.last_ok_at).toEqual(expect.any(String));
+    // Where the source was read up to stays in the daemon.
+    expect(first.sync).not.toHaveProperty("cursor");
+
+    const refused = async (id: string) => {
+      const { status, json } = await s.call("POST", `side/connectors/${id}/sync`);
+      return [status, json.error];
+    };
+    expect(await refused("nope")).toEqual([404, "unknown_connector"]);
+    expect(await refused("old")).toEqual([409, "not_read"]);
+    await w.pause();
+    expect(await refused("gh")).toEqual([409, "paused"]);
+
+    const actions = async (query: string) =>
+      (await s.call("GET", `side/audit${query}`)).json.entries.map(
+        (e: { action: string }) => e.action,
+      );
+    expect(await actions("")).toContain("connector.read");
+    const quiet = await actions("?syncs=0");
+    expect(quiet).toContain("connector.token_set");
+    expect(quiet).not.toContain("connector.read");
+    expect((await s.call("GET", "side/audit?syncs=no")).status).toBe(400);
+  });
+});
 
 describe("connectors from config", () => {
   it("sets one up without calling its source, and packs see it", async () => {

@@ -901,6 +901,17 @@
 - Not done: reading a connector's items opens every file, which is too slow to do per question at thousands of items (for M4-T09); purging raw bodies after N days (SPEC 9.8).
 - No new dependencies.
 
+## 2026-12-23: Connectors view (M4-T07, part 3a)
+- A view of its own, always in the sidebar, also with no connector (it then says how to add one). The number beside it is how many are not connected.
+- `GET connectors` sends each connector's `label` and `sync` (last good sync, last failure, when the source is asked next, how many items are kept). Never the cursor: it can hold what the source put in it. Labels come from the daemon, so the UI knows no service by name.
+- `next_at` is the first run that asks the source again. Runs during the wait after a failure ask nothing, so showing the scheduler's next run would promise too much.
+- After a sync that read everything, the daemon also asks the connector how it is: one or two requests more per round. A read that works sets health to "ok", which hid what a connector had to leave out (a listing the token may not read, a folder that does not open). The kill switch does not wait for the answer. Alternative: a page that carries notes; better, but a change to the contract and to every connector.
+- `POST connectors/:id/sync` starts a sync and answers at once (202). Refused with 409 while automation is paused or when the connector is not read. "Sync now" is off while the source itself asked for a wait.
+- No new bus topic: the UI follows `scheduler.run.*` for tasks of kind `connector.sync`.
+- Audit view: regular syncs (`connector.read` by the system) are left out until the owner types a filter; the line above the table says so. The API's default still returns everything (`syncs=0` leaves them out), and the log on disk is unchanged.
+- One that is not connected shows the `connect` command. Forms and the sign-in button are part 3b.
+- No new dependencies.
+
 ## 2026-12-23: Syncs on a schedule (M4-T07, part 2)
 - `SyncSchedule` in the daemon: one task in core's `Scheduler` per connector that may be read (kind `connector.sync`). So the kill switch stops syncs, and a restart neither repeats nor forgets one. Schedules of connectors that are gone from the config or turned off are dropped; what they had brought in stays until part 4.
 - Minutes between syncs: 5 for Google, Microsoft, folders, and mail files; 10 for GitHub and Slack (many requests a round); 30 for calendar addresses and files (the whole calendar is downloaded) and MCP servers (each sync runs somebody's program); 60 for pastes, which are synced when added or removed; 15 for any other. Not in the config until somebody needs it.

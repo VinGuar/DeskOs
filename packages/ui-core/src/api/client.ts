@@ -385,12 +385,43 @@ export interface NewJobInput {
 
 export type JobAction = "cancel" | "resume" | "discard" | "reject";
 
+/** Where a connector's sync stands. Messages can quote the source: untrusted text. */
+export const syncStatusSchema = z.looseObject({
+  /** Null: it is not read by itself. */
+  every_minutes: z.number().nullable(),
+  /** When the source is asked next. */
+  next_at: z.string().nullable(),
+  running: z.boolean(),
+  last_ok_at: z.string().nullable(),
+  /** The source had more when the last sync ended. */
+  more: z.boolean(),
+  error: z
+    .looseObject({
+      kind: z.enum(["unauthorized", "rate_limited", "error"]),
+      message: z.string(),
+      at: z.string(),
+      retry_at: z.string(),
+    })
+    .nullable(),
+  /** How many items are stored. */
+  items: z.number(),
+});
+export type SyncStatusView = z.output<typeof syncStatusSchema>;
+
 /** One configured connector, as far as the shell uses it. */
 export const connectorViewSchema = z.looseObject({
   id: z.string(),
   kind: z.string(),
   provider: z.string(),
+  /** What the owner calls it. */
+  label: z.string(),
+  /** How it is connected: `none` when there is nothing to do. */
+  auth: z.string(),
+  /** What it can be used for now. */
+  effective: z.array(z.string()),
+  health: z.looseObject({ status: z.string(), message: z.string().optional() }),
   config: z.looseObject({ enabled: z.boolean() }),
+  sync: syncStatusSchema,
 });
 export type ConnectorView = z.output<typeof connectorViewSchema>;
 
@@ -516,13 +547,15 @@ export class DaemonClient {
     );
   }
 
+  /** `syncs: false` leaves out what the regular syncs read. */
   async audit(
     workspaceId: string,
-    filter: { action?: string; limit?: number } = {},
+    filter: { action?: string; limit?: number; syncs?: boolean } = {},
   ): Promise<{ entries: AuditEntryView[]; total: number; skipped: number }> {
     const query = new URLSearchParams();
     if (filter.action) query.set("action", filter.action);
     if (filter.limit !== undefined) query.set("limit", String(filter.limit));
+    if (filter.syncs === false) query.set("syncs", "0");
     const qs = query.size > 0 ? `?${query.toString()}` : "";
     return this.#call(
       "GET",
@@ -863,6 +896,16 @@ export class DaemonClient {
         connectors: z.array(connectorViewSchema),
         problems: z.array(connectorProblemSchema),
       }),
+    );
+  }
+
+  /** Starts a sync. A `scheduler.run.*` event says when it ended. */
+  async syncConnector(workspaceId: string, connectorId: string): Promise<void> {
+    await this.#call(
+      "POST",
+      `${ws(workspaceId)}/connectors/${encodeURIComponent(connectorId)}/sync`,
+      z.object({ started: z.literal(true) }),
+      {},
     );
   }
 

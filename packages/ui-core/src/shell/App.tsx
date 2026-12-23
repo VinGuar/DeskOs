@@ -27,6 +27,12 @@ import {
   NoteSourceView,
   useChat,
 } from "./chat.tsx";
+import {
+  type ConnectorsState,
+  ConnectorsView,
+  needsConnecting,
+  useConnectors,
+} from "./connectors.tsx";
 import { HomeView } from "./home.tsx";
 import { Icon } from "./icons.tsx";
 import { isActive, needsOwner } from "./job-state.ts";
@@ -91,6 +97,7 @@ export interface AppProps {
     chatPanelOpen: boolean;
     modes: Partial<ModesState>;
     pastes: Partial<PastesState>;
+    connectors: Partial<ConnectorsState>;
   }>;
 }
 
@@ -167,6 +174,14 @@ export function App(props: AppProps): ReactNode {
     ...(init.pastes ? { initial: init.pastes } : {}),
   });
 
+  const connectors = useConnectors({
+    client,
+    stream,
+    workspaceId: current,
+    onUnauthorized: fail,
+    ...(init.connectors ? { initial: init.connectors } : {}),
+  });
+
   const loadPending = useCallback(
     (ws: string) =>
       client.approvals(ws).then((r) => {
@@ -182,7 +197,7 @@ export function App(props: AppProps): ReactNode {
   const loadAudit = useCallback(
     (ws: string, filter: string) =>
       client
-        .audit(ws, { limit: 200, ...(validFilter(filter) ? { action: filter } : {}) })
+        .audit(ws, { limit: 200, ...(validFilter(filter) ? { action: filter } : { syncs: false }) })
         .then((r) => setAudit({ entries: r.entries, total: r.total }), fail),
     [client, fail],
   );
@@ -260,11 +275,12 @@ export function App(props: AppProps): ReactNode {
     (v: NavView) => {
       if (v === "jobs") openReview(null);
       if (v === "pastes") pastes.refresh();
+      if (v === "connectors") connectors.refresh();
       // A connector may have been signed in since the list was loaded.
       if (v === "approvals" && current !== null) void loadPending(current);
       setView(v);
     },
-    [openReview, pastes.refresh, current, loadPending],
+    [openReview, pastes.refresh, connectors.refresh, current, loadPending],
   );
 
   const openJobPage = useCallback(
@@ -523,6 +539,13 @@ export function App(props: AppProps): ReactNode {
     },
     { id: "modes", label: "Modes", icon: "layout" },
     ...(hasPastes ? [{ id: "pastes", label: "Pastes", icon: "file" } as const] : []),
+    {
+      id: "connectors",
+      label: "Connectors",
+      icon: "plug",
+      count: (connectors.state.connectors ?? []).filter(needsConnecting).length,
+      countLabel: "not connected",
+    },
     { id: "audit", label: "Audit log", icon: "log" },
   ];
   const jobsWord = labels.job.plural;
@@ -533,6 +556,7 @@ export function App(props: AppProps): ReactNode {
       ["jobs", jobsWord],
       ["approvals", "Approvals"],
       ["modes", "Modes"],
+      ["connectors", "Connectors"],
       ["audit", "Audit log"],
     ];
     const list: PaletteCommand[] = [
@@ -751,6 +775,15 @@ export function App(props: AppProps): ReactNode {
         onChange={pastes.change}
         onSave={() => void pastes.save()}
         onDelete={(id) => void pastes.remove(id)}
+      />
+    );
+  } else if (view === "connectors") {
+    content = (
+      <ConnectorsView
+        state={connectors.state}
+        workspaceId={currentWorkspace.id}
+        paused={paused}
+        onSync={(id) => void connectors.sync(id)}
       />
     );
   } else if (view === "approvals") {

@@ -3514,6 +3514,62 @@ select.dk-input {
   }
 }
 
+/* Connectors */
+.dk-connectors {
+  display: grid;
+  gap: 16px;
+}
+
+.dk-connector-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+}
+
+.dk-connector {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.dk-connector + .dk-connector {
+  border-top: 1px solid var(--dk-border);
+}
+
+.dk-connector-text {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dk-connector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.dk-connector-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dk-connector-problem {
+  color: var(--dk-text-2);
+  font-size: 13px;
+}
+
+.dk-connector-facts {
+  color: var(--dk-text-3);
+  font-size: 12.5px;
+}
+
 /* Pastes */
 .dk-pastes {
   display: grid;

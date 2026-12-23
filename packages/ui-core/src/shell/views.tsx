@@ -299,7 +299,11 @@ export function AuditTable(props: {
             onChange={(e) => props.onFilter(e.target.value)}
           />
         </div>
-        <p className="dk-muted">{`Showing ${rows.length} of ${props.total}, newest first.`}</p>
+        <p className="dk-muted">
+          {`Showing ${rows.length} of ${props.total}, newest first.${
+            props.filter === "" ? " Without regular syncs: filter by connector.read for those." : ""
+          }`}
+        </p>
       </div>
       {rows.length === 0 ? (
         <EmptyState icon="log" title="Nothing logged yet" />

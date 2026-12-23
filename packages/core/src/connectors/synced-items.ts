@@ -112,6 +112,11 @@ export class SyncedItemStore {
     return out;
   }
 
+  /** How many items `list` would look at, without reading them. */
+  async count(connectorId: string): Promise<number> {
+    return (await this.#store(connectorId).ids()).length;
+  }
+
   /** Deletes everything a connector brought in. */
   async clear(connectorId: string): Promise<void> {
     await fsp.rm(this.#store(connectorId).dir, {

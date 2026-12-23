@@ -82,12 +82,30 @@ export class SyncSchedule {
 
   /**
    * Syncs a connector as soon as possible: after a run that is going on, or
-   * once the kill switch is off. Nothing happens for one that has no schedule.
+   * once the kill switch is off. False, and nothing happens, for one that has
+   * no schedule.
    */
-  async soon(id: string): Promise<void> {
-    if (!this.#opts.scheduler.get(taskId(id))) return;
+  async soon(id: string): Promise<boolean> {
+    if (!this.#opts.scheduler.get(taskId(id))) return false;
     this.#atOnce.add(id);
     await this.#again(id);
+    return true;
+  }
+
+  /** Minutes from one sync to the next. Null: this connector is not read by itself. */
+  everyMinutes(id: string): number | null {
+    const trigger = this.#opts.scheduler.get(taskId(id))?.trigger;
+    return trigger?.type === "interval" ? trigger.every_ms / MINUTE : null;
+  }
+
+  /** When the source is asked next. Runs before `notBefore` (the wait after a failure) do not ask it. */
+  nextAt(id: string, notBefore: string | null): string | null {
+    const next = this.#opts.scheduler.get(taskId(id))?.next_run_at;
+    const every = (this.everyMinutes(id) ?? 0) * MINUTE;
+    if (!next || every === 0) return null;
+    const at = Date.parse(next);
+    const wait = notBefore === null ? 0 : Math.max(0, Date.parse(notBefore) - at);
+    return new Date(at + Math.ceil(wait / every) * every).toISOString();
   }
 
   /** Resolves when no sync runs. */
@@ -105,6 +123,24 @@ export class SyncSchedule {
       throw new Error("the sync was stopped");
     }
     if (outcome === "more" && this.#opts.hurries(id)) await this.#again(id);
+    if (outcome === "ok") await this.#check(id, signal);
+  }
+
+  /**
+   * A read that worked says "ok" and no more. Only the connector knows what it
+   * had to leave out, such as one folder it may not open.
+   */
+  async #check(id: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    let onAbort = () => {};
+    // The kill switch waits for this run, and a source can take a minute to answer.
+    const aborted = new Promise<void>((resolve) => {
+      onAbort = resolve;
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const checked = this.#opts.connectors.checkHealth(id).then(() => {}, this.#opts.onError);
+    await Promise.race([checked, aborted]);
+    signal.removeEventListener("abort", onAbort);
   }
 
   async #again(id: string): Promise<void> {

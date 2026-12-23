@@ -44,6 +44,7 @@ import {
   ScratchSandboxProvider,
   SecretStore,
   SyncedItemStore,
+  type SyncState,
   sandboxProviderPoint,
   saveIndexSnapshot,
   UnsentStore,
@@ -159,6 +160,19 @@ export class ApprovalBlockedError extends Error {
     super(message);
     this.name = "ApprovalBlockedError";
   }
+}
+
+export interface SyncStatus {
+  /** Null: it is not read by itself. */
+  readonly every_minutes: number | null;
+  readonly next_at: string | null;
+  readonly running: boolean;
+  readonly last_ok_at: string | null;
+  /** The source had more when the last sync ended. */
+  readonly more: boolean;
+  readonly error: SyncState["error"];
+  /** How many items are stored. */
+  readonly items: number;
 }
 
 /** The one human who decides approvals on a local install. */
@@ -711,6 +725,25 @@ export class WorkspaceRuntime {
     });
     await this.#schedule.soon(id);
     return true;
+  }
+
+  /** Where a connector's sync stands, for the owner. Without the cursor, which is the source's. */
+  async syncStatus(id: string): Promise<SyncStatus> {
+    const [state, items] = await Promise.all([this.sync.state(id), this.synced.count(id)]);
+    return {
+      every_minutes: this.#schedule.everyMinutes(id),
+      next_at: this.#schedule.nextAt(id, state?.error?.retry_at ?? null),
+      running: this.sync.isRunning(id),
+      last_ok_at: state?.last_ok_at ?? null,
+      more: state?.more ?? false,
+      error: state?.error ?? null,
+      items,
+    };
+  }
+
+  /** Syncs a connector now. False: it is not one that is read. */
+  syncNow(id: string): Promise<boolean> {
+    return this.#schedule.soon(id);
   }
 
   /** Asks a connector how it is, unless the config turns it off. */

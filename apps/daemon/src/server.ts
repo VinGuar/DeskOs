@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import {
+  type AuditEntry,
   type EventBus,
   NotPendingError,
   panelPoint,
@@ -66,8 +67,14 @@ const auditQuery = z.object({
     .optional(),
   since: z.iso.datetime({ offset: true }).optional(),
   until: z.iso.datetime({ offset: true }).optional(),
+  /** "0" leaves out what the regular syncs read: there are hundreds a day. */
+  syncs: z.enum(["0", "1"]).default("1"),
   limit: z.coerce.number().int().min(1).max(1000).default(200),
 });
+/** A read nobody asked for by name. One a feature made stays in sight. */
+const isSync = (e: AuditEntry): boolean =>
+  e.action === "connector.read" && e.actor.type === "system";
+
 const clientFrame = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("subscribe"),
@@ -277,11 +284,12 @@ export class DaemonServer {
       this.#withWorkspace(c, async (w) => {
         const q = auditQuery.safeParse(c.req.query());
         if (!q.success) return c.json({ error: "bad_request", detail: q.error.message }, 400);
-        const { limit, ...filter } = q.data;
+        const { limit, syncs, ...filter } = q.data;
         const result = await w.audit.read(stripUndefined(filter));
+        const entries = syncs === "1" ? result.entries : result.entries.filter((e) => !isSync(e));
         return c.json({
-          entries: result.entries.slice(-limit),
-          total: result.entries.length,
+          entries: entries.slice(-limit),
+          total: entries.length,
           skipped: result.skipped.length,
         });
       }),

@@ -119,6 +119,27 @@ export interface BuiltConnector {
 /** Builds a connector from its config entry. Throws, with a message for the owner, when it cannot. */
 export type ConnectorFactory = (entry: ConnectorEntry, ctx: ConnectorContext) => BuiltConnector;
 
+/** What the owner calls each one. By provider, or by provider and kind where a provider has several. */
+const LABELS: ReadonlyMap<string, string> = new Map([
+  ["folder", "Documents from a folder"],
+  ["github", "GitHub"],
+  ["google calendar", "Google Calendar"],
+  ["google docs", "Google Docs"],
+  ["google email", "Gmail"],
+  ["ics", "Calendar address or file"],
+  ["mail-files", "Mail from exported files"],
+  ["mcp", "MCP server"],
+  ["microsoft calendar", "Outlook calendar"],
+  ["microsoft email", "Outlook mail"],
+  ["paste chat", "Pasted chat"],
+  ["paste email", "Pasted email"],
+  ["slack", "Slack"],
+]);
+
+export function connectorLabel(c: { provider: string; kind: string }): string {
+  return LABELS.get(`${c.provider} ${c.kind}`) ?? LABELS.get(c.provider) ?? c.provider;
+}
+
 /** By `provider`. */
 export type ConnectorProviders = ReadonlyMap<string, ConnectorFactory>;
 

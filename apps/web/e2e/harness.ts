@@ -52,6 +52,14 @@ writeFileSync(
         connectors: [
           { id: "team-chat", kind: "chat", provider: "paste", capabilities: ["read"] },
           { id: "old-mail", kind: "email", provider: "paste", capabilities: ["read"] },
+          // Nobody gave it a token (M4-T07).
+          {
+            id: "work-gh",
+            kind: "vcs",
+            provider: "github",
+            repositories: ["acme/office"],
+            capabilities: ["read"],
+          },
         ],
         // A mode from config (F2): listed read only, its hotkey bound at start.
         modes: [
@@ -152,6 +160,18 @@ const chatModel = new FakeChatModel((req) => {
 
 const PUSHED = "a".repeat(40);
 const DESTINATION = "github.com/acme/garden";
+const ISSUE = {
+  id: 1,
+  number: 1,
+  title: "Slugs in the lettuce",
+  state: "open",
+  html_url: "https://github.com/acme/garden/issues/1",
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  closed_at: null,
+  labels: [],
+  user: { login: "octo", id: 1 },
+};
 
 /** A scratch folder whose work can be "pushed": nothing leaves, it only says so. */
 class ShedProvider extends ScratchSandboxProvider {
@@ -171,15 +191,18 @@ class ShedProvider extends ScratchSandboxProvider {
   }
 }
 
-/** Has the one pushed branch, and takes pull requests. */
+/** Has one issue and the one pushed branch, and takes pull requests. */
 const github = async (href: string, init: { method?: string }) => {
   if (init.method === "POST") {
     const made = { number: 7, html_url: "https://github.com/acme/garden/pull/7" };
     return Response.json(made, { status: 201 });
   }
-  return new URL(href).pathname.includes("/git/ref/")
-    ? Response.json({ object: { sha: PUSHED } })
-    : Response.json({ login: "octo", id: 1 });
+  const { pathname } = new URL(href);
+  if (pathname.includes("/git/ref/")) return Response.json({ object: { sha: PUSHED } });
+  if (pathname.endsWith("/issues")) return Response.json([ISSUE]);
+  if (pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [] });
+  if (/\/(pulls|commits|deployments)$/.test(pathname)) return Response.json([]);
+  return Response.json({ login: "octo", id: 1 });
 };
 
 /** Its own pack: it adds a way to deliver, and nothing to see. */
@@ -279,8 +302,6 @@ const daemon = await Daemon.start({
   chatModel,
   os: desk,
   connectorProviders: builtInConnectors({ fetch: github }),
-  // This GitHub knows nothing to read.
-  syncConnectors: false,
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });
