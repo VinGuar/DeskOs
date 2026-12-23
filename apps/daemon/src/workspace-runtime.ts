@@ -50,6 +50,7 @@ import {
 import { z } from "zod";
 import {
   builtInConnectors,
+  type ConnectorAuth,
   type ConnectorProblem,
   type ConnectorProviders,
   connectorEntrySchema,
@@ -182,6 +183,8 @@ export class WorkspaceRuntime {
   readonly secrets: SecretStore;
   readonly connectors: ConnectorHost;
   readonly signIns: SignIns;
+  /** What the owner does to connect each one, by id. */
+  readonly connectorAuth: ReadonlyMap<string, ConnectorAuth>;
   /** Connectors in the config that are off because they could not be set up. */
   readonly connectorProblems: readonly ConnectorProblem[];
   readonly packs: PackHost;
@@ -213,6 +216,7 @@ export class WorkspaceRuntime {
     secrets: SecretStore;
     connectors: ConnectorHost;
     signIns: SignIns;
+    connectorAuth: ReadonlyMap<string, ConnectorAuth>;
     connectorProblems: ConnectorProblem[];
     packs: PackHost;
     notes: NoteSchemaRegistry;
@@ -234,6 +238,7 @@ export class WorkspaceRuntime {
     this.secrets = parts.secrets;
     this.connectors = parts.connectors;
     this.signIns = parts.signIns;
+    this.connectorAuth = parts.connectorAuth;
     this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.packs = parts.packs;
     this.notes = parts.notes;
@@ -306,6 +311,7 @@ export class WorkspaceRuntime {
     });
     // Before the packs, so features that need a connector find it.
     const connectorProblems: ConnectorProblem[] = [];
+    const connectorAuth = new Map<string, ConnectorAuth>();
     const signIns = new SignIns({
       audit,
       grantUses:
@@ -321,9 +327,14 @@ export class WorkspaceRuntime {
         entry,
         connectors,
         opts.connectorProviders ?? builtInConnectors(),
-        { secret: (name) => secretSlot(secrets, entry.id, name), ...withClock },
+        {
+          secret: (name) => secretSlot(secrets, entry.id, name),
+          stateDir: path.join(internalDir, "connectors", entry.id),
+          ...withClock,
+        },
       );
       if (setup.ok) {
+        connectorAuth.set(entry.id, setup.auth);
         if (setup.signIn) signIns.add(entry.id, setup.signIn);
         continue;
       }
@@ -438,6 +449,7 @@ export class WorkspaceRuntime {
       secrets,
       connectors,
       signIns,
+      connectorAuth,
       connectorProblems,
       packs,
       notes,
@@ -494,7 +506,7 @@ export class WorkspaceRuntime {
   }
 
   /**
-   * Stores a connector's token, or removes it with null, then asks the
+   * Stores a connector's token or secret address, or removes it with null, then asks the
    * connector how it is: a refused token had turned it off.
    */
   async setConnectorToken(
@@ -511,6 +523,11 @@ export class WorkspaceRuntime {
       outcome: "ok",
       target: id,
     });
+    return this.checkConnector(id);
+  }
+
+  /** Asks a connector how it is, unless the config turns it off. */
+  async checkConnector(id: string): Promise<ConnectorInfo | undefined> {
     if (this.connectors.get(id)?.config.enabled) await this.connectors.checkHealth(id);
     return this.connectors.get(id);
   }

@@ -6,8 +6,8 @@ import { definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeOsAdapter } from "@deskos/os-fake";
 import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
-import { connect, readSecret, type SecretInput } from "./connect.ts";
-import { builtInConnectors } from "./connectors.ts";
+import { checkConnector, connect, howToConnect, readSecret, type SecretInput } from "./connect.ts";
+import { type BuiltInConnectorOptions, builtInConnectors } from "./connectors.ts";
 import { Daemon } from "./daemon.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -49,7 +49,7 @@ function fakeGitHub() {
 
 const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
 
-async function setup(connectors: Record<string, unknown[]>) {
+async function setup(connectors: Record<string, unknown[]>, network?: BuiltInConnectorOptions) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const configDir = path.join(t.dir, "config");
@@ -72,7 +72,7 @@ async function setup(connectors: Record<string, unknown[]>) {
     catalog: new PackCatalog([board]),
     port: 0,
     os: new FakeOsAdapter(),
-    connectorProviders: builtInConnectors({ fetch: github.fetch }),
+    connectorProviders: builtInConnectors(network ?? { fetch: github.fetch }),
     onError: (e) => errors.push(String(e)),
   });
   let stopped = false;
@@ -298,6 +298,170 @@ describe("the connect command", () => {
     await expect(
       connect({ configDir, keychain, workspace: "side", connector: "gh", token: "x" }),
     ).rejects.toThrow(/not running/);
+  });
+});
+
+describe("calendar feeds and files", () => {
+  const feed = { id: "cal", kind: "calendar", provider: "ics" };
+  /** Built at runtime so scanners never see a literal. */
+  const secretPart = ["private", "abc123"].join("-");
+  const address = `webcal://cal.example.com/${secretPart}/basic.ics`;
+
+  function calendar(...titles: string[]): string {
+    const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
+    const events = titles.flatMap((title) => [
+      "BEGIN:VEVENT",
+      `UID:${title}`,
+      `DTSTART:${day}T120000Z`,
+      `SUMMARY:${title}`,
+      "END:VEVENT",
+    ]);
+    const lines = ["BEGIN:VCALENDAR", ...events, "END:VCALENDAR", ""];
+    return lines.join(String.fromCharCode(13, 10));
+  }
+
+  /** One calendar server. `ip` is where its name leads. */
+  function server(ip = "93.184.216.34") {
+    const asked: string[] = [];
+    const network: BuiltInConnectorOptions = {
+      fetch: async (url) => {
+        asked.push(url);
+        return url.includes(secretPart)
+          ? new Response(calendar("Dentist"))
+          : new Response("", { status: 404 });
+      },
+      resolve: async () => [ip],
+    };
+    return { asked, network };
+  }
+
+  function calendarFile(text: string): string {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const file = path.join(t.dir, "calendar.ics");
+    writeFileSync(file, text);
+    return file;
+  }
+
+  const titles = (page: { items: { data: unknown }[] }) =>
+    page.items.map((i) => (i.data as { summary?: string }).summary);
+
+  it("connects a feed by its address, which is sealed and shown nowhere", async () => {
+    const { asked, network } = server();
+    const s = await setup({ side: [feed] }, network);
+    const target = { configDir: s.configDir, keychain: s.keychain, workspace: "side" };
+    const opts = { ...target, connector: "cal" };
+    expect(await howToConnect(opts)).toEqual({ auth: "address" });
+    expect(await checkConnector(opts)).toMatch(/unauthorized \(no calendar address is stored\)/);
+    expect(asked).toEqual([]);
+    expect(await connect({ ...opts, token: address, auth: "address" })).toBe(
+      "Address stored. Connector status: ok",
+    );
+    expect(asked).toEqual([address.replace("webcal:", "https:")]);
+
+    const { connectors } = s.workspace("side");
+    const first = await connectors.read("cal", null);
+    expect(titles(first)).toEqual(["Dentist"]);
+    expect((await connectors.read("cal", first.next)).items).toEqual([]);
+    const internal = path.join(s.t.dir, "side", ".deskos");
+    expect(readdirSync(path.join(internal, "connectors", "cal"))).toHaveLength(1);
+
+    const list = await s.call("GET", "side/connectors");
+    expect(list.json.connectors).toMatchObject([{ id: "cal", auth: "address" }]);
+    const audit = await s.call("GET", "side/audit");
+    expect(audit.text).toContain("connector.read");
+    const files = readdirSync(internal, { recursive: true, withFileTypes: true })
+      .filter((f) => f.isFile())
+      .map((f) => readFileSync(path.join(f.parentPath, f.name), "utf8"));
+    for (const text of [list.text, audit.text, ...s.errors, ...files]) {
+      expect(text).not.toContain(secretPart);
+      expect(text).not.toContain("cal.example.com");
+    }
+    expect(await connect({ ...opts, token: null, auth: "address" })).toBe("Address removed.");
+    expect(await s.workspace("side").secrets.names()).toEqual([]);
+  });
+
+  it("never asks a server on a private network", async () => {
+    const { asked, network } = server("192.168.1.10");
+    const { call } = await setup({ side: [feed] }, network);
+    const put = await call("PUT", "side/connectors/cal/token", JSON.stringify({ token: address }));
+    expect(put.json.connector.health).toMatchObject({
+      status: "error",
+      message: "the calendar address leads to this machine or a private network",
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("names the address, not a token, when what was pasted is no single word", async () => {
+    const { call } = await setup({ side: [feed] }, server().network);
+    const body = JSON.stringify({ token: `${address} ${address}` });
+    const put = await call("PUT", "side/connectors/cal/token", body);
+    expect(put.status).toBe(400);
+    expect(put.json.detail).toMatch(/^address must be/);
+    expect(put.text).not.toContain(secretPart);
+  });
+
+  it.each(["url", "address", "file"])("refuses an address in the config as %s", async (field) => {
+    const { asked, network } = server();
+    const { call, errors } = await setup({ side: [{ ...feed, [field]: address }] }, network);
+    const { json, text } = await call("GET", "side/connectors");
+    expect(json).toMatchObject({ connectors: [], problems: [{ id: "cal" }] });
+    expect(json.problems[0].problem).toContain(field);
+    expect(text + errors.join()).not.toContain("cal.example.com");
+    expect(asked).toEqual([]);
+  });
+
+  it("reads a file with nothing to connect", async () => {
+    const file = calendarFile(calendar("Dentist", "Gym"));
+    const { asked, network } = server();
+    const s = await setup({ side: [{ ...feed, file }] }, network);
+    const target = { configDir: s.configDir, keychain: s.keychain, workspace: "side" };
+    const opts = { ...target, connector: "cal" };
+    expect(await howToConnect(opts)).toEqual({ auth: "none" });
+    expect(await checkConnector(opts)).toBe("Connector status: ok");
+    const { connectors } = s.workspace("side");
+    const first = await connectors.read("cal", null);
+    expect(titles(first).sort()).toEqual(["Dentist", "Gym"]);
+    writeFileSync(file, calendar("Gym"));
+    expect((await connectors.read("cal", first.next)).items).toMatchObject([
+      { data: { id: "Dentist", status: "cancelled" } },
+    ]);
+    for (const [method, part] of [
+      ["PUT", "token"],
+      ["DELETE", "token"],
+      ["POST", "sign-in"],
+    ] as const) {
+      const res = await s.call(method, `side/connectors/cal/${part}`);
+      expect(res).toMatchObject({ status: 409, json: { error: "wrong_auth" } });
+      expect(res.json.detail).toMatch(/needs no token/);
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("two workspaces with the same connector id remember their own events", async () => {
+    const entry = (title: string) => [{ ...feed, file: calendarFile(calendar(title)) }];
+    const { workspace } = await setup({ job: entry("Standup"), side: entry("Gym") });
+    const job = await workspace("job").connectors.read("cal", null);
+    const side = await workspace("side").connectors.read("cal", null);
+    expect([titles(job), titles(side)]).toEqual([["Standup"], ["Gym"]]);
+    // A cursor of the other workspace says nothing here: everything comes again, nothing as deleted.
+    expect(titles(await workspace("side").connectors.read("cal", job.next))).toEqual(["Gym"]);
+  });
+
+  it("checks any connector, but not one that is turned off or unknown", async () => {
+    const file = calendarFile("no calendar");
+    const { call, github } = await setup({
+      side: [{ ...feed, file }, { ...feed, id: "off", file, enabled: false }, gh],
+    });
+    const check = async (id: string) => {
+      const res = await call("POST", `side/connectors/${id}/check`);
+      return res.status === 200 ? res.json.connector.health.status : res.status;
+    };
+    expect(await check("cal")).toBe("error");
+    expect(await check("off")).toBe("unknown");
+    expect(await check("gh")).toBe("unauthorized");
+    expect(await check("nope")).toBe(404);
+    expect(github.calls).toEqual([]);
   });
 });
 

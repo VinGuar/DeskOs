@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   endpoints,
   GitHubClient,
@@ -6,6 +7,7 @@ import {
   MAX_REPOSITORIES,
 } from "@deskos/connector-github";
 import { CALENDAR_SCOPES, GoogleCalendarConnector, GoogleClient } from "@deskos/connector-google";
+import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics";
 import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
 import {
   type Clock,
@@ -32,19 +34,29 @@ export type ConnectorEntry = z.output<typeof connectorEntrySchema>;
 
 const commonSchema = connectorEntrySchema.extend(connectorConfigSchema.shape);
 
-/** `token` is one the owner pasted, `oauth` a browser sign-in, `client-secret` belongs to the latter. */
+/** `token` is one the owner pasted (or a secret address), `oauth` a browser sign-in, `client-secret` belongs to the latter. */
 export type ConnectorSecret = "token" | "oauth" | "client-secret";
 
 export interface ConnectorContext {
   /** This connector's own sealed values. Read on every use, so a new one works at once. */
   secret: (name: ConnectorSecret) => SecretSlot;
+  /** A folder of this connector's own. Made when first written to. */
+  stateDir: string;
   clock?: Clock;
 }
 
+/**
+ * What the owner does to connect: paste a token, paste a secret address
+ * (stored like a token), sign in through the browser, or nothing.
+ */
+export type ConnectorAuth = "token" | "address" | "sign_in" | "none";
+
 export interface BuiltConnector {
   connector: Connector;
-  /** For connectors that sign in through the browser. The others take a token. */
+  /** For connectors that sign in through the browser. */
   signIn?: ConnectorSignIn;
+  /** For the others. Default: a token. */
+  auth?: Exclude<ConnectorAuth, "sign_in">;
 }
 
 /** Builds a connector from its config entry. Throws, with a message for the owner, when it cannot. */
@@ -77,6 +89,18 @@ const googleSchema = z
   })
   .strict();
 
+/** Without `file` it reads a web address, which is a secret: it is stored like a token, never here. */
+const icsSchema = z
+  .object({
+    ...commonSchema.shape,
+    file: z
+      .string()
+      .max(4096)
+      .refine((file) => path.isAbsolute(file), "must be the full path of a file on this machine")
+      .optional(),
+  })
+  .strict();
+
 /**
  * Which sign-ins end together when one is revoked: at Google, all those of one
  * Cloud project. Null for connectors without a sign-in or with a broken entry.
@@ -96,8 +120,14 @@ function isRepositoryName(value: string): boolean {
   }
 }
 
-/** The connectors DeskOS ships. Tests pass `fetch`, so none of them reaches the network. */
-export function builtInConnectors(opts: { fetch?: HttpFetch } = {}): ConnectorProviders {
+export interface BuiltInConnectorOptions {
+  fetch?: HttpFetch;
+  /** The IP addresses of a host name. */
+  resolve?: (host: string) => Promise<string[]>;
+}
+
+/** The connectors DeskOS ships. Tests pass `fetch` and `resolve`, so none of them reaches the network. */
+export function builtInConnectors(opts: BuiltInConnectorOptions = {}): ConnectorProviders {
   const github: ConnectorFactory = (entry, ctx) => {
     const { id, repositories } = githubSchema.parse(entry);
     const clock = ctx.clock ? { clock: ctx.clock } : {};
@@ -138,9 +168,27 @@ export function builtInConnectors(opts: { fetch?: HttpFetch } = {}): ConnectorPr
       },
     };
   };
+  const ics: ConnectorFactory = (entry, ctx) => {
+    const { id, file } = icsSchema.parse(entry);
+    const clock = ctx.clock ? { clock: ctx.clock } : {};
+    const source =
+      file === undefined
+        ? new CalendarFeed({
+            address: () => ctx.secret("token").get(),
+            ...clock,
+            ...(opts.fetch ? { fetch: opts.fetch } : {}),
+            ...(opts.resolve ? { resolve: opts.resolve } : {}),
+          })
+        : new CalendarFile(file);
+    return {
+      connector: new IcsConnector({ id, source, stateDir: ctx.stateDir, ...clock }),
+      auth: file === undefined ? "address" : "none",
+    };
+  };
   return new Map([
     ["github", github],
     ["google", google],
+    ["ics", ics],
   ]);
 }
 
@@ -167,7 +215,7 @@ export interface ConnectorProblem {
 }
 
 export type ConnectorSetup =
-  | { readonly ok: true; readonly signIn: ConnectorSignIn | null }
+  | { readonly ok: true; readonly auth: ConnectorAuth; readonly signIn: ConnectorSignIn | null }
   | { readonly ok: false; readonly problem: ConnectorProblem };
 
 /** Adds one configured connector to its workspace's host. */
@@ -184,13 +232,13 @@ export async function setUpConnector(
       const known = [...providers.keys()].join(", ");
       throw new Error(`unknown provider ${JSON.stringify(provider)} (known: ${known})`);
     }
-    const { connector, signIn } = factory(entry, ctx);
+    const { connector, signIn, auth } = factory(entry, ctx);
     if (connector.kind !== kind) {
       throw new Error(`kind must be ${JSON.stringify(connector.kind)} for provider ${provider}`);
     }
     const { enabled, capabilities, act_types } = commonSchema.parse(entry);
     await host.add(connector, { enabled, capabilities, act_types });
-    return { ok: true, signIn: signIn ?? null };
+    return { ok: true, auth: signIn ? "sign_in" : (auth ?? "token"), signIn: signIn ?? null };
   } catch (err) {
     return { ok: false, problem: { id, kind, provider, problem: describe(err) } };
   }

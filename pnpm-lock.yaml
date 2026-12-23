@@ -38,6 +38,9 @@ importers:
       '@deskos/connector-google':
         specifier: workspace:^
         version: link:../../packages/connectors/google
+      '@deskos/connector-ics':
+        specifier: workspace:^
+        version: link:../../packages/connectors/ics
       '@deskos/connector-oauth':
         specifier: workspace:^
         version: link:../../packages/connectors/oauth

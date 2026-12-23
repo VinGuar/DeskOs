@@ -572,6 +572,14 @@
 - Not done: conditional requests (ETag), which would save downloads. For the sync engine (M4-T07) if polling turns out heavy.
 - No new outside dependencies (`zod` is now used in this package too).
 
+## 2026-12-23: Calendar feed and file in the daemon (M4-T02, part 2b-2b)
+- Config: provider `ics`, kind `calendar`. With `file` (a full path) it reads a file, without it a web address. One calendar per connector. Times without a zone use this machine's; no setting for that until someone needs it.
+- Decision: the feed's address is a secret and is the connector's sealed `token`, so the token routes, the audit entries (`connector.token_set`), and `connect` work as they are. The schema is strict: an address in the config, under any field name, is refused with a message that names the field, never the value.
+- `GET connectors` answers `auth` as `token`, `address` (stored like a token, only the wording differs), `sign_in`, or `none` (a file). The token and sign-in routes answer 409 `wrong_auth` for a connector that does not connect that way.
+- New route `POST connectors/:id/check` asks any connector how it is, except one the config turns off. `connect` uses it for `none`, which had no other way to see a status.
+- `ConnectorContext.stateDir` is `<workspace>/.deskos/connectors/<id>`: inside the workspace, so two workspaces with the same connector id share nothing. `connect --remove` keeps it (it holds ids and fingerprints, no event text), so connecting again only brings what changed.
+- `builtInConnectors` takes `resolve` beside `fetch`: tests of feeds must pass both, or they look up real names.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

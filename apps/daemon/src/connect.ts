@@ -14,7 +14,7 @@ const connectorSchema = z.object({
   id: z.string(),
   config: z.object({ enabled: z.boolean() }),
   health: z.object({ status: z.string(), message: z.string().optional() }),
-  auth: z.enum(["token", "sign_in"]).optional(),
+  auth: z.enum(["token", "address", "sign_in", "none"]).optional(),
 });
 type ConnectorAnswer = z.output<typeof connectorSchema>;
 const signInSchema = z.object({
@@ -43,23 +43,32 @@ export interface ConnectTarget {
 export interface ConnectOptions extends ConnectTarget {
   /** Null removes the stored one. */
   token: string | null;
+  /** What the token is. Default: a token. */
+  auth?: "token" | "address";
 }
 
-/** Hands a connector's token to the running daemon, which seals it. Returns a line for the owner. */
+/** Hands a connector's token or secret address to the running daemon, which seals it. Returns a line for the owner. */
 export async function connect(opts: ConnectOptions): Promise<string> {
   const call = await daemonApi(opts);
+  const what = opts.auth === "address" ? "Address" : "Token";
   if (opts.token === null) {
     await call("DELETE", "/token", oneSchema);
-    return "Token removed.";
+    return `${what} removed.`;
   }
   const { connector } = await call("PUT", "/token", oneSchema, { token: opts.token });
-  return `Token stored. ${statusLine(connector)}`;
+  return `${what} stored. ${statusLine(connector)}`;
+}
+
+/** Asks a connector how it is. Returns a line for the owner. */
+export async function checkConnector(opts: ConnectTarget): Promise<string> {
+  const call = await daemonApi(opts);
+  return statusLine((await call("POST", "/check", oneSchema)).connector);
 }
 
 /** How this connector connects, and whether a sign-in still lacks its client secret. */
 export async function howToConnect(
   opts: ConnectTarget,
-): Promise<{ auth: "token" } | { auth: "sign_in"; hasClientSecret: boolean }> {
+): Promise<{ auth: "token" | "address" | "none" } | { auth: "sign_in"; hasClientSecret: boolean }> {
   const call = await daemonApi(opts);
   const { connectors, problems } = await call("GET", null, listSchema);
   const found = connectors.find((c) => c.id === opts.connector);
@@ -71,7 +80,7 @@ export async function howToConnect(
         : `no connector ${opts.connector} in workspace ${opts.workspace}`,
     );
   }
-  if (found.auth !== "sign_in") return { auth: "token" };
+  if (found.auth !== "sign_in") return { auth: found.auth ?? "token" };
   const { sign_in } = await call("GET", "/sign-in", statusSchema);
   return { auth: "sign_in", hasClientSecret: sign_in.has_client_secret };
 }

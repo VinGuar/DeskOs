@@ -1,6 +1,13 @@
 import { parseArgs } from "node:util";
 import { createSystemOsAdapter } from "@deskos/os-system";
-import { connect, howToConnect, readSecret, signInConnector, signOutConnector } from "./connect.ts";
+import {
+  checkConnector,
+  connect,
+  howToConnect,
+  readSecret,
+  signInConnector,
+  signOutConnector,
+} from "./connect.ts";
 import { installKeychain } from "./install.ts";
 
 const USAGE = "usage: connect <workspace id> <connector id> [--remove]";
@@ -31,9 +38,15 @@ async function main(): Promise<void> {
     const clientSecret = secret === "" ? null : secret;
     return console.log(await signInConnector({ ...target, clientSecret, show }));
   }
-  const token = values.remove ? null : await ask(`Token for ${connector} (not shown): `);
-  if (token === "") throw new Error("no token given");
-  console.log(await connect({ ...target, token }));
+  const { auth } = how;
+  if (auth === "none") {
+    if (values.remove) throw new Error("nothing is stored for this connector: edit the config");
+    return console.log(await checkConnector(target));
+  }
+  const what = auth === "address" ? "Calendar address" : "Token";
+  const token = values.remove ? null : await ask(`${what} for ${connector} (not shown): `);
+  if (token === "") throw new Error(`no ${what.toLowerCase()} given`);
+  console.log(await connect({ ...target, token, auth }));
 }
 
 // No process.exit: on Windows it can crash Node while a finished request's connection closes.

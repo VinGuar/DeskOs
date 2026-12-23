@@ -1,6 +1,7 @@
 import { CorruptSecretsError, SecretsLockedError } from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
+import type { ConnectorAuth } from "./connectors.ts";
 import { SignInError } from "./sign-ins.ts";
 import { OWNER, type WorkspaceRuntime } from "./workspace-runtime.ts";
 
@@ -13,6 +14,13 @@ const secretText = z
   .regex(/^[!-~]+$/);
 const tokenBody = z.object({ token: secretText }).strict();
 const clientSecretBody = z.object({ client_secret: secretText }).strict();
+
+const HOW: Record<ConnectorAuth, string> = {
+  token: "this connector takes a token",
+  address: "this connector takes a secret address",
+  sign_in: "this connector signs in through the browser",
+  none: "this connector needs no token and no sign-in",
+};
 
 type ReadBody = <S extends z.ZodType>(
   c: Context,
@@ -32,7 +40,7 @@ function secretsFailed(c: Context, err: unknown): Response {
 }
 
 /**
- * Connectors under `/api/workspaces/:ws/`. Tokens and client secrets go in and
+ * Connectors under `/api/workspaces/:ws/`. Tokens, addresses, and client secrets go in and
  * never come out: no answer, log line, or audit entry holds one.
  */
 export function registerConnectorRoutes(
@@ -45,7 +53,7 @@ export function registerConnectorRoutes(
       c.json({
         connectors: w.connectors
           .list()
-          .map((info) => ({ ...info, auth: w.signIns.has(info.id) ? "sign_in" : "token" })),
+          .map((info) => ({ ...info, auth: w.connectorAuth.get(info.id) })),
         problems: w.connectorProblems,
       }),
     ),
@@ -54,20 +62,15 @@ export function registerConnectorRoutes(
   /** Finds the connector, checks that it connects this way, and answers for sealed values that do not open. */
   const route =
     (
-      auth: "token" | "sign_in",
+      accepts: readonly ConnectorAuth[],
       fn: (c: Context, w: WorkspaceRuntime, id: string) => Promise<Response>,
     ) =>
     (c: Context) =>
       withWorkspace(c, async (w) => {
         const id = c.req.param("id") ?? "";
         if (!w.connectors.get(id)) return c.json({ error: "unknown_connector" }, 404);
-        if (w.signIns.has(id) !== (auth === "sign_in")) {
-          const detail =
-            auth === "token"
-              ? "this connector signs in through the browser"
-              : "this connector takes a token";
-          return c.json({ error: "wrong_auth", detail }, 409);
-        }
+        const auth = w.connectorAuth.get(id) ?? "token";
+        if (!accepts.includes(auth)) return c.json({ error: "wrong_auth", detail: HOW[auth] }, 409);
         try {
           return await fn(c, w, id);
         } catch (err) {
@@ -81,25 +84,36 @@ export function registerConnectorRoutes(
   const badSecret = (c: Context, field: string) =>
     c.json({ error: "bad_request", detail: `${field} must be one word of plain text` }, 400);
 
+  /** Asks the source how the connector is. Works for every connector. */
+  api.post("/workspaces/:ws/connectors/:id/check", (c) =>
+    withWorkspace(c, async (w) => {
+      const connector = await w.checkConnector(c.req.param("id") ?? "");
+      return connector ? c.json({ connector }) : c.json({ error: "unknown_connector" }, 404);
+    }),
+  );
+
+  // An address is a secret like a token: whoever has it can read the calendar.
+  const pasted = ["token", "address"] as const;
+  const signsIn = ["sign_in"] as const;
   const tokenPath = "/workspaces/:ws/connectors/:id/token";
   api.put(
     tokenPath,
-    route("token", async (c, w, id) => {
+    route(pasted, async (c, w, id) => {
       const body = await readBody(c, tokenBody);
-      if (!body.ok) return badSecret(c, "token");
+      if (!body.ok) return badSecret(c, w.connectorAuth.get(id) ?? "token");
       return c.json({ connector: await w.setConnectorToken(id, body.value.token, OWNER) });
     }),
   );
   api.delete(
     tokenPath,
-    route("token", async (c, w, id) =>
+    route(pasted, async (c, w, id) =>
       c.json({ connector: await w.setConnectorToken(id, null, OWNER) }),
     ),
   );
 
   api.put(
     "/workspaces/:ws/connectors/:id/client-secret",
-    route("sign_in", async (c, w, id) => {
+    route(signsIn, async (c, w, id) => {
       const body = await readBody(c, clientSecretBody);
       if (!body.ok) return badSecret(c, "client_secret");
       await w.signIns.setClientSecret(id, body.value.client_secret, OWNER);
@@ -110,17 +124,17 @@ export function registerConnectorRoutes(
   const signInPath = "/workspaces/:ws/connectors/:id/sign-in";
   api.post(
     signInPath,
-    route("sign_in", async (c, w, id) => c.json(await w.signIns.start(id, OWNER))),
+    route(signsIn, async (c, w, id) => c.json(await w.signIns.start(id, OWNER))),
   );
   api.get(
     signInPath,
-    route("sign_in", async (c, w, id) =>
+    route(signsIn, async (c, w, id) =>
       c.json({ sign_in: await w.signIns.status(id), connector: w.connectors.get(id) }),
     ),
   );
   api.delete(
     signInPath,
-    route("sign_in", async (c, w, id) => {
+    route(signsIn, async (c, w, id) => {
       const detail = await w.signIns.signOut(id, OWNER);
       return c.json({ connector: w.connectors.get(id), detail });
     }),
