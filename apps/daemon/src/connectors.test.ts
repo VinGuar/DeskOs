@@ -549,6 +549,76 @@ describe("mail from an import folder", () => {
   });
 });
 
+describe("pasted email and chat", () => {
+  const chat = { id: "talk", kind: "chat", provider: "paste" };
+  const pastesPath = "side/connectors/talk/pastes";
+
+  it("keeps what is pasted, hands it over, and forgets it", async () => {
+    const s = await setup({ side: [chat], other: [chat] });
+    const body = JSON.stringify({ text: "Ready for lunch?", from: "Kim", channel: "#plans" });
+    const added = await s.call("POST", pastesPath, body);
+    expect(added).toMatchObject({
+      status: 201,
+      json: { is_new: true, paste: { from: "Kim", channel: "#plans" } },
+    });
+    expect(await s.call("POST", pastesPath, body)).toMatchObject({
+      status: 200,
+      json: { is_new: false, paste: added.json.paste },
+    });
+    expect((await s.call("GET", pastesPath)).json).toEqual({ pastes: [added.json.paste] });
+    // Each workspace has its own.
+    expect((await s.call("GET", "other/connectors/talk/pastes")).json).toEqual({ pastes: [] });
+
+    const { connectors } = s.workspace("side");
+    const page = await connectors.read("talk", null);
+    expect(page.items).toMatchObject([
+      { kind: "chat.message", data: { text: "Ready for lunch?", manual_source: true } },
+    ]);
+    const one = `${pastesPath}/${added.json.paste.id}`;
+    expect((await s.call("DELETE", one)).json).toEqual({ removed: true });
+    expect((await s.call("DELETE", one)).status).toBe(404);
+    expect((await connectors.read("talk", page.next)).items).toMatchObject([
+      { data: { status: "deleted" } },
+    ]);
+    const audit = (await s.call("GET", "side/audit")).text;
+    expect(audit.match(/connector\.paste_added/g)).toHaveLength(1);
+    expect(audit.match(/connector\.paste_removed/g)).toHaveLength(1);
+    expect(audit).not.toMatch(/lunch|Kim|#plans/);
+  });
+
+  it("needs nothing to connect", async () => {
+    const s = await setup({ side: [chat] });
+    const opts = {
+      configDir: s.configDir,
+      keychain: s.keychain,
+      workspace: "side",
+      connector: "talk",
+    };
+    expect(await howToConnect(opts)).toEqual({ auth: "none" });
+    expect(await checkConnector(opts)).toMatch(/^Connector status: ok/);
+  });
+
+  it("refuses bad pastes and the wrong connectors", async () => {
+    const { call } = await setup({ side: [chat, { ...chat, id: "off", enabled: false }, gh] });
+    const text = JSON.stringify({ text: "hi" });
+    const post = (id: string, body: string) => call("POST", `side/connectors/${id}/pastes`, body);
+    expect(await post("talk", "{}")).toMatchObject({ status: 400 });
+    expect(await post("talk", JSON.stringify({ text: " " }))).toMatchObject({
+      status: 400,
+      json: { error: "bad_paste", detail: "there is no text in it" },
+    });
+    expect(await post("off", text)).toMatchObject({ status: 409, json: { error: "disabled" } });
+    expect(await post("gh", text)).toMatchObject({ status: 409, json: { error: "no_pastes" } });
+    expect(await post("nope", text)).toMatchObject({ status: 404 });
+  });
+
+  it("is for email and chat only", async () => {
+    const { call } = await setup({ side: [{ ...chat, kind: "calendar" }] });
+    const { json } = await call("GET", "side/connectors");
+    expect(json.problems[0].problem).toContain('must be "email" or "chat"');
+  });
+});
+
 describe("the token prompt", () => {
   /** A scripted terminal: records raw mode and everything shown. */
   function terminal(isTTY = true) {

@@ -19,6 +19,7 @@ import {
 import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics";
 import { MailFilesConnector } from "@deskos/connector-mail";
 import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
+import { PasteConnector } from "@deskos/connector-paste";
 import {
   type Clock,
   CONNECTOR_ID_PATTERN,
@@ -67,6 +68,8 @@ export interface BuiltConnector {
   signIn?: ConnectorSignIn;
   /** For the others. Default: a token. */
   auth?: Exclude<ConnectorAuth, "sign_in">;
+  /** For the one the owner pastes into. */
+  pastes?: PasteConnector;
 }
 
 /** Builds a connector from its config entry. Throws, with a message for the owner, when it cannot. */
@@ -132,6 +135,13 @@ const folderSchema = z
       .string()
       .max(4096)
       .refine((it) => path.isAbsolute(it), "must be the full path of a folder on this machine"),
+  })
+  .strict();
+
+const pasteSchema = z
+  .object({
+    ...commonSchema.shape,
+    kind: z.enum(["email", "chat"], 'must be "email" or "chat" for provider paste'),
   })
   .strict();
 
@@ -235,12 +245,19 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
       auth: "none",
     };
   };
+  const paste: ConnectorFactory = (entry, ctx) => {
+    const { id, kind } = pasteSchema.parse(entry);
+    const clock = ctx.clock ? { clock: ctx.clock } : {};
+    const connector = new PasteConnector({ id, kind, stateDir: ctx.stateDir, ...clock });
+    return { connector, auth: "none", pastes: connector };
+  };
   return new Map([
     ["folder", folder],
     ["github", github],
     ["google", google],
     ["ics", ics],
     ["mail-files", mailFiles],
+    ["paste", paste],
   ]);
 }
 
@@ -267,7 +284,12 @@ export interface ConnectorProblem {
 }
 
 export type ConnectorSetup =
-  | { readonly ok: true; readonly auth: ConnectorAuth; readonly signIn: ConnectorSignIn | null }
+  | {
+      readonly ok: true;
+      readonly auth: ConnectorAuth;
+      readonly signIn: ConnectorSignIn | null;
+      readonly pastes: PasteConnector | null;
+    }
   | { readonly ok: false; readonly problem: ConnectorProblem };
 
 /** Adds one configured connector to its workspace's host. */
@@ -284,13 +306,18 @@ export async function setUpConnector(
       const known = [...providers.keys()].join(", ");
       throw new Error(`unknown provider ${JSON.stringify(provider)} (known: ${known})`);
     }
-    const { connector, signIn, auth } = factory(entry, ctx);
+    const { connector, signIn, auth, pastes } = factory(entry, ctx);
     if (connector.kind !== kind) {
       throw new Error(`kind must be ${JSON.stringify(connector.kind)} for provider ${provider}`);
     }
     const { enabled, capabilities, act_types } = commonSchema.parse(entry);
     await host.add(connector, { enabled, capabilities, act_types });
-    return { ok: true, auth: signIn ? "sign_in" : (auth ?? "token"), signIn: signIn ?? null };
+    return {
+      ok: true,
+      auth: signIn ? "sign_in" : (auth ?? "token"),
+      signIn: signIn ?? null,
+      pastes: pastes ?? null,
+    };
   } catch (err) {
     return { ok: false, problem: { id, kind, provider, problem: describe(err) } };
   }

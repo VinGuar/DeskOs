@@ -8,19 +8,26 @@ import { parseMail } from "./mime.ts";
 /** One of these is in every message that was ever sent. */
 const TELLING = ["from", "date", "message-id", "received"];
 
+export interface MailItem extends RawItem {
+  readonly data: MailMessage;
+}
+
 /**
  * One message as mail programs save it (`.eml`), as an item like Gmail's, but
  * marked as a manual source. Null when it is not a message, "discarded" when its
- * owner had thrown it away.
+ * owner had thrown it away (unless `keepDiscarded`).
  */
-export function readMail(bytes: Buffer): RawItem | "discarded" | null {
+export function readMail(
+  bytes: Buffer,
+  opts: { keepDiscarded?: boolean } = {},
+): MailItem | "discarded" | null {
   const { headers, body } = parseMail(withoutLead(bytes.toString("latin1")));
   if (!TELLING.some((name) => headers.has(name))) return null;
   const header = (name: string): string | undefined => {
     const value = headers.get(name);
     return value === undefined ? undefined : bytesToText(toBytes(value));
   };
-  if (isDiscarded(header)) return "discarded";
+  if (!opts.keepDiscarded && isDiscarded(header)) return "discarded";
   const content = readContent({ header, decode: decodeWords, body });
   const date = readDate(header("date") ?? "");
   // Made from what is handed over: the same message from two files is one item,

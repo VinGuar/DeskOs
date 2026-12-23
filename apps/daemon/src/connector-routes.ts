@@ -1,3 +1,4 @@
+import { type PasteConnector, PasteError, pasteInputSchema } from "@deskos/connector-paste";
 import { CorruptSecretsError, SecretsLockedError } from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
@@ -90,6 +91,55 @@ export function registerConnectorRoutes(
       const connector = await w.checkConnector(c.req.param("id") ?? "");
       return connector ? c.json({ connector }) : c.json({ error: "unknown_connector" }, 404);
     }),
+  );
+
+  /** What the owner pasted. The list shows beginnings only. */
+  const pasteRoute =
+    (
+      fn: (
+        c: Context,
+        w: WorkspaceRuntime,
+        id: string,
+        pastes: PasteConnector,
+      ) => Promise<Response>,
+    ) =>
+    (c: Context) =>
+      withWorkspace(c, async (w) => {
+        const id = c.req.param("id") ?? "";
+        const pastes = w.pastes.get(id);
+        if (pastes) return fn(c, w, id, pastes);
+        if (!w.connectors.get(id)) return c.json({ error: "unknown_connector" }, 404);
+        return c.json({ error: "no_pastes", detail: "nothing can be pasted here" }, 409);
+      });
+  const pastesPath = "/workspaces/:ws/connectors/:id/pastes";
+  api.get(
+    pastesPath,
+    pasteRoute(async (c, _w, _id, pastes) => c.json({ pastes: await pastes.list() })),
+  );
+  api.post(
+    pastesPath,
+    pasteRoute(async (c, w, id) => {
+      if (!w.connectors.get(id)?.config.enabled) {
+        return c.json({ error: "disabled", detail: "this connector is turned off" }, 409);
+      }
+      const body = await readBody(c, pasteInputSchema);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      try {
+        const added = await w.addPaste(id, body.value, OWNER);
+        return c.json({ paste: added?.paste, is_new: added?.isNew }, added?.isNew ? 201 : 200);
+      } catch (err) {
+        if (!(err instanceof PasteError)) throw err;
+        return c.json({ error: "bad_paste", detail: err.message }, 400);
+      }
+    }),
+  );
+  api.delete(
+    `${pastesPath}/:paste`,
+    pasteRoute(async (c, w, id) =>
+      (await w.removePaste(id, c.req.param("paste") ?? "", OWNER))
+        ? c.json({ removed: true })
+        : c.json({ error: "unknown_paste" }, 404),
+    ),
   );
 
   // An address is a secret like a token: whoever has it can read the calendar.

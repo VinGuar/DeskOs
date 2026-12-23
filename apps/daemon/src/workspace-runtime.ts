@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import type { PasteConnector, PasteInput, PasteSummary } from "@deskos/connector-paste";
 import {
   type AgentRunner,
   AiDisabledError,
@@ -185,6 +186,8 @@ export class WorkspaceRuntime {
   readonly signIns: SignIns;
   /** What the owner does to connect each one, by id. */
   readonly connectorAuth: ReadonlyMap<string, ConnectorAuth>;
+  /** The ones the owner pastes into, by id. */
+  readonly pastes: ReadonlyMap<string, PasteConnector>;
   /** Connectors in the config that are off because they could not be set up. */
   readonly connectorProblems: readonly ConnectorProblem[];
   readonly packs: PackHost;
@@ -217,6 +220,7 @@ export class WorkspaceRuntime {
     connectors: ConnectorHost;
     signIns: SignIns;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
+    pastes: ReadonlyMap<string, PasteConnector>;
     connectorProblems: ConnectorProblem[];
     packs: PackHost;
     notes: NoteSchemaRegistry;
@@ -239,6 +243,7 @@ export class WorkspaceRuntime {
     this.connectors = parts.connectors;
     this.signIns = parts.signIns;
     this.connectorAuth = parts.connectorAuth;
+    this.pastes = parts.pastes;
     this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.packs = parts.packs;
     this.notes = parts.notes;
@@ -312,6 +317,7 @@ export class WorkspaceRuntime {
     // Before the packs, so features that need a connector find it.
     const connectorProblems: ConnectorProblem[] = [];
     const connectorAuth = new Map<string, ConnectorAuth>();
+    const pastes = new Map<string, PasteConnector>();
     const signIns = new SignIns({
       audit,
       grantUses:
@@ -336,6 +342,7 @@ export class WorkspaceRuntime {
       if (setup.ok) {
         connectorAuth.set(entry.id, setup.auth);
         if (setup.signIn) signIns.add(entry.id, setup.signIn);
+        if (setup.pastes) pastes.set(entry.id, setup.pastes);
         continue;
       }
       const { problem } = setup;
@@ -450,6 +457,7 @@ export class WorkspaceRuntime {
       connectors,
       signIns,
       connectorAuth,
+      pastes,
       connectorProblems,
       packs,
       notes,
@@ -524,6 +532,38 @@ export class WorkspaceRuntime {
       target: id,
     });
     return this.checkConnector(id);
+  }
+
+  /** Keeps what the owner pasted. Undefined: nothing can be pasted there. The audit log gets no content. */
+  async addPaste(
+    id: string,
+    input: PasteInput,
+    by: AuditActor,
+  ): Promise<{ paste: PasteSummary; isNew: boolean } | undefined> {
+    const added = await this.pastes.get(id)?.add(input);
+    if (added?.isNew) {
+      await this.audit.record({
+        actor: by,
+        action: "connector.paste_added",
+        outcome: "ok",
+        target: id,
+        data: { paste: added.paste.id },
+      });
+    }
+    return added;
+  }
+
+  /** False: there is no such paste. */
+  async removePaste(id: string, pasteId: string, by: AuditActor): Promise<boolean> {
+    if (!(await this.pastes.get(id)?.remove(pasteId))) return false;
+    await this.audit.record({
+      actor: by,
+      action: "connector.paste_removed",
+      outcome: "ok",
+      target: id,
+      data: { paste: pasteId },
+    });
+    return true;
   }
 
   /** Asks a connector how it is, unless the config turns it off. */

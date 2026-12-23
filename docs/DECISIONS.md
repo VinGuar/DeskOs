@@ -660,6 +660,18 @@
 - `health` counts files that could not be read, files without mail in them, and messages that are too large, never names. These counts are kept in memory only, so after a restart the last two are gone until such a file changes.
 - Tried on hand-written files only, no real export yet.
 
+## 2026-12-23: Paste-in for email and chat (M4-T02, part 5b-3a)
+- Part 5b-3 is split: 5b-3a is the connector with its storage and daemon routes, 5b-3b the UI to paste, list, and delete. Until then only the API reaches it.
+- Decision: `PasteConnector` (provider `paste`, kind `email` or `chat`, read only, nothing to connect) in a new package `packages/connectors/paste`. One connector per kind, because the host gives each connector one kind. With it Slack (T03) has the fallback SPEC section 8 asks for. No new outside dependencies.
+- Kept in the workspace's `.deskos/connectors/<id>/pastes-<kind>/`, one JSON file per paste, in plain text like notes. Alternative: as notes in the vault; rejected, the owner's notes would mix with untrusted text from others.
+- Deleting is possible, unlike for imported files: the owner has no other way to take back a wrong paste. The text goes from disk, a record without it stays, and readers get `status: "deleted"`.
+- Cursor: each change gets a number, the time in ms or one more than the last. Because it is the time, a store that was wiped goes on after older cursors. Reading, adding, and deleting run one at a time, so no page misses a paste being written.
+- Ids are a hash of what is handed over, as for mail files, so the same paste twice is one item.
+- An email pasted with its headers (`From:` with an address, and nothing said about it by the owner) is read like a mail file, but spam and trash marks are ignored: the owner picked it. Anything else is plain text, with `from`, `subject`, and `at` as the owner gives them. No date given: the item has no `occurred_at`, only `pasted_at` in its data.
+- Pasted chat is one `chat.message` item, also when it is a whole conversation: every service copies in another format, and a wrong split would put words in someone's mouth. Shape: `id`, `text`, `text_cut`, `from.name`, `channel`, `manual_source`. T03 should use the same for Slack's messages.
+- Routes: `GET` and `POST .../connectors/:id/pastes`, `DELETE .../pastes/:paste`. The audit log gets the id of the paste, never its content. The list shows the first 200 characters.
+- Known gaps: a request holds at most 64 KB, like all others, so the full source of a large email does not fit: save it as `.eml` instead. Source with characters that are not ASCII, unencoded, in another character set than UTF-8 comes out garbled. A damaged record is counted in `health` but cannot be listed or deleted; pasting the same again repairs it.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

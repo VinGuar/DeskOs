@@ -78,6 +78,10 @@ This also sets `core.hooksPath` to `.githooks`, which turns on the pre-commit se
   2. Add to the workspace's `connectors`: `{ "id": "old-mail", "kind": "email", "provider": "mail-files", "folder": "<full path of the folder>", "capabilities": ["read"] }` (in JSON on Windows, `/` or `\\` between folders). Restart DeskOS.
   3. `pnpm --filter @deskos/daemon connect -- <workspace id> old-mail` prints the status; there is nothing to paste.
   - Not read: Outlook's `.msg` and `.pst`, zip files, what attachments contain (only their names and sizes), and mail marked as spam or deleted (Gmail labels in English only). Taking a file out of the folder does not delete the messages that were read from it.
+- Pasted email and chat: keeps what you paste, for services that cannot be connected. Only through the API so far (the UI is the next step), and nothing shows pastes in answers yet (M4-T07).
+  1. Add to the workspace's `connectors`: `{ "id": "chat-notes", "kind": "chat", "provider": "paste", "capabilities": ["read"] }`, or with `"kind": "email"`. Restart DeskOS.
+  2. `POST /api/workspaces/<workspace id>/connectors/chat-notes/pastes` with `{ "text": "..." }`. Optional: `from`, `at` (like `2026-12-23T10:00:00-05:00`), `channel` (chat), `subject` (email; `from` is an address there). `GET` lists them, `DELETE .../pastes/<paste id>` deletes one, its text too.
+  - An email pasted with its headers ("Show original" in Gmail) needs no other fields. At most 64 KB at once; save larger mail as `.eml` and use the folder above.
 - Start: `pnpm --filter @deskos/daemon start` (optionally `-- --port 0` for a free port). Listens on `127.0.0.1:47821` by default.
 - In an interactive terminal it prints `Open: http://127.0.0.1:<port>/#token=...`. Open that link in a browser: it is the web UI. The token never goes to logs.
 - API: every `/api/*` call needs `Authorization: Bearer <token>`. Example: `curl -H "Authorization: Bearer <token>" http://127.0.0.1:47821/api/workspaces`.
