@@ -1,13 +1,14 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 33)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 34)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2282 passed and 37 skipped locally on Windows (overnight pass 33; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (pass 31). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2290 passed and 37 skipped locally on Windows (overnight pass 34; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (pass 34). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Pushing exactly the approved commit to a job's own branch (M4-T06 part 3b-1): `packages/pack-swe/src/push.test.ts`, real git against a local bare repository. Not reachable from the app yet, not tried on the real GitHub.
+- From an approved push to an approved pull request (M4-T06 part 3b-2): `apps/daemon/src/pull-requests.test.ts`, the whole daemon with real git and a scripted GitHub. Off by default, not tried on the real GitHub.
+- Pushing exactly the approved commit to a job's own branch (M4-T06 part 3b-1): `packages/pack-swe/src/push.test.ts`, real git against a local bare repository. Not tried on the real GitHub.
 - Replies that cannot be sent, or did not clearly go through, in Approvals (M4-T06 part 2): `packages/core/src/chat/chat-proposals.test.ts`, `apps/daemon/src/connectors.test.ts`, `apps/web/e2e/shell.spec.ts`.
 - Opening a GitHub pull request for an approved commit, through the gate (M4-T06 part 3a): `packages/connectors/github/src/pull-request.test.ts`, on a scripted GitHub. Not tried on the real one.
 - GitHub comments, drafted locally and posted through the gate (M4-T06 part 1): `packages/connectors/github/src/comment.test.ts` (see TESTING.md), on a scripted GitHub. Not tried on the real one.
@@ -128,6 +129,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 34
+- Did: M4-T06 part 3b-2, daemon side (`9f0d75a`): `JobManager` gets the destinations of GitHub connectors with `pull_request.open` on; after a push is approved, a pull request request goes to Approvals, once. Core's `ConnectorRequests` now carries replies and pull requests alike. The job page part and its e2e check are split off as 3b-3.
+- Verified by: static checks clean, vitest 2290 passed (37 skipped, run in three shards), Playwright 24 passed. CI run 51346874511: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner when this pass moved on after a few minutes (capacity).
+- Not verified: the real GitHub.
+- Decisions: DECISIONS.md "The pull request after a push (M4-T06, part 3b-2)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 33
 - Did: M4-T06 part 3b split in two; part 3b-1 (`fad34bf`): `push` as a second delivery mode of the worktree provider, offered only for destinations the workspace names. `JobManager` takes `destinations` and passes them at every step. The daemon passes none yet.
