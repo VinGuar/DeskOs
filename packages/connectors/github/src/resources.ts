@@ -111,12 +111,19 @@ export const readers: Readonly<Record<Resource, (input: ReadInput) => Promise<Re
     return { items, digest, ...end, walk: end.walk && { ...end.walk, ...(digest && { digest }) } };
   },
 
+  /**
+   * Newest made first. A run started again keeps its id and the time it was
+   * made, so a run on the pages read that changed since counts too.
+   */
   async runs(input) {
     const { repo } = input;
     const from = start(input, SHORT_HISTORY);
     const page = await input.get(endpoints.workflowRuns(repo), input.walk?.page);
     const fresh = page.data.filter((r) => time(r.created_at) >= from);
-    const items = fresh.map((r) => item(repo, "check.run", `run:${r.id}`, r.updated_at, r));
+    const changed = page.data.filter(
+      (r) => time(r.created_at) >= from || time(r.updated_at) >= from,
+    );
+    const items = changed.map((r) => item(repo, "check.run", `run:${r.id}`, r.updated_at, r));
     const open = fresh.filter((r) => r.status !== "completed").map((r) => time(r.created_at));
     const top = input.walk?.top ?? newest(page.data.map((r) => time(r.created_at)));
     const next = fresh.length < page.data.length ? null : page.next;

@@ -187,11 +187,26 @@ describe("GitHubConnector", () => {
     expect((await round(third.next)).ids).toEqual(["run:4"]);
   });
 
+  it("picks up a run started again, which keeps its id and the time it was made", async () => {
+    const { hub, clock, round } = setup();
+    hub.runs = [{ id: 8, created: NOW - HOUR, updated: NOW - HOUR, status: "completed" }];
+    const first = await round(null);
+    await clock.tick(HOUR * 1000);
+    hub.runs.push({ id: 9, created: NOW, updated: NOW, status: "completed" });
+    const second = await round(first.next);
+    expect(second.ids).toContain("run:9");
+    await clock.tick(HOUR * 1000);
+    Object.assign(hub.runs[0] ?? {}, { status: "in_progress", updated: NOW + HOUR });
+    const third = await round(second.next);
+    const again = third.items.find((i) => i.source_id === "run:8");
+    expect(again?.data).toMatchObject({ status: "in_progress" });
+  });
+
   it("goes back 90 days at first, 14 for runs", async () => {
     const { hub, round } = setup();
     hub.pulls = [pull(1, NOW - 89 * DAY), pull(2, NOW - 91 * DAY)];
     hub.issues = [{ id: 1, updated: NOW - 91 * DAY }];
-    hub.runs = [{ id: 1, created: NOW - 15 * DAY, updated: NOW, status: "completed" }];
+    hub.runs = [{ id: 1, created: NOW - 15 * DAY, updated: NOW - 15 * DAY, status: "completed" }];
     expect((await round(null)).ids).toEqual(["pull:1"]);
   });
 });
