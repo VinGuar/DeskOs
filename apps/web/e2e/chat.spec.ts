@@ -151,7 +151,7 @@ test("the panel opens from every view by hotkey and palette, keeps the view, and
 }) => {
   const violations = await open(page);
   // Each view is a region named after it; it must stay shown under the panel.
-  const views = ["Home", "Jobs", "Approvals", "Audit log"];
+  const views = ["Home", "Jobs", "Approvals", "Modes", "Audit log"];
   for (const name of views) {
     const underneath = () => page.getByRole("main").getByRole("region", { name, exact: true });
     await page.getByRole("button", { name, exact: true }).click();

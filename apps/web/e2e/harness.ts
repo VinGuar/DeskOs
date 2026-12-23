@@ -3,8 +3,10 @@
  * workspaces, a throwaway pack with panels, the real agent runner on the
  * fake claude binary (it writes one file and succeeds), and the built UI. Also starts a
  * tiny control server so tests can create approval requests while the page
- * is open. Ask (F13) answers come from a scripted fake chat model. Test-only;
- * never shipped.
+ * is open. Ask (F13) answers come from a scripted fake chat model. The desk
+ * is a fake OS adapter with two screens and three open windows, so modes
+ * (F2) open, capture, and answer hotkeys without touching the real desk.
+ * Test-only; never shipped.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -12,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { ClaudeCodeRunner, definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { Daemon, TOKEN_ACCOUNT } from "@deskos/daemon";
+import { FakeOsAdapter } from "@deskos/os-fake";
 import {
   FakeChatModel,
   FakeKeychain,
@@ -36,6 +39,18 @@ writeFileSync(
         type: "employer",
         path: path.join(root, "work"),
         packs: ["garden"],
+        // A mode from config (F2): listed read only, its hotkey bound at start.
+        modes: [
+          {
+            id: "garden-desk",
+            name: "Garden desk",
+            hotkey: "Ctrl+Alt+G",
+            layout: [
+              { monitor: 1, zone: "left", open: [{ app: "Planner" }] },
+              { monitor: 2, zone: "full", open: [{ url: "https://example.com/garden" }] },
+            ],
+          },
+        ],
       },
       {
         id: "home",
@@ -124,6 +139,41 @@ const fakeAgent = prepareFakeClaude(
   "agent",
 );
 
+// Two screens side by side and three windows to capture.
+const screen = (id: string, x: number, primary: boolean) => ({
+  id,
+  primary,
+  bounds: { x, y: 0, width: 1920, height: 1080 },
+  workArea: { x, y: 0, width: 1920, height: 1040 },
+  scale: 1,
+});
+const desk = new FakeOsAdapter({
+  monitors: [screen("m1", 0, true), screen("m2", 1920, false)],
+  windows: [
+    {
+      id: "w1",
+      app: "Editor",
+      monitorId: "m1",
+      rect: { x: 0, y: 0, width: 960, height: 1040 },
+      open: { kind: "app", app: "Editor", path: "/home/me/notes.md" },
+    },
+    {
+      id: "w2",
+      app: "Browser",
+      monitorId: "m1",
+      rect: { x: 960, y: 0, width: 960, height: 1040 },
+      open: { kind: "url", url: "https://example.com/docs" },
+    },
+    {
+      id: "w3",
+      app: "Files",
+      monitorId: "m2",
+      rect: { x: 1920, y: 0, width: 1920, height: 1040 },
+      open: { kind: "folder", path: "/home/me/garden" },
+    },
+  ],
+});
+
 const keychain = new FakeKeychain();
 keychain.poke(TOKEN_ACCOUNT, token);
 
@@ -138,12 +188,34 @@ const daemon = await Daemon.start({
     env: fakeAgent.env,
   }),
   chatModel,
+  os: desk,
   staticDir: path.resolve(import.meta.dirname, "..", "dist"),
   onError: (err) => console.error("daemon error:", err),
 });
 
 const control = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://control");
+  const reply = (status: number, body: unknown) =>
+    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  if (req.method === "POST" && url.pathname === "/press") {
+    // The owner pressing a global hotkey anywhere on the desk.
+    try {
+      reply(200, { pressed: desk.press(url.searchParams.get("combo") ?? "") });
+    } catch {
+      reply(400, { error: "bad combo" });
+    }
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/desk") {
+    reply(200, { calls: desk.calls, hotkeys: desk.hotkeys });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/desk") {
+    // Placement off is what an OS DeskOS cannot drive yet looks like.
+    desk.caps = { ...desk.caps, windowLayout: url.searchParams.get("place") !== "0" };
+    reply(200, { capabilities: desk.capabilities() });
+    return;
+  }
   if (req.method !== "POST" || url.pathname !== "/seed") {
     res.writeHead(404).end();
     return;

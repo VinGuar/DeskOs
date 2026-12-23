@@ -16,6 +16,7 @@
   "devDependencies": {
     "@deskos/core": "workspace:^",
     "@deskos/daemon": "workspace:^",
+    "@deskos/os-fake": "workspace:^",
     "@deskos/testkit": "workspace:^",
     "@playwright/test": "^1.65.2",
     "@types/react": "^19.3.3",

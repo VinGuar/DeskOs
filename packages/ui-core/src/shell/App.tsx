@@ -30,6 +30,16 @@ import { HomeView } from "./home.tsx";
 import { Icon } from "./icons.tsx";
 import { isActive, needsOwner } from "./job-state.ts";
 import { type DiffState, JobPage, JobsView, jobLabels } from "./jobs.tsx";
+import {
+  comboLabel,
+  deskosViews,
+  ModeBanner,
+  ModeEditor,
+  type ModesState,
+  ModesView,
+  modeName,
+  useModes,
+} from "./modes.tsx";
 import { type NavItem, type NavView, Sidebar, type Theme } from "./sidebar.tsx";
 import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
@@ -76,6 +86,7 @@ export interface AppProps {
     review: ReviewState;
     chat: Partial<ChatState>;
     chatPanelOpen: boolean;
+    modes: Partial<ModesState>;
   }>;
 }
 
@@ -134,6 +145,14 @@ export function App(props: AppProps): ReactNode {
     workspaceId: current,
     onUnauthorized: fail,
     ...(init.chat ? { initial: init.chat } : {}),
+  });
+
+  const modes = useModes({
+    client,
+    stream,
+    workspaceId: current,
+    onUnauthorized: fail,
+    ...(init.modes ? { initial: init.modes } : {}),
   });
 
   const loadPending = useCallback(
@@ -369,6 +388,13 @@ export function App(props: AppProps): ReactNode {
     if (current !== null && view === "audit") void loadAudit(current, auditFilter);
   }, [current, view, auditFilter, loadAudit]);
 
+  // A result seen on the Modes view is done with once the owner leaves it.
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === "modes" && view !== "modes") modes.dismiss();
+    lastView.current = view;
+  }, [view, modes.dismiss]);
+
   useEffect(() => {
     if (!stream) return;
     setStreamStatus(stream.status);
@@ -452,6 +478,7 @@ export function App(props: AppProps): ReactNode {
       count: pending.length,
       countLabel: "waiting",
     },
+    { id: "modes", label: "Modes", icon: "layout" },
     { id: "audit", label: "Audit log", icon: "log" },
   ];
   const jobsWord = labels.job.plural;
@@ -461,6 +488,7 @@ export function App(props: AppProps): ReactNode {
       ["home", "Home"],
       ["jobs", jobsWord],
       ["approvals", "Approvals"],
+      ["modes", "Modes"],
       ["audit", "Audit log"],
     ];
     const list: PaletteCommand[] = [
@@ -481,6 +509,16 @@ export function App(props: AppProps): ReactNode {
       keywords: ["chat", "question", "panel"],
       run: () => toggleChatPanel(true),
     });
+    const platform = modes.state.desk?.platform ?? "";
+    for (const { mode } of modes.state.modes ?? []) {
+      list.push({
+        id: `mode.${mode.id}`,
+        title: `Mode: ${modeName(mode)}`,
+        ...(mode.hotkey ? { hint: comboLabel(mode.hotkey, platform) } : {}),
+        keywords: ["mode", "layout", "desk", mode.id],
+        run: () => modes.activate(mode.id),
+      });
+    }
     for (const w of workspaces ?? []) {
       list.push({
         id: `workspace.${w.id}`,
@@ -499,7 +537,19 @@ export function App(props: AppProps): ReactNode {
       list.push({ id: `theme.${t}`, title: `Theme: ${t}`, run: () => chooseTheme(t) });
     }
     return list;
-  }, [workspaces, paused, togglePause, chooseTheme, toggleChatPanel, openChat, goTo, jobsWord]);
+  }, [
+    workspaces,
+    paused,
+    togglePause,
+    chooseTheme,
+    toggleChatPanel,
+    openChat,
+    goTo,
+    jobsWord,
+    modes.state.modes,
+    modes.state.desk,
+    modes.activate,
+  ]);
 
   const shown = useMemo(() => {
     const found = filterCommands(commands, palette.query);
@@ -613,6 +663,35 @@ export function App(props: AppProps): ReactNode {
         onBack={() => setView(sourceBack.current)}
       />
     );
+  } else if (view === "modes") {
+    content = modes.state.editor ? (
+      <ModeEditor
+        editor={modes.state.editor}
+        desk={modes.state.desk}
+        busy={modes.state.busy === "save"}
+        views={deskosViews(jobsWord)}
+        onChange={modes.change}
+        onSave={() => void modes.save()}
+        onCancel={modes.cancel}
+      />
+    ) : (
+      <ModesView
+        modes={modes.state.modes}
+        desk={modes.state.desk}
+        views={deskosViews(jobsWord)}
+        error={modes.state.error}
+        notice={modes.state.notice}
+        busy={modes.state.busy}
+        nameOf={modes.nameOf}
+        onActivate={(id) => void modes.activate(id)}
+        onNew={modes.startNew}
+        onCapture={() => void modes.capture()}
+        onEdit={modes.startEdit}
+        onCopy={modes.startCopy}
+        onDelete={(id) => void modes.remove(id)}
+        onDismiss={modes.dismiss}
+      />
+    );
   } else if (view === "approvals") {
     content = (
       <ApprovalsList
@@ -665,6 +744,14 @@ export function App(props: AppProps): ReactNode {
               Resume
             </button>
           </p>
+        ) : null}
+        {view !== "modes" && modes.state.notice ? (
+          <ModeBanner
+            notice={modes.state.notice}
+            nameOf={modes.nameOf}
+            onDetails={() => goTo("modes")}
+            onDismiss={modes.dismiss}
+          />
         ) : null}
         {error ? (
           <p className="dk-banner" data-tone="danger" role="alert">

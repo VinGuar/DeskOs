@@ -1,12 +1,13 @@
 # Progress (last updated: 2026-12-22 by Claude Code session 8)
 
 ## Status
-- Current milestone: M3 (T01 done; T05 code done, waits on the real adapters; T06 backend done, UI next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M3 (T01 done; T05 code done, waits on the real adapters; T06 code done, waits on CI; T02 to T04 and T07 next). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 1170 passed and 2 opt-in skipped locally on Windows; Playwright e2e 16/16 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 1208 passed and 2 opt-in skipped locally on Windows; Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Modes UI (M3-T06): Modes view, editor, hotkey recorder, Save current layout, results per window, palette `Mode: <name>`, a bar for hotkey and palette runs over other views: `packages/ui-core/src/shell/modes.test.tsx`, Playwright `apps/web/e2e/modes.spec.ts` on a fake two-screen desk. On this machine every desk action says "not supported" until the platform adapters land.
 - UI redesign (owner's request): sidebar shell, Home as the full-page chat with an Agent switch, safe markdown (`packages/ui-core/src/shell/markdown.test.tsx`), tool steps as sentences (`steps.test.ts`), job page with status card and tabs (`jobs.test.tsx`, `job-chat.test.tsx`), sidebar and views (`render.test.tsx`, `chat.test.tsx`, `home.test.tsx`), Playwright `apps/web/e2e/*.spec.ts` 16/16. Screenshots of every view in light and dark checked by hand.
 - Home assistant (owner's request): "Make this a job" checkbox, one-click Start of a fully written job card, job chat that takes messages while the agent works, Queue form removed: `packages/core/src/chat/chat-proposals.test.ts` ("Make this a job"), `packages/core/src/jobs/job-manager.test.ts` (talk while it works), `apps/daemon/src/chat-safety.test.ts`, `apps/daemon/src/job-routes.test.ts`, `packages/ui-core/src/shell/home.test.tsx`, Playwright `apps/web/e2e/home.spec.ts`. Local: vitest 1136 passed, 2 skipped; e2e 16/16.
 - pnpm monorepo with `packages/core`, `packages/ui-core`, `packages/testkit`: `pnpm install`, `pnpm typecheck` (TS 7 strict, `noUncheckedIndexedAccess`), `pnpm lint` (Biome).
@@ -46,7 +47,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- UI redesign: CI for the commit that adds it. Then M3-T06 Modes UI. See `docs/HANDOFF.md`.
+- M3-T06 Modes UI: CI for the commit that adds it. Redesign run 51199137452 on `e8f7b64`: five jobs green, macOS cancelled (runner capacity). See `docs/HANDOFF.md`.
 
 ## Blockers
 - None.
@@ -84,8 +85,8 @@
 - Scheduler `rerun` policy has no cap: a handler that crashes the daemon every time reruns on every start: low. Add a cap if it shows up.
 
 ## Next actions (do these in order)
-1. Check CI for the UI redesign commit. A failure there comes first.
-2. Finish M3-T06: the Modes UI (a Modes view in the sidebar) in `packages/ui-core/src/shell/modes.tsx` (see HANDOFF.md for the plan), e2e, docs.
+1. Check CI for the Modes UI commit. A failure there comes first. All six green: flip M3-T06.
+2. M3-T07: the real-machine checklist in TESTING.md (modes, hotkeys, monitors, desktops) in `packages/ui-core/src/shell/modes.tsx` (see HANDOFF.md for the plan), e2e, docs.
 3. M3-T07 manual checklist, then M3-T02 to T04 adapters (need real machines for the final check).
 4. Owner: M2 exit demo, real-machine checks in TESTING.md, `pnpm eval` on the real model.
 
@@ -100,6 +101,9 @@
 - Did: the owner's UI redesign. Left sidebar instead of the top bar; Home is the full-page chat (the Chat view is gone, the panel stays); "Agent" switch replaces "Make this a job"; a safe markdown renderer (React elements only); tool steps described as sentences and grouped; job page with a status card holding the decision and tabs Conversation, Changes, Details; grouped jobs list; approval cards; new stylesheet with light and dark tokens and inline SVG icons. Ask prompt now says agents cannot run commands or tests. Note view drops a first heading that repeats the title.
 - Verified by: `pnpm check` (1170 tests, 2 skipped), `pnpm test:e2e` 16/16, `pnpm audit --audit-level high` (no high), screenshots of every view in both themes.
 - Decisions: DECISIONS.md "UI redesign (owner's request)", one spec deviation (no separate Chat view), Biome `noDescendingSpecificity` off for CSS. No new dependencies.
+- Then: CI run 51188170916 on `536eb40` green on all six jobs, so M2b-T03 to T06 and M3-T01 flipped and the M2 and M2b exits recorded. Pushed the redesign (`e8f7b64`; run 51199137452 green except macOS, cancelled). Built M3-T06's UI: Modes view, editor with screens and zones, hotkey recorder, Save current layout, results per window, palette entries, a result bar over other views; the e2e harness now runs on a fake two-screen desk.
+- Verified by: `pnpm check` (1208 tests), `pnpm test:e2e` 20/20, screenshots of the Modes view, editor, palette, and result bar in both themes.
+- Decisions: DECISIONS.md "Modes UI (M3-T06)". `@deskos/os-fake` added as an `apps/web` dev dependency (workspace package).
 
 ### 2026-12-22 session 7 (real-machine checks)
 - Did: at the owner's request, ran the M2 and M2b real-machine checks and the M2 exit demo on this Windows machine (throwaway Node project, three haiku jobs, under 2 cents). Fixed four problems they found: agents inherited the owner's Claude allow rules (now `--setting-sources ""`), `system/permission_denied` lines parsed as malformed, approvals decided together raced each other's delivery (now one per repository), and the real daemon could not load pack-swe or take `-- --port`.

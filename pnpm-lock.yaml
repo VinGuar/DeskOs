@@ -88,6 +88,9 @@ importers:
       '@deskos/daemon':
         specifier: workspace:^
         version: link:../daemon
+      '@deskos/os-fake':
+        specifier: workspace:^
+        version: link:../../packages/adapters/os-fake
       '@deskos/testkit':
         specifier: workspace:^
         version: link:../../packages/testkit
