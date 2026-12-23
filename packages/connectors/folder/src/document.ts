@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
-import { cutText, type RawItem, shortLine, tidyText } from "@deskos/core";
-import type { Found } from "./listing.ts";
+import { cutText, type FoundFile, type RawItem, shortLine, tidyText } from "@deskos/core";
 
 /** Of a file. Larger ones are data, not something to read. */
 export const MAX_BYTES = 5 * 1024 * 1024;
@@ -55,7 +54,7 @@ export function goneItem(file: string): RawItem {
   return { source_id: sourceId(id), kind: "docs.document", data: { id, status: "deleted" } };
 }
 
-export function toItem({ path: file, mtime }: Found, contents: Buffer | null): RawItem {
+export function toItem({ path: file, mtime }: FoundFile, contents: Buffer | null): RawItem {
   const id = idOf(file);
   const raw = contents === null ? null : decode(contents);
   // Cut first: a huge text is not worth cleaning in full.

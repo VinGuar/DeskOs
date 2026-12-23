@@ -16,6 +16,7 @@
     "@deskos/connector-github": "workspace:^",
     "@deskos/connector-google": "workspace:^",
     "@deskos/connector-ics": "workspace:^",
+    "@deskos/connector-mail": "workspace:^",
     "@deskos/connector-oauth": "workspace:^",
     "@deskos/core": "workspace:*",
     "@deskos/keychain": "workspace:*",

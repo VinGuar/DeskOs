@@ -17,6 +17,7 @@ import {
   GoogleClient,
 } from "@deskos/connector-google";
 import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics";
+import { MailFilesConnector } from "@deskos/connector-mail";
 import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
 import {
   type Clock,
@@ -226,11 +227,20 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
       auth: "none",
     };
   };
+  const mailFiles: ConnectorFactory = (entry, ctx) => {
+    const { id, folder } = folderSchema.parse(entry);
+    const clock = ctx.clock ? { clock: ctx.clock } : {};
+    return {
+      connector: new MailFilesConnector({ id, folder, stateDir: ctx.stateDir, ...clock }),
+      auth: "none",
+    };
+  };
   return new Map([
     ["folder", folder],
     ["github", github],
     ["google", google],
     ["ics", ics],
+    ["mail-files", mailFiles],
   ]);
 }
 

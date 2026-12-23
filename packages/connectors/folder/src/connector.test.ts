@@ -244,7 +244,7 @@ describe("FolderConnector", () => {
   });
 
   it("follows only so many, and does not take the rest for deleted", async () => {
-    const limits = { documents: 2, entries: 100 };
+    const limits = { files: 2, entries: 100 };
     const s = setup({ limits });
     s.write("b.md", "b");
     s.write("c.md", "c");

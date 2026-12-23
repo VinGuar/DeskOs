@@ -1,25 +1,27 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import {
   type Clock,
   type Connector,
   type FetchPage,
+  type FolderLimits,
+  type FolderListing,
+  type FoundFile,
   type HealthReport,
+  isGone,
+  isMissing,
+  listFolder,
   type RawItem,
   SnapshotStore,
   systemClock,
 } from "@deskos/core";
 import { z } from "zod";
 import { goneItem, readContents, toItem } from "./document.ts";
-import {
-  type Found,
-  isGone,
-  isMissing,
-  LIMITS,
-  type Limits,
-  type Listing,
-  list,
-  TYPES_TEXT,
-} from "./listing.ts";
+
+/** Files that are text as they are. Others need a parser. */
+const EXTENSIONS = new Set([".md", ".markdown", ".txt"]);
+const TYPES_TEXT = [...EXTENSIONS].join(", ");
+const LIMITS: FolderLimits = { files: 5000, entries: 100_000 };
 
 /** Per call: a document can hold 100,000 characters. */
 const MAX_ITEMS = 100;
@@ -36,7 +38,7 @@ export interface FolderConnectorOptions {
   stateDir: string;
   clock?: Clock;
   /** For tests. */
-  limits?: Limits;
+  limits?: FolderLimits;
   read?: typeof readContents;
 }
 
@@ -72,7 +74,7 @@ export class FolderConnector implements Connector {
   readonly #folder: string;
   readonly #snapshots: SnapshotStore<typeof snapshotSchema>;
   readonly #clock: Clock;
-  readonly #limits: Limits;
+  readonly #limits: FolderLimits;
   readonly #readContents: typeof readContents;
   /** Files that could not be read, until they can be or are gone. */
   readonly #failed = new Set<string>();
@@ -148,8 +150,13 @@ export class FolderConnector implements Connector {
     return { items, next: JSON.stringify({ v: 1, seen: next }), more };
   }
 
-  async #list(signal: AbortSignal): Promise<Listing> {
-    const listing = await list(this.#folder, this.#limits, signal);
+  async #list(signal: AbortSignal): Promise<FolderListing> {
+    const listing = await listFolder(
+      this.#folder,
+      (name) => EXTENSIONS.has(path.extname(name).toLowerCase()),
+      this.#limits,
+      signal,
+    );
     for (const file of this.#failed) if (!listing.found.has(file)) this.#failed.delete(file);
     return listing;
   }
@@ -157,7 +164,7 @@ export class FolderConnector implements Connector {
   /** Known documents that are gone, not only out of sight. */
   async #gone(
     known: ReadonlyMap<string, Known>,
-    listing: Listing,
+    listing: FolderListing,
     signal: AbortSignal,
   ): Promise<string[]> {
     const missing = [...known.keys()].filter((file) => !listing.found.has(file));
@@ -171,8 +178,8 @@ export class FolderConnector implements Connector {
   }
 
   /** New and changed documents, the latest first, those that failed before last. */
-  #changed(known: ReadonlyMap<string, Known>, listing: Listing): Found[] {
-    const late = (f: Found) => (this.#failed.has(f.path) ? 1 : 0);
+  #changed(known: ReadonlyMap<string, Known>, listing: FolderListing): FoundFile[] {
+    const late = (f: FoundFile) => (this.#failed.has(f.path) ? 1 : 0);
     return [...listing.found.values()]
       .filter((f) => {
         const before = known.get(f.path);
@@ -182,7 +189,7 @@ export class FolderConnector implements Connector {
   }
 
   /** Null: too large. A file that fails is left for a later call and holds nothing up. */
-  async #read(found: Found, signal: AbortSignal): Promise<Buffer | null | "failed"> {
+  async #read(found: FoundFile, signal: AbortSignal): Promise<Buffer | null | "failed"> {
     const stop = new AbortController();
     const either = AbortSignal.any([signal, stop.signal]);
     const timer = this.#clock.setTimeout(() => stop.abort(), READ_MS);

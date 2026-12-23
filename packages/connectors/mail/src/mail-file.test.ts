@@ -1,4 +1,4 @@
-import { rawItemSchema } from "@deskos/core";
+import { type RawItem, rawItemSchema } from "@deskos/core";
 import { describe, expect, it } from "vitest";
 import { readDate } from "./date.ts";
 import { readMail } from "./mail-file.ts";
@@ -10,7 +10,7 @@ const E_ACUTE = char(0xe9);
 const mail = (...lines: string[]) => Buffer.from(lines.join("\r\n"), "latin1");
 const read = (...lines: string[]): MailMessage => {
   const item = readMail(mail(...lines));
-  if (!item) throw new Error("not a message");
+  if (!item || item === "discarded") throw new Error("not a message");
   return rawItemSchema.parse(item).data as MailMessage;
 };
 const b64 = (text: string) => Buffer.from(text).toString("base64");
@@ -64,7 +64,7 @@ describe("readMail", () => {
       kind: "email.message",
       occurred_at: "2026-12-23T08:52:00.000Z",
       data: {
-        id: item?.source_id.slice("message:".length),
+        id: (item as RawItem).source_id.slice("message:".length),
         labels: [],
         manual_source: true,
         from: { email: "zoe@example.com", name: `Zo${char(0xeb)} Lee` },
@@ -90,13 +90,11 @@ describe("readMail", () => {
   it("copes with bare line feeds, a lead line, and a missing empty line", () => {
     const text =
       "From a@x.org Wed Dec 23 03:52:00 2026\nFrom: a@x.org\nSubject: s\nno header\nmore";
-    expect(readMail(Buffer.from(text))?.data).toMatchObject({
-      subject: "s",
-      text: "no header\nmore",
+    expect(readMail(Buffer.from(text))).toMatchObject({
+      data: { subject: "s", text: "no header\nmore" },
     });
-    expect(readMail(Buffer.from(`${char(0xfeff)}\r\nFrom: a@x.org`))?.data).toMatchObject({
-      from: { email: "a@x.org" },
-      text: "",
+    expect(readMail(Buffer.from(`${char(0xfeff)}\r\nFrom: a@x.org`))).toMatchObject({
+      data: { from: { email: "a@x.org" }, text: "" },
     });
   });
 

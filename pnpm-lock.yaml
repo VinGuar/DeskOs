@@ -44,6 +44,9 @@ importers:
       '@deskos/connector-ics':
         specifier: workspace:^
         version: link:../../packages/connectors/ics
+      '@deskos/connector-mail':
+        specifier: workspace:^
+        version: link:../../packages/connectors/mail
       '@deskos/connector-oauth':
         specifier: workspace:^
         version: link:../../packages/connectors/oauth
@@ -303,6 +306,13 @@ importers:
       '@deskos/core':
         specifier: workspace:*
         version: link:../../core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@deskos/testkit':
+        specifier: workspace:*
+        version: link:../../testkit
 
   packages/connectors/oauth:
     dependencies:

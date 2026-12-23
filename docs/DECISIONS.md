@@ -648,6 +648,18 @@
 - Not read: attached messages (also those forwarded as an attachment; they are listed as attachments), Outlook `.msg` and `.pst`, encrypted mail. Google Takeout's own label header is not used yet: 5b-2 should decide what to do with exported spam and trash.
 - Tried on hand-written messages only, no real export yet.
 
+## 2026-12-23: Mail from an import folder (M4-T02, part 5b-2)
+- Decision: `MailFilesConnector` (provider `mail-files`, kind `email`, read only, nothing to connect) in `packages/connectors/mail`. Config: `folder`, a full path. The folder is listed on every read, like the documents folder; that listing moved to core as `listFolder` (`connectors/folder-listing.ts`). The mail package now uses `zod` and the testkit, both already in the repo; no new outside dependencies.
+- Files: `.eml`, `.mbox`, and a file named `mbox` (Apple Mail exports a folder `Name.mbox` with that file in it). Files without an ending, such as Thunderbird's `Inbox`, are not read: nothing in the name says what they are. The RUNBOOK says to copy and rename them.
+- It is an import: a file that is taken away deletes no messages. Alternative: delete them, as the documents folder does; rejected, people clean up exports after importing. Consequence: DeskOS cannot be told to forget an import this way.
+- Snapshot per file: path, time, size, whether it was read to the end, where to go on, and a hash of the 4 KB before that place. No text of messages.
+- A mailbox that changed goes on from that place when the hash still fits, else it starts over (item ids are hashes of the message, so repeats are the same items). When a mailbox was read to the end, the place is before its last message: that one may have been cut off by a copy in progress, so it is read once more when the file grows. A message that was cut off stays as an item of its own next to the whole one. A change in place before the remembered place that moves nothing is missed.
+- Files changed less than 10 s ago wait for a later read, because they may still be being copied. A time in the future does not wait.
+- Thrown away mail is left out: Gmail's label `Spam`, `Trash`, or `Bin` in the `X-Gmail-Labels` header that Takeout adds, and Thunderbird's deleted mark (bit 8 of `X-Mozilla-Status`: deleted, but in the file until it is compacted). Found on the web only: no Google page documents the header, and a third-party parser suggests that label names follow the account's language. So spam from an account in another language is imported; the RUNBOOK says to leave both labels out of the export. Other labels are not handed over, because `labels` means Gmail's ids.
+- Limits: 20,000 files and 100,000 entries, 100 messages or 15 s per call, 30 s for one file in a call, 50 MB per message. Single messages come before mailboxes, the latest file first. No 30 day limit as for Gmail: the owner picked the files.
+- `health` counts files that could not be read, files without mail in them, and messages that are too large, never names. These counts are kept in memory only, so after a restart the last two are gone until such a file changes.
+- Tried on hand-written files only, no real export yet.
+
 ## Spec deviations
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".
 - 2026-12-22: macOS: no Hammerspoon or Rectangle integration (SPEC 4.5 names them as options); DeskOS places windows itself through the Accessibility API. `virtualDesktops` is false on macOS too (no Spaces API), and DeskOS views are not mode targets yet. See "mac adapter (M3-T02)".

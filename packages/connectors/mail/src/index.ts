@@ -1,3 +1,4 @@
+export { MailFilesConnector, type MailFilesConnectorOptions } from "./connector.ts";
 export { decodeEntities } from "./html.ts";
 export { readMail } from "./mail-file.ts";
 export { type FoundMail, MAX_MAIL_BYTES, readMbox } from "./mbox.ts";

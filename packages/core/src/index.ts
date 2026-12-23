@@ -200,6 +200,14 @@ export {
   DEFAULT_CONNECTOR_CALL_TIMEOUT_MS,
 } from "./connectors/connector-host.ts";
 export {
+  type FolderLimits,
+  type FolderListing,
+  type FoundFile,
+  isGone,
+  isMissing,
+  listFolder,
+} from "./connectors/folder-listing.ts";
+export {
   type CreateJobInput,
   JOB_LIMITS,
   JOB_STATES,

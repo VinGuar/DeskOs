@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { HttpFetch } from "@deskos/connector-github";
@@ -506,6 +506,45 @@ describe("documents from a folder", () => {
     const { call } = await setup({ side: [{ ...papers, ...more }] });
     const { json } = await call("GET", "side/connectors");
     expect(json).toMatchObject({ connectors: [], problems: [{ id: "papers" }] });
+    expect(json.problems[0].problem).toContain(problem);
+  });
+});
+
+describe("mail from an import folder", () => {
+  const exported = { id: "old-mail", kind: "email", provider: "mail-files" };
+
+  it("reads it with nothing to connect", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const file = path.join(t.dir, "lunch.eml");
+    writeFileSync(file, "From: sam@example.com\nSubject: Lunch\n\nNoon?\n");
+    // A file that was just written may still be being copied, so it would wait.
+    utimesSync(file, new Date(0), new Date(0));
+    const s = await setup({ side: [{ ...exported, folder: t.dir }] });
+    const opts = {
+      configDir: s.configDir,
+      keychain: s.keychain,
+      workspace: "side",
+      connector: "old-mail",
+    };
+    expect(await howToConnect(opts)).toEqual({ auth: "none" });
+    expect(await checkConnector(opts)).toBe("Connector status: ok");
+    const { connectors } = s.workspace("side");
+    const page = await connectors.read("old-mail", null);
+    expect(page.items).toMatchObject([
+      { kind: "email.message", data: { subject: "Lunch", manual_source: true } },
+    ]);
+    expect((await connectors.read("old-mail", page.next)).items).toEqual([]);
+    expect((await s.call("GET", "side/audit")).text).not.toMatch(/lunch/i);
+  });
+
+  it.each([
+    [{ folder: "mail" }, "folder: must be the full path of a folder on this machine"],
+    [{ folder: path.resolve("mail"), kind: "docs" }, 'kind must be "email"'],
+  ])("refuses the entry %j", async (more, problem) => {
+    const { call } = await setup({ side: [{ ...exported, ...more }] });
+    const { json } = await call("GET", "side/connectors");
+    expect(json).toMatchObject({ connectors: [], problems: [{ id: "old-mail" }] });
     expect(json.problems[0].problem).toContain(problem);
   });
 });

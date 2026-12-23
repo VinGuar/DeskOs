@@ -1,21 +1,17 @@
 import type { Dirent, Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
-import { ConnectorFailure, errorCode } from "@deskos/core";
+import { errorCode } from "../storage/atomic.ts";
+import { ConnectorFailure } from "./connector.ts";
 
-/** Files that are text as they are. Others need a parser. */
-const EXTENSIONS = new Set([".md", ".markdown", ".txt"]);
-export const TYPES_TEXT = [...EXTENSIONS].join(", ");
-
-export interface Limits {
-  /** Documents that are followed. */
-  readonly documents: number;
+export interface FolderLimits {
+  /** Wanted files that are followed. */
+  readonly files: number;
   /** Files and folders of any kind that are looked at. */
   readonly entries: number;
 }
-export const LIMITS: Limits = { documents: 5000, entries: 100_000 };
 
-export interface Found {
+export interface FoundFile {
   /** From the folder down, with `/` on every OS. */
   readonly path: string;
   /** Epoch ms of the last change. */
@@ -23,8 +19,8 @@ export interface Found {
   readonly size: number;
 }
 
-export interface Listing {
-  readonly found: ReadonlyMap<string, Found>;
+export interface FolderListing {
+  readonly found: ReadonlyMap<string, FoundFile>;
   /** Folders and files that could not be looked at. */
   readonly unreadable: number;
   /** A limit was reached, so there may be more. */
@@ -32,12 +28,17 @@ export interface Listing {
 }
 
 /**
- * The documents in a folder and the folders in it, upper ones first. Links are
+ * The wanted files in a folder and the folders in it, upper ones first. Links are
  * not followed, so it never leaves the folder. Names with a leading dot and
  * `node_modules` are left out: they hold settings and other people's packages.
  */
-export async function list(root: string, limits: Limits, signal: AbortSignal): Promise<Listing> {
-  const found = new Map<string, Found>();
+export async function listFolder(
+  root: string,
+  isWanted: (name: string) => boolean,
+  limits: FolderLimits,
+  signal: AbortSignal,
+): Promise<FolderListing> {
+  const found = new Map<string, FoundFile>();
   const folders = [""];
   let unreadable = 0;
   let entries = 0;
@@ -57,13 +58,13 @@ export async function list(root: string, limits: Limits, signal: AbortSignal): P
       if (++entries > limits.entries) return { found, unreadable, full: true };
       const { name } = entry;
       if (name.startsWith(".") || name === "node_modules") continue;
-      const isDocument = EXTENSIONS.has(path.extname(name).toLowerCase());
+      const wanted = isWanted(name);
       if (entry.isDirectory()) {
         folders.push(`${folder}${name}/`);
         continue;
       }
       // Windows can report files kept in the cloud as links; `lstat` knows better.
-      if (!entry.isSymbolicLink() && !(entry.isFile() && isDocument)) continue;
+      if (!entry.isSymbolicLink() && !(entry.isFile() && wanted)) continue;
       let stats: Stats;
       try {
         stats = await lstat(path.join(root, folder, name));
@@ -72,8 +73,8 @@ export async function list(root: string, limits: Limits, signal: AbortSignal): P
         continue;
       }
       if (stats.isDirectory()) folders.push(`${folder}${name}/`);
-      if (!stats.isFile() || !isDocument) continue;
-      if (found.size >= limits.documents) return { found, unreadable, full: true };
+      if (!stats.isFile() || !wanted) continue;
+      if (found.size >= limits.files) return { found, unreadable, full: true };
       const at = `${folder}${name}`;
       found.set(at, { path: at, mtime: Math.trunc(stats.mtimeMs), size: stats.size });
     }
@@ -81,7 +82,7 @@ export async function list(root: string, limits: Limits, signal: AbortSignal): P
   return { found, unreadable, full: false };
 }
 
-/** Whether a document that a listing does not show is really gone. */
+/** Whether a file that a listing does not show is really gone. */
 export async function isMissing(root: string, file: string): Promise<boolean> {
   try {
     await lstat(path.join(root, file));
