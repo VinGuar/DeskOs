@@ -202,6 +202,14 @@ describe("OAuthSession", () => {
     expect(slot.value).toBeNull();
   });
 
+  it("ends at the service a sign-in that allows less than the connector now needs", async () => {
+    const { slot, make } = await setup();
+    const { session: wider } = make("client-1", ["read", "more"]);
+    expect(await wider.signOut({ revoke: true })).toBe(true);
+    expect(fake.calls.map((c) => [c.path, c.form])).toEqual([["/revoke", { token: "refresh-2" }]]);
+    expect(slot.value).toBeNull();
+  });
+
   it("a refresh under way does not bring back a removed sign-in", async () => {
     const { session, clock, slot } = await setup();
     clock.advance(HOUR);

@@ -140,9 +140,19 @@ export class Daemon {
       ...(opts.clock ? { clock: opts.clock } : {}),
       onError: (err) => onError(err),
     });
-    // From the config, so connectors of a workspace that fails to open count too.
-    const grants = config.workspaces.flatMap((w) => w.connectors.map(grantOf));
     const runtimes = new Map<string, WorkspaceRuntime>();
+    /** Sign-ins that end together at the service, held by anyone but `connectorId` of `self`. */
+    const othersHold = (self: string) => async (grant: string, connectorId: string) => {
+      for (const w of config.workspaces) {
+        const runtime = runtimes.get(w.id);
+        // A workspace that did not open cannot say what it holds: its configured ones count.
+        const ids = runtime
+          ? await runtime.signIns.holders(grant)
+          : w.connectors.filter((c) => grantOf(c) === grant).map((c) => c.id);
+        if (ids.some((id) => w.id !== self || id !== connectorId)) return true;
+      }
+      return false;
+    };
     for (const w of config.workspaces) {
       try {
         runtimes.set(
@@ -153,7 +163,7 @@ export class Daemon {
             keychain: opts.keychain,
             bus,
             onError,
-            grantUses: (grant) => grants.filter((g) => g === grant).length,
+            othersHold: othersHold(w.id),
             ...(opts.clock ? { clock: opts.clock } : {}),
             ...(opts.agentRunner ? { agentRunner: opts.agentRunner } : {}),
             ...(opts.chatModel ? { chatModel: opts.chatModel } : {}),

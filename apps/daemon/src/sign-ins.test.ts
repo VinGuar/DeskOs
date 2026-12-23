@@ -44,13 +44,20 @@ function fakeGoogle() {
     /** The token endpoint never answers, until the caller gives up. */
     hang: false,
     issued: [] as string[],
+    /** The forms `/revoke` got. */
+    revokes: [] as Record<string, string>[],
     /** The owner allows it in the browser. Returns the page they land on. */
     async approve(url: string, answer: Record<string, string> = {}): Promise<number> {
       const page = new URL(url);
       expect(page.origin).toBe("https://accounts.google.com");
       const q = page.searchParams;
       const code = `code-${codes.size + 1}`;
-      codes.set(code, { challenge: q.get("code_challenge"), scope: q.get("scope") ?? "" });
+      codes.set(code, {
+        challenge: q.get("code_challenge"),
+        scope: q.get("scope") ?? "",
+        client: q.get("client_id"),
+        redirect: q.get("redirect_uri"),
+      });
       const back = new URL(q.get("redirect_uri") ?? "");
       const params = Object.keys(answer).length > 0 ? answer : { code };
       back.search = String(new URLSearchParams({ state: q.get("state") ?? "", ...params }));
@@ -61,6 +68,15 @@ function fakeGoogle() {
       google.calls.push(url.host + url.pathname);
       const form = new URLSearchParams(String(init.body ?? ""));
       if (url.pathname === "/revoke") {
+        // Google takes a form POST with the token in it.
+        const type = new Headers(init.headers).get("content-type") ?? "";
+        if (init.method !== "POST" || !type.startsWith("application/x-www-form-urlencoded")) {
+          return Response.json({ error: "invalid_request" }, { status: 400 });
+        }
+        google.revokes.push(Object.fromEntries(form));
+        if (!scopes.has(form.get("token") ?? "") && !google.live.has(form.get("token") ?? "")) {
+          return Response.json({ error: "invalid_token" }, { status: 400 });
+        }
         return Response.json({}, { status: google.revokeStatus });
       }
       if (url.pathname === "/token") {
@@ -72,10 +88,17 @@ function fakeGoogle() {
         if (google.secret !== null && form.get("client_secret") !== google.secret) {
           return Response.json({ error: "invalid_client" }, { status: 401 });
         }
-        const grant = codes.get(form.get("code") ?? "");
-        const hash = createHash("sha256").update(form.get("code_verifier") ?? "");
         const refresh = form.get("grant_type") === "refresh_token";
-        if (!refresh && (!grant || grant.challenge !== hash.digest("base64url"))) {
+        const grant = refresh ? undefined : codes.get(form.get("code") ?? "");
+        // A code works once, for the client and redirect it was made for.
+        codes.delete(form.get("code") ?? "");
+        const hash = createHash("sha256").update(form.get("code_verifier") ?? "");
+        const matches =
+          grant !== undefined &&
+          grant.challenge === hash.digest("base64url") &&
+          grant.client === form.get("client_id") &&
+          grant.redirect === form.get("redirect_uri");
+        if (refresh ? !scopes.has(form.get("refresh_token") ?? "") : !matches) {
           return Response.json({ error: "invalid_grant" }, { status: 400 });
         }
         const scope = grant?.scope ?? scopes.get(form.get("refresh_token") ?? "") ?? "";
@@ -104,7 +127,10 @@ function fakeGoogle() {
       return Response.json(answer);
     }) as HttpFetch,
   };
-  const codes = new Map<string, { challenge: string | null; scope: string }>();
+  const codes = new Map<
+    string,
+    { challenge: string | null; scope: string; client: string | null; redirect: string | null }
+  >();
   /** By refresh token. */
   const scopes = new Map<string, string>();
   return google;
@@ -505,6 +531,29 @@ describe("signing out", () => {
     expect(await names()).toEqual(["connector/gmail/oauth"]);
     const health = await daemon.workspace("side")?.connectors.checkHealth("gmail");
     expect(health?.status).toBe("ok");
+  });
+
+  it("ends it at Google when the last one of a project signs out", async () => {
+    const { google, call, signedIn } = await setup({ side: [gcal, gmail] });
+    await signedIn();
+    await signedIn("side/connectors/gmail");
+    await call("DELETE", "side/connectors/gcal/sign-in");
+    expect(google.revokes).toEqual([]);
+    const { detail } = (await call("DELETE", "side/connectors/gmail/sign-in")).json;
+    expect(detail).toBe("Signed out.");
+    expect(google.revokes.map((f) => Object.entries(f))).toEqual([
+      [["token", "refresh-of-access-2"]],
+    ]);
+  });
+
+  it("ends it when the others of the project never signed in", async () => {
+    const { google, call, signedIn } = await setup({ side: [gcal, gmail] });
+    await signedIn();
+    const { detail } = (await call("DELETE", "side/connectors/gcal/sign-in")).json;
+    expect(detail).toBe("Signed out.");
+    expect(google.revokes.map((f) => Object.entries(f))).toEqual([
+      [["token", "refresh-of-access-1"]],
+    ]);
   });
 
   it("ends it when the others are in another project", async () => {

@@ -55,8 +55,11 @@ interface Attempt {
 
 export interface SignInsOptions {
   audit: AuditLog;
-  /** How many configured connectors, in any workspace, hold this grant. */
-  grantUses: (grant: string) => number;
+  /**
+   * True when a connector other than this one, in any workspace, still holds
+   * a sign-in with this grant, so ending it at the service would end theirs.
+   */
+  othersHold: (grant: string, connectorId: string) => Promise<boolean>;
   /** Asks the connector how it is, unless it is turned off. */
   checkHealth: (connectorId: string) => Promise<void>;
   /** A new sign-in is stored. It may be another account's. */
@@ -88,6 +91,16 @@ export class SignIns {
 
   has(connectorId: string): boolean {
     return this.#methods.has(connectorId);
+  }
+
+  /** The connectors whose stored sign-in has this grant. One that does not open counts. */
+  async holders(grant: string): Promise<string[]> {
+    const ids: string[] = [];
+    for (const [id, method] of this.#methods) {
+      if (method.grant !== grant) continue;
+      if ((await method.stored.get().catch(() => "")) !== null) ids.push(id);
+    }
+    return ids;
   }
 
   takesClientSecret(id: string): boolean {
@@ -149,7 +162,7 @@ export class SignIns {
     const { name, revokeUrl } = method.client.provider;
     // One that does not open is still there to be removed.
     const had = (await method.stored.get().catch(() => "")) !== null;
-    const shared = method.grant !== null && this.#opts.grantUses(method.grant) > 1;
+    const shared = method.grant !== null && (await this.#opts.othersHold(method.grant, id));
     let revoked = false;
     try {
       revoked = await method.session.signOut({ revoke: !shared });

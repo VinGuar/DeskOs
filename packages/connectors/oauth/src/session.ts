@@ -80,7 +80,8 @@ export class OAuthSession {
       let tokens: TokenSet | null = null;
       if (opts.revoke) {
         // One that cannot be read, or belongs to another client, is only deleted.
-        tokens = await this.#read().catch(() => null);
+        // One that allows less than the connector needs now is still ended there.
+        tokens = await this.#stored().catch(() => null);
       }
       await this.#slot.delete();
       if (tokens === null || this.#client.provider.revokeUrl === null) return false;
@@ -112,6 +113,13 @@ export class OAuthSession {
   }
 
   async #read(): Promise<TokenSet | null> {
+    const tokens = await this.#stored();
+    if (tokens !== null) this.#requireScopes(tokens);
+    return tokens;
+  }
+
+  /** The stored sign-in of this client, whatever it allows. */
+  async #stored(): Promise<TokenSet | null> {
     const text = await this.#slot.get();
     if (text === null) return null;
     const { name, id } = this.#client.provider;
@@ -126,7 +134,6 @@ export class OAuthSession {
         `the stored sign-in is for another ${name} client id: sign in again`,
       );
     }
-    this.#requireScopes(tokens);
     return tokens;
   }
 

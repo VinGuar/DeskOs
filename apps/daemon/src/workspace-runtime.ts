@@ -62,7 +62,6 @@ import {
   type ConnectorProviders,
   type ConnectorServer,
   connectorEntrySchema,
-  grantOf,
   secretKey,
   secretSlot,
   setUpConnector,
@@ -203,10 +202,11 @@ export interface WorkspaceRuntimeOptions {
   /** Connectors the config may name. Default: the ones DeskOS ships. */
   connectorProviders?: ConnectorProviders;
   /**
-   * How many configured connectors share a sign-in grant, over all workspaces.
-   * Only the number crosses workspaces. Default: counts this workspace's.
+   * Whether a connector other than this one holds a sign-in with this grant,
+   * over all workspaces. Only the answer crosses workspaces. Default: looks
+   * in this workspace only.
    */
-  grantUses?: (grant: string) => number;
+  othersHold?: (grant: string, connectorId: string) => Promise<boolean>;
   /** Default true. False: connectors are read only when something asks. */
   syncConnectors?: boolean;
   /** Open with the kill switch on: no job starts until resume. */
@@ -400,8 +400,9 @@ export class WorkspaceRuntime {
     const servers = new Map<string, ConnectorServer>();
     const signIns = new SignIns({
       audit,
-      grantUses:
-        opts.grantUses ?? ((g) => config.connectors.filter((c) => grantOf(c) === g).length),
+      othersHold:
+        opts.othersHold ??
+        (async (grant, id) => (await signIns.holders(grant)).some((other) => other !== id)),
       checkHealth: async (id) => {
         if (connectors.get(id)?.config.enabled) await connectors.checkHealth(id);
       },
