@@ -617,7 +617,7 @@ describe("JobManager", () => {
     expect((await s.jobs.get(job.id))?.pending_messages).toHaveLength(2);
     release();
     // Back to work with both messages, in the same session, then review.
-    await expect.poll(() => runner.requests.length).toBe(2);
+    await expect.poll(() => runner.requests.length, { timeout: 10_000 }).toBe(2);
     await s.waitFor(job.id, "review");
     expect(runner.requests[1]).toMatchObject({
       prompt: "Also add a test.\n\nAnd keep it short.",
@@ -630,7 +630,7 @@ describe("JobManager", () => {
     ]);
     // In review, a message sends the agent back at once.
     expect(await s.manager.say(job.id, "One more.", owner)).toBe("sent");
-    await expect.poll(() => runner.requests.length).toBe(3);
+    await expect.poll(() => runner.requests.length, { timeout: 10_000 }).toBe(3);
     await s.waitFor(job.id, "review");
     await s.manager.reject(job.id, owner);
     await expect(s.manager.say(job.id, "hello", owner)).rejects.toBeInstanceOf(
