@@ -1,7 +1,7 @@
-# Progress (last updated: 2026-12-22 by Claude Code session 9)
+# Progress (last updated: 2026-12-22 by the overnight loop, pass 1)
 
 ## Status
-- Current milestone: M3 (T01, T03 Windows adapter, T06 Modes UI, T07 checklist done: CI run 51211260072 green on all six jobs; T02 mac adapter built and pushed, waiting on its first macOS CI run (run 51219107547 got no macOS runner); T04 Linux adapter built, wired in, and green against a real X server (Xvfb) on ubuntu CI in run for `e7c6371`, flips with a fully green run; T05 waits on mac). M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (starting with T01, the GitHub connector). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 1494 passed and 10 skipped locally on Windows (`pnpm check`, session 8, with the mac adapter's 95 and the Linux adapter's 98 tests; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e 20/20 locally. Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
@@ -50,8 +50,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M3-T02 `os-mac`: built and pushed; waiting for the macOS CI job to compile and run `helper.m` for the first time (run 51219107547 got no runner). See `docs/HANDOFF.md`.
-- M3-T04 `os-linux`: built, wired, ubuntu green against Xvfb; flips with the next fully green run. Docs (RUNBOOK, TESTING) written in session 9.
+- Nothing half done. M4-T01 is next, split into parts (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -94,8 +93,8 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M3-T02 `os-mac`: read the CI run of the Linux package push; fix `helper.m` if clang or the real-helper tests fail; flip on all six green. The owner's mac runs TESTING.md D1 to D12 for the M3 exit.
-2. M3-T04 `os-linux`: flip on a fully green run. With mac and Linux in, M3-T05 is done. Later: the EWMH paths under a real window manager and a real Linux desktop run of TESTING D1 to D14.
+1. M4-T01 GitHub connector, part 1: package and read-only client on fixtures (HANDOFF.md).
+2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
 ## Open questions for the owner
@@ -104,6 +103,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-22 overnight loop, pass 1
+- Did: finished the interrupted CI guard for the mac helper (`a7329c5`). Found why Windows CI failed twice at `job-routes.test.ts:172`: the diff was refused for a moment after a job reached review. Fixed in `JobManager.diff` with a deterministic test (`ac8aa22`). Flipped M3-T02, M3-T04, M3-T05.
+- Verified by: the new test failed with the same `JobBusyError` before the fix and passes after. Lint, typecheck, boundary, em dash, secret scan clean. No local full test run was clean: before the fix 6 of 1530 tests failed, after it 8 of 1531 did (run as two shards), different tests, nearly all timeouts on a loaded machine; every failing file passed when rerun on its own or with 3 workers. CI run 51243349714 on `ac8aa22`: five green including ubuntu and Windows, macOS cancelled (no runner). `pnpm test:e2e` was not run locally; the CI e2e job is green.
+- Left off at: starting M4-T01.
+- Decisions: DECISIONS.md "Diff while a run winds down", and the guard under "mac adapter (M3-T02)". No new dependencies.
 
 ### 2026-12-22 session 9 (Linux adapter, part 2)
 - Did: `packages/adapters/os-linux/src/real-desk.test.ts` and `helper/window.fixture.py`: the real `helper.py` and `LinuxOsAdapter` on a private Xvfb display, plus the shared contract suite there. CI's ubuntu job apt-installs `xvfb libxtst6 libxrandr2` and sets `DESKOS_REQUIRE_X=1` so a missing piece fails instead of skipping. `createSystemOsAdapter` returns `LinuxOsAdapter` on Linux. RUNBOOK (Linux modes, troubleshooting) and TESTING (the automated list) updated.
