@@ -1,0 +1,197 @@
+import {
+  type Clock,
+  type Connector,
+  type FetchPage,
+  type HealthReport,
+  type RawItem,
+  systemClock,
+} from "@deskos/core";
+import { type GitHubClient, GitHubFailure } from "./client.ts";
+import {
+  type Cursor,
+  decodeCursor,
+  encodeCursor,
+  fingerprint,
+  MAX_PAGE_LINK,
+  MAX_REPOSITORIES,
+  RESOURCES,
+  type Resource,
+  readSeen,
+  type Walk,
+  writeSeen,
+} from "./cursor.ts";
+import { type Endpoint, endpoints } from "./endpoints.ts";
+import { type ReadResult, readers } from "./resources.ts";
+
+/** A call takes on no further listing once it has done this much. The host allows 60 s. */
+const ENOUGH_REQUESTS = 20;
+const ENOUGH_ITEMS = 100;
+const ENOUGH_MS = 15_000;
+
+export interface GitHubConnectorOptions {
+  id: string;
+  /** `owner/name` each. Nothing else is ever read. */
+  repositories: readonly string[];
+  client: GitHubClient;
+  clock?: Clock;
+}
+
+interface Stop {
+  repo: string;
+  key: string;
+  resource: Resource;
+}
+
+/**
+ * Reads the configured repositories in rounds: every resource of every
+ * repository once, spread over as many calls as it takes (`more` is true until
+ * the round ends). Design: DECISIONS.md "GitHub sync (M4-T01, part 2)".
+ */
+export class GitHubConnector implements Connector {
+  readonly id: string;
+  readonly kind = "vcs";
+  readonly provider = "github";
+  readonly capabilities = ["read"] as const;
+  readonly #client: GitHubClient;
+  readonly #clock: Clock;
+  readonly #stops: readonly Stop[];
+  /** Listings GitHub refused when last asked, with the reason. For `health`. */
+  readonly #unreadable = new Map<Stop, string>();
+
+  constructor(opts: GitHubConnectorOptions) {
+    const names = new Map(opts.repositories.map((r) => [r.toLowerCase(), r]));
+    if (names.size === 0) throw new Error("the GitHub connector needs at least one repository");
+    if (names.size > MAX_REPOSITORIES) {
+      throw new Error(`a GitHub connector takes at most ${MAX_REPOSITORIES} repositories`);
+    }
+    // Building an endpoint checks the name.
+    for (const repo of names.values()) endpoints.repository(repo);
+    this.id = opts.id;
+    this.#client = opts.client;
+    this.#clock = opts.clock ?? systemClock;
+    this.#stops = [...names].flatMap(([lower, repo]) =>
+      RESOURCES.map((resource) => ({ repo, key: fingerprint(lower), resource })),
+    );
+  }
+
+  /** Failures are thrown: the host turns them into a status. */
+  async health(signal: AbortSignal): Promise<HealthReport> {
+    await this.#client.get(endpoints.viewer(), { signal });
+    const [first] = this.#unreadable;
+    if (first === undefined) return { status: "ok" };
+    const [stop, reason] = first;
+    const count = `${this.#unreadable.size} of ${this.#stops.length} listings`;
+    return {
+      status: this.#unreadable.size === this.#stops.length ? "error" : "degraded",
+      message: `could not read ${count}, first ${stop.resource} of ${stop.repo}: ${reason}`.slice(
+        0,
+        500,
+      ),
+    };
+  }
+
+  async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {
+    const { cursor, index, walk: resumed } = this.#resume(decodeCursor(raw));
+    const items: RawItem[] = [];
+    const started = this.#clock.now();
+    const count = { requests: 0 };
+    let walk = resumed;
+    let at = index;
+    while (at < this.#stops.length) {
+      const stop = this.#stops[at] as Stop;
+      try {
+        const result = await this.#read(stop, cursor, walk, signal, count);
+        items.push(...result.items);
+        walk = result.walk ?? undefined;
+        this.#unreadable.delete(stop);
+      } catch (err) {
+        signal.throwIfAborted();
+        if (!isRefusal(err)) {
+          // Hand over what earlier listings gave. The next call meets the failure first.
+          if (at > index) break;
+          throw err;
+        }
+        // Its mark stays, so nothing is lost if it becomes readable again.
+        this.#unreadable.set(stop, err.message);
+        walk = undefined;
+      }
+      if (walk === undefined) at++;
+      if (
+        walk !== undefined ||
+        count.requests >= ENOUGH_REQUESTS ||
+        items.length >= ENOUGH_ITEMS ||
+        this.#clock.now() - started >= ENOUGH_MS
+      ) {
+        break;
+      }
+    }
+    const next = this.#stops[at];
+    if (next) {
+      cursor.at = { repo: next.key, resource: next.resource, ...(walk ? { walk } : {}) };
+    }
+    return { items, next: encodeCursor(cursor), more: next !== undefined };
+  }
+
+  /** Forgets repositories that are no longer configured. */
+  #resume(old: Cursor | null): { cursor: Cursor; index: number; walk: Walk | undefined } {
+    const cursor: Cursor = { v: 1, seen: {} };
+    for (const { key } of this.#stops) {
+      const seen = old?.seen[key];
+      if (seen) cursor.seen[key] = { ...seen };
+    }
+    const at = old?.at;
+    const index = this.#stops.findIndex((s) => s.key === at?.repo && s.resource === at.resource);
+    return index < 0 ? { cursor, index: 0, walk: undefined } : { cursor, index, walk: at?.walk };
+  }
+
+  async #read(
+    stop: Stop,
+    cursor: Cursor,
+    walk: Walk | undefined,
+    signal: AbortSignal,
+    count: { requests: number },
+  ): Promise<ReadResult> {
+    const seen = readSeen(cursor, stop.key, stop.resource);
+    const result = await readers[stop.resource]({
+      repo: stop.repo,
+      seen,
+      walk,
+      now: Math.floor(this.#clock.now() / 1000),
+      get: async <T>(endpoint: Endpoint<T>, page?: string) => {
+        count.requests++;
+        const got = await this.#client.get(endpoint, {
+          signal,
+          ...(page === undefined ? {} : { page }),
+        });
+        if (!got.changed) throw new GitHubFailure("error", "GitHub sent an answer without content");
+        return got;
+      },
+    });
+    if ((result.walk?.page?.length ?? 0) > MAX_PAGE_LINK) {
+      throw new GitHubFailure("error", "GitHub sent a page link too long to keep", {
+        httpStatus: 200,
+      });
+    }
+    const { mark } = result;
+    if (result.walk !== null) {
+      writeSeen(cursor, stop.key, stop.resource, { mark, digest: seen.digest });
+      return result;
+    }
+    // Only an answer that came whole in one call can be compared with the next one.
+    const whole = walk === undefined && result.items.length > 0;
+    const digest = result.digest ?? (whole ? fingerprint(JSON.stringify(result.items)) : undefined);
+    writeSeen(cursor, stop.key, stop.resource, { mark, digest });
+    return digest !== undefined && digest === seen.digest ? { ...result, items: [] } : result;
+  }
+}
+
+/**
+ * GitHub answered, but this one listing cannot be read: no permission, turned
+ * off, empty, or a shape we do not know. Anything else (token, rate limit,
+ * network, a 5xx) concerns the whole sync and is thrown.
+ */
+function isRefusal(err: unknown): err is GitHubFailure {
+  if (!(err instanceof GitHubFailure) || err.status !== "error") return false;
+  const status = err.httpStatus;
+  return status !== null && status >= 200 && status < 500;
+}

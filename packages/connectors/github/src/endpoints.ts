@@ -49,7 +49,7 @@ export const endpoints = {
   /** No `since` filter exists here: sort by `updated`, newest first, and stop at a known time. */
   pulls(
     repo: string,
-    opts: { state?: StateFilter; sort?: "created" | "updated" } = {},
+    opts: { state?: StateFilter; sort?: "created" | "updated"; perPage?: number } = {},
   ): Endpoint<PullRequest[]> {
     return {
       path: `${repoPath(repo)}/pulls`,
@@ -57,7 +57,7 @@ export const endpoints = {
         state: opts.state ?? "open",
         sort: opts.sort ?? "created",
         direction: "desc",
-        per_page: PER_PAGE,
+        per_page: pageSize(opts.perPage),
       },
       schema: z.array(pullRequestSchema),
     };
@@ -123,10 +123,11 @@ export const endpoints = {
     };
   },
 
-  deployments(repo: string): Endpoint<Deployment[]> {
+  /** Newest first. */
+  deployments(repo: string, opts: { perPage?: number } = {}): Endpoint<Deployment[]> {
     return {
       path: `${repoPath(repo)}/deployments`,
-      query: { per_page: PER_PAGE },
+      query: { per_page: pageSize(opts.perPage) },
       schema: z.array(deploymentSchema),
     };
   },
@@ -154,6 +155,10 @@ function sha(value: string): string {
 function positive(value: number): number {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`not a valid number: ${value}`);
   return value;
+}
+
+function pageSize(value: number | undefined): string {
+  return value === undefined ? PER_PAGE : String(Math.min(positive(value), Number(PER_PAGE)));
 }
 
 /** GitHub documents whole seconds. Rounding down can repeat an item, never skip one. */

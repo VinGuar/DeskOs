@@ -8,6 +8,8 @@ export {
   GitHubFailure,
   type HttpFetch,
 } from "./client.ts";
+export { GitHubConnector, type GitHubConnectorOptions } from "./connector.ts";
+export { MAX_REPOSITORIES } from "./cursor.ts";
 export { type Endpoint, endpoints } from "./endpoints.ts";
 export type {
   CombinedStatus,

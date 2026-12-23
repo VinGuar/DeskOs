@@ -1,0 +1,293 @@
+import { fetchPageSchema, type RawItem, validateConnector } from "@deskos/core";
+import { FAKE_CLOCK_EPOCH, FakeClock } from "@deskos/testkit";
+import { describe, expect, it } from "vitest";
+import { GitHubClient, GitHubFailure } from "./client.ts";
+import { GitHubConnector } from "./connector.ts";
+import { decodeCursor, encodeCursor, fingerprint, MAX_PAGE_LINK, RESOURCES } from "./cursor.ts";
+import { FakeGitHub } from "./fake-github.ts";
+
+const NOW = FAKE_CLOCK_EPOCH / 1000;
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+const sha = FakeGitHub.sha;
+const signal = new AbortController().signal;
+const status =
+  (code: number, headers = {}) =>
+  () =>
+    new Response("{}", { status: code, headers });
+
+function setup(repositories = ["octo/app"]) {
+  const hub = new FakeGitHub();
+  const clock = new FakeClock();
+  const client = new GitHubClient({
+    token: async () => "t",
+    fetch: hub.fetch,
+    clock,
+    baseUrl: FakeGitHub.api,
+  });
+  const connector = new GitHubConnector({ id: "gh", repositories, client, clock });
+  /** Calls until the round ends, passing every page through the host's own check. */
+  async function round(cursor: string | null) {
+    const items: RawItem[] = [];
+    let next = cursor;
+    for (let calls = 1; calls < 200; calls++) {
+      const page = fetchPageSchema.parse(await connector.fetchSince(next, signal));
+      items.push(...page.items);
+      next = page.next;
+      if (!page.more) return { items, next, calls, ids: ids(items) };
+    }
+    throw new Error("the round never ended");
+  }
+  return { hub, clock, connector, round };
+}
+
+const ids = (items: RawItem[]) => [...new Set(items.map((i) => i.source_id))].sort();
+const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+const pull = (id: number, updated: number, extra = {}) => ({
+  id,
+  updated,
+  state: "open",
+  sha: sha(id),
+  reviews: [],
+  ...extra,
+});
+
+describe("GitHubConnector", () => {
+  it("is a read-only vcs connector and checks its repositories", () => {
+    const { connector } = setup();
+    expect(() => validateConnector(connector)).not.toThrow();
+    expect(connector).toMatchObject({ kind: "vcs", provider: "github", capabilities: ["read"] });
+    expect(() => setup([])).toThrow(/at least one/);
+    expect(() => setup(["../user"])).toThrow(/owner\/name/);
+    expect(() => setup(range(21).map((n) => `octo/app${n}`))).toThrow(/at most 20/);
+  });
+
+  it("hands over every kind of item once, then nothing until something changes", async () => {
+    const { hub, round } = setup(["Octo/App"]);
+    const at = NOW - HOUR;
+    const reviews = [
+      { id: 5, at },
+      { id: 6, at: null },
+    ];
+    hub.pulls = [pull(1, at, { reviews }), pull(2, at - 1)];
+    hub.issues = [
+      { id: 1, updated: at, pull: true },
+      { id: 3, updated: at },
+    ];
+    hub.commits = [{ n: 7, at }];
+    hub.runs = [{ id: 8, created: at, updated: at + 60, status: "completed" }];
+    hub.statuses.set(sha(1), { state: "success", at });
+    hub.deployments = [{ id: 9, created: at, states: ["in_progress", "success"] }];
+
+    const first = await round(null);
+    expect(first.items.map((i) => [i.kind, i.source_id])).toEqual([
+      ["pull_request", "pull:1"],
+      ["review", "review:5"],
+      ["pull_request", "pull:2"],
+      ["issue", "issue:3"],
+      ["commit", `commit:octo/app:${sha(7)}`],
+      ["check.run", "run:8"],
+      ["check.status", `status:octo/app:${sha(1)}`],
+      ["deployment", "deployment:9"],
+    ]);
+    expect(first.items[1]?.data).toMatchObject({ repository: "Octo/App", pull_number: 1, id: 5 });
+    expect(first.items[7]?.data).toMatchObject({ status: { state: "success" } });
+    expect(first.items[5]?.occurred_at).toBe("2025-12-31T23:01:00Z");
+
+    // The newest second is read again and may repeat once, then it is recognized.
+    const second = await round(first.next);
+    expect(first.ids).toEqual(expect.arrayContaining(second.ids));
+    const third = await round(second.next);
+    expect(third).toMatchObject({ items: [], next: second.next, calls: 1 });
+
+    hub.statuses.set(sha(1), { state: "failure", at: at + 5 });
+    hub.commits.unshift({ n: 10, at: at + 5 });
+    const fourth = await round(third.next);
+    expect(fourth.ids).toEqual([
+      `commit:octo/app:${sha(7)}`,
+      `commit:octo/app:${sha(10)}`,
+      `status:octo/app:${sha(1)}`,
+    ]);
+  });
+
+  it("pages through pulls, and one updated meanwhile arrives next round", async () => {
+    const { hub, round } = setup();
+    hub.pulls = range(50).map((n) => pull(n, NOW - n * 60));
+    let asked = 0;
+    hub.before = (path) => {
+      // Between page 1 and 2, the oldest one jumps to the top.
+      if (path.endsWith("/pulls") && ++asked === 2) hub.pulls[49] = pull(50, NOW);
+    };
+    const first = await round(null);
+    expect(first.calls).toBeGreaterThan(2);
+    const second = await round(first.next);
+    expect(ids([...first.items, ...second.items])).toEqual(ids(range(50).map(asPull)));
+    expect(second.ids).toContain("pull:50");
+    expect(second.items.length).toBeLessThan(5);
+  });
+
+  it("loses no issue when issues change between pages, nor when many share one second", async () => {
+    const { hub, round } = setup();
+    hub.pageSize = 3;
+    const same = NOW - 30 * 60;
+    hub.issues = range(20).map((n) => ({
+      id: n,
+      updated: n > 5 && n < 15 ? same : NOW - HOUR + n + (n >= 15 ? HOUR / 2 : 0),
+    }));
+    let asked = 0;
+    hub.before = (path) => {
+      // Moves to the end, so every later one shifts up a place.
+      const issue = hub.issues[0];
+      if (path.endsWith("/issues") && ++asked === 2 && issue) issue.updated = NOW - 1;
+    };
+    const { ids: got } = await round(null);
+    expect(got).toEqual(ids(range(20).map((n) => ({ ...asPull(n), source_id: `issue:${n}` }))));
+  });
+
+  it("finds commits pushed long after they were made, and ignores clocks that run ahead", async () => {
+    const { hub, round } = setup();
+    hub.commits = [{ n: 1, at: NOW + 30 * DAY }];
+    const first = await round(null);
+    hub.commits = [{ n: 2, at: NOW - 2 * DAY }, ...hub.commits];
+    expect((await round(first.next)).ids).toContain(`commit:octo/app:${sha(2)}`);
+  });
+
+  it("walks a long history of commits to the end", async () => {
+    const { hub, round } = setup();
+    hub.pageSize = 4;
+    hub.commits = range(10).map((n) => ({ n, at: NOW - n * HOUR }));
+    const first = await round(null);
+    expect(first.ids).toHaveLength(10);
+    expect((await round(first.next)).items).toEqual([]);
+  });
+
+  it("asks again for unfinished runs and deployments until they finish or three days pass", async () => {
+    const { hub, clock, round } = setup();
+    hub.runs = [
+      { id: 1, created: NOW - 2 * HOUR, updated: NOW - 2 * HOUR, status: "in_progress" },
+      { id: 2, created: NOW - HOUR, updated: NOW - HOUR, status: "completed" },
+    ];
+    hub.deployments = [
+      { id: 1, created: NOW - 2 * HOUR, states: [] },
+      { id: 2, created: NOW - HOUR, states: ["success"] },
+    ];
+    const first = await round(null);
+    Object.assign(hub.runs[0] ?? {}, { status: "completed", updated: NOW });
+    hub.deployments[0]?.states.push("failure");
+    const second = await round(first.next);
+    const find = (id: string) => second.items.find((i) => i.source_id === id)?.data;
+    expect(find("run:1")).toMatchObject({ status: "completed" });
+    expect(find("deployment:1")).toMatchObject({ status: { state: "failure" } });
+
+    hub.runs.push({ id: 3, created: NOW, updated: NOW, status: "waiting" });
+    hub.runs.push({ id: 4, created: NOW + 4 * DAY, updated: NOW + 4 * DAY, status: "completed" });
+    await clock.tick(5 * DAY * 1000);
+    const third = await round(second.next);
+    expect(third.ids).toContain("run:3");
+    expect((await round(third.next)).ids).toEqual(["run:4"]);
+  });
+
+  it("goes back 90 days at first, 14 for runs", async () => {
+    const { hub, round } = setup();
+    hub.pulls = [pull(1, NOW - 89 * DAY), pull(2, NOW - 91 * DAY)];
+    hub.issues = [{ id: 1, updated: NOW - 91 * DAY }];
+    hub.runs = [{ id: 1, created: NOW - 15 * DAY, updated: NOW, status: "completed" }];
+    expect((await round(null)).ids).toEqual(["pull:1"]);
+  });
+});
+
+describe("GitHubConnector failures", () => {
+  it("reads on past a listing it may not read, says so, and catches up later", async () => {
+    const { hub, connector, round } = setup();
+    hub.issues = [{ id: 3, updated: NOW - HOUR }];
+    hub.commits = [{ n: 7, at: NOW - HOUR }];
+    hub.refuse.set("/issues", status(403));
+    const first = await round(null);
+    expect(first.ids).toEqual([`commit:octo/app:${sha(7)}`]);
+    expect(await connector.health(signal)).toEqual({
+      status: "degraded",
+      message: expect.stringMatching(/1 of 6 listings, first issues of octo\/app: .*may not read/),
+    });
+    hub.refuse.clear();
+    expect((await round(first.next)).ids).toEqual(["issue:3"]);
+    expect(await connector.health(signal)).toEqual({ status: "ok" });
+  });
+
+  it("is in error when nothing can be read", async () => {
+    const { hub, connector, round } = setup();
+    for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments"]) {
+      hub.refuse.set(end, status(404));
+    }
+    expect((await round(null)).items).toEqual([]);
+    expect(await connector.health(signal)).toMatchObject({ status: "error" });
+  });
+
+  it.each([
+    ["unauthorized", status(401)],
+    ["rate_limited", status(429, { "retry-after": "30" })],
+    ["error", status(502)],
+  ])("keeps what it has, then throws %s and resumes there", async (kind, answer) => {
+    const { hub, clock, connector, round } = setup();
+    hub.pulls = [pull(1, NOW - HOUR)];
+    hub.commits = [{ n: 7, at: NOW - HOUR }];
+    hub.refuse.set("/commits", answer);
+    const page = await connector.fetchSince(null, signal);
+    expect(page).toMatchObject({ more: true, items: [{ source_id: "pull:1" }] });
+    const err = await connector.fetchSince(page.next, signal).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GitHubFailure);
+    expect(err).toMatchObject({ status: kind });
+    hub.refuse.clear();
+    await clock.tick(30_000);
+    expect((await round(page.next)).ids).toEqual([`commit:octo/app:${sha(7)}`]);
+  });
+
+  it("stops when aborted, without counting it against a listing", async () => {
+    const { hub, connector } = setup();
+    const stop = new AbortController();
+    hub.before = (path) => path.endsWith("/issues") && stop.abort(new Error("enough"));
+    hub.refuse.set("/issues", () => {
+      throw new Error("socket closed");
+    });
+    await expect(connector.fetchSince(null, stop.signal)).rejects.toThrow("enough");
+    expect(await connector.health(signal)).toEqual({ status: "ok" });
+  });
+
+  it("starts over from a cursor it cannot read", async () => {
+    const { hub, round } = setup();
+    hub.issues = [{ id: 3, updated: NOW - HOUR }];
+    for (const cursor of ["", "{", "null", '{"v":2}', '{"v":1,"seen":{"x":1}}']) {
+      expect((await round(cursor)).ids).toEqual(["issue:3"]);
+    }
+  });
+
+  it("forgets a repository that is no longer configured", async () => {
+    const both = await setup(["octo/app", "octo/lib"]);
+    both.hub.issues = [{ id: 3, updated: NOW - HOUR }];
+    const { next } = await both.round(null);
+    expect(Object.keys(decodeCursor(next)?.seen ?? {})).toHaveLength(2);
+    const one = await setup().round(next);
+    expect(Object.keys(decodeCursor(one.next)?.seen ?? {})).toEqual([fingerprint("octo/app")]);
+  });
+});
+
+it("a cursor for the most repositories fits the host's limit", () => {
+  const seen = "zzzzzz.abcdefgh";
+  const keys = range(20).map((n) => fingerprint(String(n)));
+  const cursor = encodeCursor({
+    v: 1,
+    at: {
+      repo: keys[0] ?? "",
+      resource: "deployments",
+      walk: { page: "x".repeat(MAX_PAGE_LINK), top: NOW, digest: "abcdefgh" },
+    },
+    seen: Object.fromEntries(
+      keys.map((k) => [k, Object.fromEntries(RESOURCES.map((r) => [r.slice(0, 1), seen]))]),
+    ),
+  });
+  expect(cursor.length).toBeLessThanOrEqual(4096);
+  expect(decodeCursor(cursor)).not.toBeNull();
+});
+
+function asPull(n: number): RawItem {
+  return { source_id: `pull:${n}`, kind: "pull_request", data: null };
+}
