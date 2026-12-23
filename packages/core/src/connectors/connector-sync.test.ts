@@ -66,6 +66,15 @@ describe("ConnectorSync", () => {
     expect(s.reads()).toEqual([null, "2", "4", "5"]);
   });
 
+  it("stops when a source says there is more but its cursor does not move", async () => {
+    const s = await setup();
+    await s.sync.sync("mail");
+    s.mail.fetchSince = async (cursor) => ({ items: [message(9)], next: cursor, more: true });
+    expect(await s.sync.sync("mail")).toMatchObject({ outcome: "ok", pages: 1, added: 1 });
+    expect(await s.sync.state("mail")).toMatchObject({ cursor: "5", more: false });
+    expect(String(s.errors[0])).toMatch(/said there was more but kept its cursor/);
+  });
+
   it("takes changes and deletions, and ignores deletions of items it never had", async () => {
     const s = await setup();
     await s.sync.sync("mail");

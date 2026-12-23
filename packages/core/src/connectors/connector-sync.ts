@@ -182,8 +182,12 @@ export class ConnectorSync {
         total.added += counts.added;
         total.changed += counts.changed;
         total.removed += counts.removed;
-        // Without a cursor the next page would be the first one again.
-        const more = page.more && page.next !== null;
+        // Without a cursor the next page would be the first one again. With the same
+        // one it would be this page again, as long as anything asks.
+        const stuck = page.more && page.next !== null && page.next === state.cursor;
+        if (stuck)
+          this.#report(new Error(`connector ${id} said there was more but kept its cursor`));
+        const more = page.more && page.next !== null && !stuck;
         const at = this.#now();
         state = await this.#save({
           ...state,
