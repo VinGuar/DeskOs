@@ -1,5 +1,5 @@
 # Handoff
-Last updated: 2026-12-23 2:30 PM EST, overnight loop pass 37, after: M4-T06 part 5, Gmail replies (`597bede`). CI run 51354724675 on `597bede`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner after about 9 minutes, so parts 4 and 5 are not checked on macOS yet. M4-T06 stays open. Next: M4-T06 part 6 (Outlook reply), the last part.
+Last updated: 2026-12-23 9:30 AM EST, overnight loop pass 37, after: M4-T06 part 5, Gmail replies (`597bede`). CI run 51354724675 on `597bede`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS was still queued for a runner after about 9 minutes, so parts 4 and 5 are not checked on macOS yet. M4-T06 stays open. Next: M4-T06 part 6 (Outlook reply), the last part.
 
 Short "resume here" file. Rewrite it after every finished step (code pushed, CI result in, task flipped, blocker hit), not just at session end. History goes in PROGRESS.md, rationale in DECISIONS.md.
 
