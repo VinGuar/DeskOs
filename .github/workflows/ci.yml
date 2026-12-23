@@ -37,6 +37,9 @@ jobs:
       - run: pnpm check:secrets
       - run: pnpm test
         if: matrix.os != 'ubuntu-latest'
+        env:
+          # The mac adapter's helper must build here, never be skipped (os-mac real-desk.test.ts).
+          DESKOS_REQUIRE_MAC_HELPER: "1"
       # The Linux desk tests (os-linux real-desk.test.ts) run on a private Xvfb display.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb openbox libxtst6 libxrandr2
         if: matrix.os == 'ubuntu-latest'

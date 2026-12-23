@@ -17,9 +17,13 @@ import { appInfoSchema } from "./protocol.ts";
  * prompt. The second opens and moves a Finder window of its own, so it
  * runs only when asked: DESKOS_DESK_TESTS=1, with Accessibility access
  * for the app the tests run in.
+ *
+ * Without Apple's Command Line Tools the first block has nothing to ask and
+ * passes, unless DESKOS_REQUIRE_MAC_HELPER=1 (CI's macOS job): there it fails.
  */
 
 const onMac = process.platform === "darwin";
+const required = process.env.DESKOS_REQUIRE_MAC_HELPER === "1";
 /** The first build of the helper takes a while. */
 const SLOW = 240_000;
 
@@ -48,6 +52,7 @@ describe.runIf(onMac)("the Mac helper on this machine", () => {
       await prepareHelper({ configDir });
       built = true;
     } catch (err) {
+      if (required) throw err;
       // Only the missing tools are an excuse; a helper that does not compile is a bug.
       expect(err).toBeInstanceOf(HelperError);
       expect(err).toMatchObject({ code: "tools" });
