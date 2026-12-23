@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { conversationId, slackTime } from "./schemas.ts";
 
+/** Conversations a cursor remembers as owed. More start from the usual point again. */
+export const MAX_OWED = 50;
+
 /** Where a round is: which conversation, and how far into it. */
 const roundSchema = z.object({
   /** When the round began. The next one goes on from about there. */
@@ -26,6 +29,14 @@ const cursorSchema = z.object({
   since: slackTime,
   /** Missing between rounds. */
   round: roundSchema.optional(),
+  /**
+   * Conversations passed over because Slack kept failing on them, and what
+   * they still owe from. Kept here, so a restart does not lose them.
+   */
+  owed: z
+    .record(conversationId, slackTime)
+    .refine((owed) => Object.keys(owed).length <= MAX_OWED)
+    .optional(),
 });
 export type SlackCursor = z.output<typeof cursorSchema>;
 

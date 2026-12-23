@@ -17,7 +17,7 @@ import {
   systemClock,
 } from "@deskos/core";
 import { type SlackClient, SlackFailure } from "./client.ts";
-import { decodeCursor, type Round, type SlackCursor } from "./cursor.ts";
+import { decodeCursor, MAX_OWED, type Round, type SlackCursor } from "./cursor.ts";
 import { type Endpoint, endpoints, SLACK_SCOPES, SLACK_WRITE_SCOPES, writes } from "./endpoints.ts";
 import { goneItem, isDeleted, isSpoken, type Place, peopleIn, toItem } from "./message.ts";
 import type { Conversation, Identity, Message, Page } from "./schemas.ts";
@@ -208,6 +208,10 @@ export class SlackConnector implements Connector {
       since: known ? cursor.since : slackTimeOf(now - PAST),
     };
     const at = (known ? cursor.round : undefined) ?? { upto };
+    // After a restart, what the last one still owed.
+    for (const [chat, since] of Object.entries((known ? cursor.owed : undefined) ?? {})) {
+      if (!this.#owed.has(chat)) this.#owed.set(chat, since);
+    }
     const work: Work = { scene, items: [], started, signal, requests: 0, steps: 0, at };
 
     for (const chat of scene.chats) {
@@ -216,13 +220,13 @@ export class SlackConnector implements Connector {
       if (!(await this.#visit(chat, base.since, work))) {
         return {
           items: work.items,
-          next: JSON.stringify({ ...base, round: work.at }),
+          next: JSON.stringify({ ...base, round: work.at, ...this.#owedPart() }),
           more: true,
         };
       }
       work.steps++;
     }
-    const next = { ...base, since: earlier(upto, OVERLAP) };
+    const next = { ...base, since: earlier(upto, OVERLAP), ...this.#owedPart() };
     return { items: work.items, next: JSON.stringify(next), more: false };
   }
 
@@ -292,6 +296,11 @@ export class SlackConnector implements Connector {
     if (failures < MAX_TRIES) return false;
     this.#owed.set(chat, since);
     return true;
+  }
+
+  #owedPart(): Pick<SlackCursor, "owed"> {
+    if (this.#owed.size === 0) return {};
+    return { owed: Object.fromEntries([...this.#owed].slice(0, MAX_OWED)) };
   }
 
   #forget(chat: string): void {

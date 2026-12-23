@@ -171,8 +171,8 @@ describe("SlackConnector", () => {
     expect((await round(page.next)).texts).toEqual(["D01", "G01"]);
   });
 
-  it("passes over a conversation Slack keeps failing on, and catches up later", async () => {
-    const { slack, connector, round, ts, clock } = setup();
+  it("passes over a conversation Slack keeps failing on, and catches up later, also after a restart", async () => {
+    const { slack, connector, round, ts, clock, make } = setup();
     for (const chat of ["C01", "D01", "G01"]) slack.say(chat, { ts: ts(-DAY), text: chat });
     slack.refuse.set("conversations.history", (q) =>
       q.get("channel") === "C01" ? failed("internal_error") : undefined,
@@ -188,8 +188,11 @@ describe("SlackConnector", () => {
     });
     slack.refuse.clear();
     clock.advance(10 * MINUTE);
-    expect((await round(first.next)).texts).toEqual(["C01"]);
-    expect(await connector.health(signal())).toEqual({ status: "ok" });
+    const later = make();
+    const caught = await round(first.next, later);
+    expect(caught.texts).toEqual(["C01"]);
+    expect(await later.health(signal())).toEqual({ status: "ok" });
+    expect(caught.next).not.toContain("owed");
   });
 
   it("does not pass over anything when a permission or the connection is missing", async () => {
