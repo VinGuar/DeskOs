@@ -1,13 +1,14 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 31)
+# Progress (last updated: 2026-12-23 by the overnight loop, pass 32)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, not used by jobs yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2225 passed and 37 skipped locally on Windows (overnight pass 31; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (pass 31). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2271 passed and 37 skipped locally on Windows (overnight pass 32; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (pass 31). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
 - Replies that cannot be sent, or did not clearly go through, in Approvals (M4-T06 part 2): `packages/core/src/chat/chat-proposals.test.ts`, `apps/daemon/src/connectors.test.ts`, `apps/web/e2e/shell.spec.ts`.
+- Opening a GitHub pull request for an approved commit, through the gate (M4-T06 part 3a): `packages/connectors/github/src/pull-request.test.ts`, on a scripted GitHub. Not tried on the real one.
 - GitHub comments, drafted locally and posted through the gate (M4-T06 part 1): `packages/connectors/github/src/comment.test.ts` (see TESTING.md), on a scripted GitHub. Not tried on the real one.
 - MCP servers in the daemon (M4-T05 part 3): `apps/daemon/src/connectors.test.ts` (see TESTING.md), on a small real server. Not tried with a third-party server.
 - MCP bridge connector (M4-T05 part 2): `packages/connectors/mcp-bridge/src/connector.test.ts` (see TESTING.md), on scripted servers. Not tried with a third-party server.
@@ -72,7 +73,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- Nothing half done. Next: M4-T06 part 3 (HANDOFF.md "Next, in order").
+- Nothing half done. Next: M4-T06 part 3b (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -116,7 +117,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T06 part 3, then the rest of T06 (HANDOFF.md).
+1. M4-T06 part 3b, then the rest of T06 (HANDOFF.md).
 2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
 3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
@@ -126,6 +127,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-23 overnight loop, pass 32
+- Did: M4-T06 part 3a (`5ac7d03`): act type `pull_request.open` in the GitHub connector: checks the branch on GitHub is at the approved commit, then opens the pull request once. Off by default. No push and no job delivery yet (part 3b).
+- Verified by: lint, typecheck, boundary, em dash, and secret checks, `pnpm test:coverage` (2271 passed, 37 skipped, floors met on the second run; the first lost `apps/daemon/src/connectors.test.ts` and `oauth/src/session.test.ts` to the known 0xC0000409 worker crash). No e2e run locally: no UI or daemon change. CI run 51342938949 on `5ac7d03`: green on ubuntu, Windows, e2e, gitleaks, and audit; macOS never got a runner in the time this pass waited (queued, capacity). Not tried on the real GitHub.
+- Left off at: M4-T06 part 3b, the job's "Open PR" delivery.
+- Decisions: DECISIONS.md "Opening a pull request (M4-T06, part 3a)". No new outside dependencies.
 
 ### 2026-12-23 overnight loop, pass 31
 - Did: M4-T06 part 2 (`bea5e94`): Approvals say why a reply cannot be sent now and keep it waiting instead of using up the approval. A send that failed, timed out, or was cut off by a crash is kept with its text until dismissed, and says whether it may have been sent.
