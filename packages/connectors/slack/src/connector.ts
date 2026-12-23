@@ -10,10 +10,12 @@ import {
 } from "@deskos/core";
 import { type SlackClient, SlackFailure } from "./client.ts";
 import { decodeCursor, type Round, type SlackCursor } from "./cursor.ts";
-import { type Endpoint, endpoints } from "./endpoints.ts";
+import { type Endpoint, endpoints, SLACK_SCOPES } from "./endpoints.ts";
 import { goneItem, isDeleted, isSpoken, type Place, peopleIn, toItem } from "./message.ts";
 import type { Conversation, Identity, Message, Page } from "./schemas.ts";
 
+/** The most channels one connector reads: each costs a request every round. */
+export const MAX_CHANNELS = 50;
 const DAY = 86_400;
 /** The first round goes back this far, in seconds. */
 const PAST = 30 * DAY;
@@ -75,8 +77,6 @@ export class SlackConnector implements Connector {
   readonly #clock: Clock;
   readonly #channels: readonly string[];
   #scene: Scene | null = null;
-  /** Selected channels that the last listing did not have. */
-  #missing = 0;
   readonly #names = new Map<string, { name: string; until: number }>();
   /** By conversation: how often Slack failed on it in a row. */
   readonly #failures = new Map<string, number>();
@@ -90,12 +90,22 @@ export class SlackConnector implements Connector {
     this.#channels = [...new Set(opts.channels.map(channelKey))].filter(Boolean).sort();
   }
 
-  /** Failures are thrown: the host turns them into a status. */
+  /**
+   * Failures are thrown: the host turns them into a status. Looks at the
+   * permissions and the channels too, so a mistake shows when connecting.
+   */
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.identity(), signal);
+    const { granted } = this.#client;
+    const lacking = granted === null ? [] : SLACK_SCOPES.filter((scope) => !granted.has(scope));
+    if (lacking.length > 0) {
+      const message = `the Slack app lacks permissions: ${lacking.join(", ")}`;
+      return { status: "error", message };
+    }
+    const { missing } = await this.#conversations(signal);
     const problems = [
-      ...(this.#missing > 0
-        ? [`${count(this.#missing, "selected channel")} not found among those you are in`]
+      ...(missing > 0
+        ? [`${count(missing, "selected channel")} not found among those you are in`]
         : []),
       ...(this.#owed.size > 0 ? [`Slack failed on ${count(this.#owed.size, "conversation")}`] : []),
     ];
@@ -138,6 +148,19 @@ export class SlackConnector implements Connector {
   async #open(upto: string, signal: AbortSignal): Promise<Scene> {
     if (this.#scene?.upto === upto) return this.#scene;
     const identity = await this.#client.get(endpoints.identity(), signal);
+    const { chats } = await this.#conversations(signal);
+    const present = new Set(chats.map((chat) => chat.id));
+    for (const id of this.#owed.keys()) if (!present.has(id)) this.#forget(id);
+    const scope = createHash("sha256")
+      .update(JSON.stringify([identity.team_id, identity.user_id, this.#channels]))
+      .digest("base64url")
+      .slice(0, 22);
+    this.#scene = { upto, identity, chats, scope };
+    return this.#scene;
+  }
+
+  /** Those that count, by id, and how many selected channels are not among the owner's. */
+  async #conversations(signal: AbortSignal): Promise<{ chats: Conversation[]; missing: number }> {
     const all = new Map<string, Conversation>();
     let page: string | undefined;
     do {
@@ -154,16 +177,8 @@ export class SlackConnector implements Connector {
       for (const key of chosen) found.add(key);
       return chosen.length > 0;
     });
-    this.#missing = this.#channels.length - found.size;
-    const present = new Set(chats.map((chat) => chat.id));
-    for (const id of this.#owed.keys()) if (!present.has(id)) this.#forget(id);
-    const scope = createHash("sha256")
-      .update(JSON.stringify([identity.team_id, identity.user_id, this.#channels]))
-      .digest("base64url")
-      .slice(0, 22);
     chats.sort((a, b) => (a.id < b.id ? -1 : 1));
-    this.#scene = { upto, identity, chats, scope };
-    return this.#scene;
+    return { chats, missing: this.#channels.length - found.size };
   }
 
   /** One conversation. False: the call has done enough, or met a failure that the next one will meet first. */

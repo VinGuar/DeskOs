@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import type { HttpFetch } from "@deskos/connector-github";
 import { definePack, PackCatalog, panelPoint } from "@deskos/core";
 import { FakeOsAdapter } from "@deskos/os-fake";
-import { FakeKeychain, makeTempDir } from "@deskos/testkit";
+import { FakeClock, FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkConnector, connect, howToConnect, readSecret, type SecretInput } from "./connect.ts";
 import { type BuiltInConnectorOptions, builtInConnectors } from "./connectors.ts";
@@ -616,6 +616,138 @@ describe("pasted email and chat", () => {
     const { call } = await setup({ side: [{ ...chat, kind: "calendar" }] });
     const { json } = await call("GET", "side/connectors");
     expect(json.problems[0].problem).toContain('must be "email" or "chat"');
+  });
+});
+
+describe("Slack", () => {
+  const entry = { id: "slack", kind: "chat", provider: "slack", channels: ["#plans"] };
+  const tokenOf = (who: string) => ["xoxp", who, "value"].join("-");
+  const SCOPES = ["channels", "groups", "im", "mpim"].flatMap((s) => [`${s}:read`, `${s}:history`]);
+
+  /** A Slack where each person has one direct message and one in each of two channels. */
+  function fakeSlack(scopes = [...SCOPES, "users:read"]) {
+    const calls: { method: string; token: string }[] = [];
+    const people = ["ANN", "BOB"];
+    const ok = (body: object) =>
+      Response.json({ ok: true, ...body }, { headers: { "x-oauth-scopes": scopes.join(",") } });
+    const fetch: HttpFetch = async (href, init) => {
+      const url = new URL(href);
+      const method = url.pathname.replace("/api/", "");
+      const token = (new Headers(init.headers).get("authorization") ?? "").replace("Bearer ", "");
+      calls.push({ method, token });
+      const who = people.find((p) => token === tokenOf(p));
+      if (url.origin !== "https://slack.com" || !who) {
+        return Response.json({ ok: false, error: "invalid_auth" });
+      }
+      if (method === "auth.test") return ok({ user_id: `U0${who}`, team_id: "T01" });
+      if (method === "users.info") return ok({ user: { id: "U0SAM", name: "sam", profile: {} } });
+      if (method === "users.conversations") {
+        const channels = [
+          { id: "C01", name: "plans" },
+          { id: "C02", name: "random" },
+          { id: "D01", is_im: true, user: "U0SAM" },
+        ];
+        return ok({ channels });
+      }
+      const ts = `${Math.floor(Date.now() / 1000) - 3600}.000100`;
+      const text = `${who} ${url.searchParams.get("channel")}`;
+      return ok({ messages: [{ type: "message", user: "U0SAM", ts, text }] });
+    };
+    return { calls, fetch };
+  }
+  const texts = (page: { items: { data: unknown }[] }) =>
+    page.items.map((i) => (i.data as { text?: string }).text);
+
+  it("connects with a pasted token and reads direct messages and the selected channels", async () => {
+    const slack = fakeSlack();
+    const s = await setup({ side: [entry] }, { fetch: slack.fetch });
+    const target = { configDir: s.configDir, keychain: s.keychain, workspace: "side" };
+    const opts = { ...target, connector: "slack" };
+    expect(await howToConnect(opts)).toEqual({ auth: "token" });
+    expect(await checkConnector(opts)).toMatch(/unauthorized \(not connected to Slack\)/);
+    expect(slack.calls).toEqual([]);
+    const token = tokenOf("ANN");
+    expect(await connect({ ...opts, token })).toBe("Token stored. Connector status: ok");
+    const page = await s.workspace("side").connectors.read("slack", null);
+    expect(texts(page)).toEqual(["ANN C01", "ANN D01"]);
+    const audit = (await s.call("GET", "side/audit")).text;
+    expect(audit).toContain("connector.read");
+    expect(audit + s.errors.join()).not.toMatch(/ANN C01|plans/);
+    expect(audit + s.errors.join()).not.toContain(token);
+    expect(await connect({ ...opts, token: null })).toBe("Token removed.");
+    await expect(s.workspace("side").connectors.read("slack", page.next)).rejects.toMatchObject({
+      status: "unauthorized",
+    });
+  });
+
+  it("says at once what is wrong with a token, the permissions, or the channels", async () => {
+    const say = async (change: object, token: string, scopes?: string[]) => {
+      const { fetch } = fakeSlack(scopes);
+      const s = await setup({ side: [{ ...entry, ...change }] }, { fetch });
+      const target = { configDir: s.configDir, keychain: s.keychain, workspace: "side" };
+      return connect({ ...target, connector: "slack", token });
+    };
+    expect(await say({}, tokenOf("EVE"))).toMatch(/unauthorized \(Slack refused the token/);
+    expect(await say({}, ["xoxb", "1"].join("-"))).toMatch(
+      /unauthorized \(this is not a user token/,
+    );
+    expect(await say({}, tokenOf("ANN"), SCOPES)).toMatch(/error \(.*permissions: users:read\)/);
+    expect(await say({ channels: ["plan"] }, tokenOf("ANN"))).toMatch(
+      /degraded \(1 selected channel not found/,
+    );
+    expect(await say({ channels: undefined }, tokenOf("ANN"))).toMatch(/status: ok$/);
+  });
+
+  it("goes by the clock it is given", async () => {
+    const asked: string[] = [];
+    const slack = fakeSlack();
+    const fetch: HttpFetch = (url, init) => {
+      asked.push(new URL(url).searchParams.get("oldest") ?? "");
+      return slack.fetch(url, init);
+    };
+    const clock = new FakeClock();
+    const slot = { get: async () => tokenOf("ANN"), set: async () => {}, delete: async () => {} };
+    const built = builtInConnectors({ fetch }).get("slack")?.(entry, {
+      secret: () => slot,
+      stateDir: "",
+      clock,
+    });
+    await built?.connector.fetchSince?.(null, new AbortController().signal);
+    // 30 days back, and 7 more for new replies.
+    const oldest = Math.floor(clock.now() / 1000) - 37 * 86_400;
+    expect(asked.filter(Boolean)).toEqual([`${oldest}.000000`, `${oldest}.000000`]);
+  });
+
+  it("two workspaces with the same connector id keep tokens and messages apart", async () => {
+    const slack = fakeSlack();
+    const { workspace, call } = await setup(
+      { job: [entry], side: [{ ...entry, channels: [] }] },
+      { fetch: slack.fetch },
+    );
+    const put = (id: string, who: string) =>
+      call("PUT", `${id}/connectors/slack/token`, JSON.stringify({ token: tokenOf(who) }));
+    await put("job", "ANN");
+    await expect(workspace("side").connectors.read("slack", null)).rejects.toMatchObject({
+      status: "unauthorized",
+    });
+    await put("side", "BOB");
+    const read = async (id: string) => texts(await workspace(id).connectors.read("slack", null));
+    expect([await read("job"), await read("side")]).toEqual([["ANN C01", "ANN D01"], ["BOB D01"]]);
+  });
+
+  it.each([
+    [{ channels: ["my plans"] }, "channels.0: must be a channel's name or id, without spaces"],
+    [{ channels: ["#"] }, "channels.0: "],
+    [{ channels: "#plans" }, "channels: "],
+    [{ channels: Array.from({ length: 51 }, (_, i) => `c${i}`) }, "channels: "],
+    [{ kind: "email" }, 'kind must be "chat"'],
+    [{ token: "pasted-here" }, "token"],
+  ])("refuses the entry %j", async (more, problem) => {
+    const { call } = await setup({ side: [{ ...entry, ...more }] }, { fetch: fakeSlack().fetch });
+    const { json, text } = await call("GET", "side/connectors");
+    expect(json).toMatchObject({ connectors: [], problems: [{ id: "slack" }] });
+    expect(json.problems[0].problem).toContain(problem);
+    expect(text).not.toContain("pasted-here");
   });
 });
 

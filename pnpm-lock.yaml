@@ -53,6 +53,9 @@ importers:
       '@deskos/connector-paste':
         specifier: workspace:^
         version: link:../../packages/connectors/paste
+      '@deskos/connector-slack':
+        specifier: workspace:^
+        version: link:../../packages/connectors/slack
       '@deskos/core':
         specifier: workspace:*
         version: link:../../packages/core

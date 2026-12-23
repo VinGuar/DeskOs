@@ -92,6 +92,24 @@ describe("SlackClient", () => {
     expect([...none.sent, ...bad.sent]).toEqual([]);
   });
 
+  it.each(["xoxb-1", "xoxe.xoxb-1", "xapp-1", "xoxe.xapp-1", "xwfp-1", "xoxe-1"])(
+    "sends nothing with a token that is not a user's (%s)",
+    async (token) => {
+      const { who, sent } = setup([], [token]);
+      await expect(who()).rejects.toMatchObject({
+        status: "unauthorized",
+        message: "this is not a user token: use the one that starts with xoxp-",
+      });
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it.each(["xoxp-1", "xoxe.xoxp-1"])("uses a user token (%s)", async (token) => {
+    const { who, sent } = setup([Response.json(me)], [token]);
+    await who();
+    expect(sent[0]?.token).toBe(`Bearer ${token}`);
+  });
+
   it.each([
     [refuse("ratelimited", { status: 429, headers: { "retry-after": "30" } }), 30_000],
     [new Response("slow down", { status: 429 }), 60_000],

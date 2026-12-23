@@ -20,6 +20,7 @@ import { CalendarFeed, CalendarFile, IcsConnector } from "@deskos/connector-ics"
 import { MailFilesConnector } from "@deskos/connector-mail";
 import { GOOGLE, OAuthClient, OAuthSession, type SecretSlot } from "@deskos/connector-oauth";
 import { PasteConnector } from "@deskos/connector-paste";
+import { MAX_CHANNELS, SlackClient, SlackConnector } from "@deskos/connector-slack";
 import {
   type Clock,
   CONNECTOR_ID_PATTERN,
@@ -145,6 +146,17 @@ const pasteSchema = z
   })
   .strict();
 
+/** Without `channels` it reads direct and group messages only. */
+const slackSchema = z
+  .object({
+    ...commonSchema.shape,
+    channels: z
+      .array(z.string().regex(/^#?[^\s#]{1,80}$/, "must be a channel's name or id, without spaces"))
+      .max(MAX_CHANNELS)
+      .default([]),
+  })
+  .strict();
+
 /**
  * Which sign-ins end together when one is revoked: at Google, all those of one
  * Cloud project. Null for connectors without a sign-in or with a broken entry.
@@ -172,24 +184,24 @@ export interface BuiltInConnectorOptions {
 
 /** The connectors DeskOS ships. Tests pass `fetch` and `resolve`, so none of them reaches the network. */
 export function builtInConnectors(opts: BuiltInConnectorOptions = {}): ConnectorProviders {
+  /** What every connector takes, and what those that use the network take. */
+  const timed = (ctx: ConnectorContext) => (ctx.clock ? { clock: ctx.clock } : {});
+  const online = (ctx: ConnectorContext) => ({
+    ...timed(ctx),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
   const github: ConnectorFactory = (entry, ctx) => {
     const { id, repositories } = githubSchema.parse(entry);
-    const clock = ctx.clock ? { clock: ctx.clock } : {};
     const client = new GitHubClient({
       token: () => ctx.secret("token").get(),
-      ...clock,
-      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+      ...online(ctx),
     });
-    return { connector: new GitHubConnector({ id, repositories, client, ...clock }) };
+    return { connector: new GitHubConnector({ id, repositories, client, ...timed(ctx) }) };
   };
   const google: ConnectorFactory = (entry, ctx) => {
     const { id, kind, client_id } = googleSchema.parse(entry);
     const { scopes, Service } = GOOGLE_SERVICES[kind];
-    const clock = ctx.clock ? { clock: ctx.clock } : {};
-    const shared = {
-      ...clock,
-      ...(opts.fetch ? { fetch: opts.fetch } : {}),
-    };
+    const shared = online(ctx);
     const stored = ctx.secret("oauth");
     const clientSecret = ctx.secret("client-secret");
     const client = new OAuthClient({
@@ -201,7 +213,7 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     const session = new OAuthSession({ client, scopes, slot: stored, ...shared });
     const api = new GoogleClient({ token: (o) => session.token(o), ...shared });
     return {
-      connector: new Service({ id, client: api, ...clock }),
+      connector: new Service({ id, client: api, ...timed(ctx) }),
       signIn: {
         client,
         scopes,
@@ -214,42 +226,46 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
   };
   const ics: ConnectorFactory = (entry, ctx) => {
     const { id, file } = icsSchema.parse(entry);
-    const clock = ctx.clock ? { clock: ctx.clock } : {};
     const source =
       file === undefined
         ? new CalendarFeed({
             address: () => ctx.secret("token").get(),
-            ...clock,
-            ...(opts.fetch ? { fetch: opts.fetch } : {}),
+            ...online(ctx),
             ...(opts.resolve ? { resolve: opts.resolve } : {}),
           })
         : new CalendarFile(file);
     return {
-      connector: new IcsConnector({ id, source, stateDir: ctx.stateDir, ...clock }),
+      connector: new IcsConnector({ id, source, stateDir: ctx.stateDir, ...timed(ctx) }),
       auth: file === undefined ? "address" : "none",
     };
   };
   const folder: ConnectorFactory = (entry, ctx) => {
     const { id, folder } = folderSchema.parse(entry);
-    const clock = ctx.clock ? { clock: ctx.clock } : {};
     return {
-      connector: new FolderConnector({ id, folder, stateDir: ctx.stateDir, ...clock }),
+      connector: new FolderConnector({ id, folder, stateDir: ctx.stateDir, ...timed(ctx) }),
       auth: "none",
     };
   };
   const mailFiles: ConnectorFactory = (entry, ctx) => {
     const { id, folder } = folderSchema.parse(entry);
-    const clock = ctx.clock ? { clock: ctx.clock } : {};
     return {
-      connector: new MailFilesConnector({ id, folder, stateDir: ctx.stateDir, ...clock }),
+      connector: new MailFilesConnector({ id, folder, stateDir: ctx.stateDir, ...timed(ctx) }),
       auth: "none",
     };
   };
   const paste: ConnectorFactory = (entry, ctx) => {
     const { id, kind } = pasteSchema.parse(entry);
-    const clock = ctx.clock ? { clock: ctx.clock } : {};
-    const connector = new PasteConnector({ id, kind, stateDir: ctx.stateDir, ...clock });
+    const connector = new PasteConnector({ id, kind, stateDir: ctx.stateDir, ...timed(ctx) });
     return { connector, auth: "none", pastes: connector };
+  };
+  const slack: ConnectorFactory = (entry, ctx) => {
+    const { id, channels } = slackSchema.parse(entry);
+    const client = new SlackClient({
+      // A pasted token has no replacement: a refused one comes again, and that ends it.
+      token: () => ctx.secret("token").get(),
+      ...online(ctx),
+    });
+    return { connector: new SlackConnector({ id, channels, client, ...timed(ctx) }) };
   };
   return new Map([
     ["folder", folder],
@@ -258,6 +274,7 @@ export function builtInConnectors(opts: BuiltInConnectorOptions = {}): Connector
     ["ics", ics],
     ["mail-files", mailFiles],
     ["paste", paste],
+    ["slack", slack],
   ]);
 }
 

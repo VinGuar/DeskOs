@@ -15,6 +15,8 @@ const TOKEN_ERRORS = new Set([
   "token_expired",
   "token_revoked",
 ]);
+/** Bot, app, workflow, and refresh tokens: none of them reads as the owner. */
+const OTHER_TOKEN = /^(?:xoxe\.)?(?:xoxb|xapp|xwfp|xoxe)-/;
 const LIMIT_ERRORS = new Set(["ratelimited", "rate_limited"]);
 
 export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -74,11 +76,17 @@ export class SlackClient {
   readonly #clock: Clock;
   /** Slack counts each method on its own, so one that is limited does not hold up the others. */
   readonly #limitedUntil = new Map<string, number>();
+  #granted: ReadonlySet<string> | null = null;
 
   constructor(opts: SlackClientOptions) {
     this.#token = opts.token;
     this.#fetch = opts.fetch ?? ((url, init) => fetch(url, init));
     this.#clock = opts.clock ?? systemClock;
+  }
+
+  /** The permissions Slack named with its last good answer. Null when it named none. */
+  get granted(): ReadonlySet<string> | null {
+    return this.#granted;
   }
 
   async get<T>(endpoint: Endpoint<T>, signal: AbortSignal): Promise<T> {
@@ -100,6 +108,12 @@ export class SlackClient {
     // Checked here because fetch would quote the whole header in its error.
     if (!/^[\x21-\x7e]+$/.test(token)) {
       throw new SlackFailure("unauthorized", "the Slack token has characters no token can have");
+    }
+    if (OTHER_TOKEN.test(token)) {
+      throw new SlackFailure(
+        "unauthorized",
+        "this is not a user token: use the one that starts with xoxp-",
+      );
     }
     const search = new URLSearchParams(endpoint.query).toString();
     let res: Response;
@@ -131,7 +145,10 @@ export class SlackClient {
     const body = parseJson(text);
     const said = z.object({ ok: z.boolean(), error: z.unknown().optional() }).safeParse(body);
     if (good && !said.success) throw unreadable(endpoint, "ok");
-    if (good && said.data?.ok) return { ok: true, body };
+    if (good && said.data?.ok) {
+      this.#granted = readScopes(res.headers.get("x-oauth-scopes"));
+      return { ok: true, body };
+    }
     return {
       ok: false,
       httpStatus: res.status,
@@ -184,6 +201,12 @@ function rateLimited(
 /** Slack's codes are lower-case words. Anything else is dropped. */
 function readCode(value: unknown): string | null {
   return typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : null;
+}
+
+function readScopes(header: string | null): ReadonlySet<string> | null {
+  const scopes = (header ?? "").split(",").map((scope) => scope.trim());
+  const named = scopes.filter((scope) => scope !== "");
+  return named.length === 0 ? null : new Set(named);
 }
 
 function parseBody<T>(endpoint: Endpoint<T>, body: unknown): T {

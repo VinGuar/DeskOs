@@ -3,6 +3,7 @@ import { FakeClock } from "@deskos/testkit";
 import { describe, expect, it } from "vitest";
 import { SlackClient } from "./client.ts";
 import { SlackConnector } from "./connector.ts";
+import { SLACK_SCOPES } from "./endpoints.ts";
 import { FakeSlack, failed } from "./fake-slack.ts";
 
 const signal = () => new AbortController().signal;
@@ -244,13 +245,25 @@ describe("SlackConnector", () => {
   });
 
   it("reports selected channels it cannot find", async () => {
-    const { make, round } = setup();
+    const { slack, make } = setup();
     const connector = make(["general", "#nope", "gone"]);
-    await round(null, connector);
     expect(await connector.health(signal())).toEqual({
       status: "degraded",
       message: "2 selected channels not found among those you are in",
     });
+    slack.chats.push({ id: "C03", name: "nope" }, { id: "C04", name: "gone" });
+    expect(await connector.health(signal())).toEqual({ status: "ok" });
+  });
+
+  it("names the permissions the app lacks, when Slack says which it has", async () => {
+    const { slack, connector } = setup();
+    slack.scopes = SLACK_SCOPES.filter((s) => s !== "im:history" && s !== "users:read").join(", ");
+    expect(await connector.health(signal())).toEqual({
+      status: "error",
+      message: "the Slack app lacks permissions: im:history, users:read",
+    });
+    slack.scopes = null;
+    expect(await connector.health(signal())).toEqual({ status: "ok" });
   });
 
   it.each(["", "{}", "nonsense", '{"v":2}'])("starts over with cursor %j", async (cursor) => {

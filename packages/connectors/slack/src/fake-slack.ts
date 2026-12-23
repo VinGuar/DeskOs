@@ -1,4 +1,5 @@
 import type { HttpFetch } from "./client.ts";
+import { SLACK_SCOPES } from "./endpoints.ts";
 
 type Json = Record<string, unknown>;
 export interface FakeMessage extends Json {
@@ -15,6 +16,8 @@ export class FakeSlack {
   readonly people = new Map<string, Json>();
   readonly #messages = new Map<string, FakeMessage[]>();
   me = "U0ME";
+  /** What the token may do, as Slack says it. Null: it does not say. */
+  scopes: string | null = SLACK_SCOPES.join(",");
   /** The most on one page, whatever the request asks for. */
   perPage = 200;
   /** Every request: the method and its query. */
@@ -46,7 +49,8 @@ export class FakeSlack {
     if (refused) return refused;
     if (method === "auth.test") {
       const url = "https://acme.slack.com/";
-      return Response.json({ ok: true, user_id: this.me, team_id: "T01", url });
+      const headers = this.scopes === null ? {} : { "x-oauth-scopes": this.scopes };
+      return Response.json({ ok: true, user_id: this.me, team_id: "T01", url }, { headers });
     }
     if (method === "users.conversations") return this.#page(q, "channels", this.chats);
     if (method === "users.info") {

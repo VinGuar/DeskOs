@@ -19,6 +19,7 @@
     "@deskos/connector-mail": "workspace:^",
     "@deskos/connector-oauth": "workspace:^",
     "@deskos/connector-paste": "workspace:^",
+    "@deskos/connector-slack": "workspace:^",
     "@deskos/core": "workspace:*",
     "@deskos/keychain": "workspace:*",
     "@deskos/os-system": "workspace:^",
