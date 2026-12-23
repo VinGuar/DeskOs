@@ -28,6 +28,8 @@ export const syncStateSchema = z.looseObject({
   last_ok_at: isoInstant.nullable(),
   /** Failed syncs in a row. */
   failures: z.number().int().nonnegative(),
+  /** A forget did not end: the items are deleted before anything else. */
+  clearing: z.literal(true).optional(),
   /** The last failure. Null once a sync works again. */
   error: z
     .object({
@@ -142,14 +144,20 @@ export class ConnectorSync {
   /**
    * Deletes a connector's items and starts over next time: after a disconnect,
    * or a sign-in with another account. A sync that runs is stopped first.
+   * `also` deletes what else the connector kept, while no sync of it runs.
+   * When deleting fails, or DeskOS stops in the middle, the next sync deletes
+   * first: the items of one account must never stay under another's.
    */
-  forget(id: string): Promise<void> {
+  forget(id: string, also?: () => Promise<void>): Promise<void> {
     this.#running.get(id)?.stop.abort();
     return this.#lock.run(id, async () => {
-      // The cursor first: items without one are read again, a cursor without items loses them.
+      // The cursor goes first: items without one are read again, a cursor without items loses them.
+      const known = await this.#load(id);
+      if (known !== undefined) await this.#save({ ...this.#fresh(id), clearing: true });
+      await this.#items.clear(id);
+      await also?.();
       await this.#store.delete(id);
       this.#states.delete(id);
-      await this.#items.clear(id);
     });
   }
 
@@ -165,6 +173,10 @@ export class ConnectorSync {
     )
       return { outcome: "off", ...total };
     let state = (await this.#load(id)) ?? this.#fresh(id);
+    if (state.clearing) {
+      await this.#items.clear(id);
+      state = await this.#save(this.#fresh(id));
+    }
     const retryAt = this.#waitsUntil(state, now);
     if (retryAt !== null) return { outcome: "waiting", ...total, retryAt };
     try {

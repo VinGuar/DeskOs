@@ -844,13 +844,15 @@ export class WorkspaceRuntime {
 
   /** Deletes what a connector brought in and all it remembers, but no pastes: only DeskOS has those. */
   async #forget(id: string): Promise<void> {
-    await this.sync.forget(id);
-    if (this.pastes.has(id)) return;
-    await rm(connectorDir(this.config.path, id), {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 100,
+    // Inside the sync's lock: a sync that starts now cannot write to the folder as it goes.
+    await this.sync.forget(id, async () => {
+      if (this.pastes.has(id)) return;
+      await rm(connectorDir(this.config.path, id), {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
     });
   }
 

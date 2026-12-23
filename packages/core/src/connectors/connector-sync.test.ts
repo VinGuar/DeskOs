@@ -234,6 +234,37 @@ describe("ConnectorSync", () => {
     await s.sync.forget("never-synced");
   });
 
+  it("forgets for good, also when deleting failed: the next sync deletes first", async () => {
+    const s = await setup();
+    await s.sync.sync("mail");
+    const clear = s.items.clear.bind(s.items);
+    s.items.clear = async () => {
+      throw new Error("a file is open");
+    };
+    await expect(s.sync.forget("mail")).rejects.toThrow("a file is open");
+    s.items.clear = clear;
+    // Another account now: what the old one had must not stay.
+    s.mail.items.splice(0, s.mail.items.length, message(7, "new account"));
+    expect(await s.make().sync("mail")).toMatchObject({ outcome: "ok", added: 1 });
+    expect(await s.texts()).toEqual(["new account"]);
+  });
+
+  it("deletes what else a connector kept while no sync of it can run", async () => {
+    const s = await setup();
+    await s.sync.sync("mail");
+    let running: Promise<unknown> | undefined;
+    let readsDuring = -1;
+    await s.sync.forget("mail", async () => {
+      // A sync asked for now waits until this is done.
+      const before = s.reads().length;
+      running = s.sync.sync("mail");
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      readsDuring = s.reads().length - before;
+    });
+    expect(readsDuring).toBe(0);
+    expect(await running).toMatchObject({ outcome: "ok", added: 5 });
+  });
+
   it("asks nothing of a connector that may not read, and rejects an unknown one", async () => {
     const s = await setup();
     await s.host.configure("mail", { enabled: false });
