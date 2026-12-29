@@ -6,3 +6,5 @@
 *.png binary
 *.jpg binary
 *.ico binary
+# Recorded calendars stay byte for byte as the server sent them (CRLF).
+*.ics -text
