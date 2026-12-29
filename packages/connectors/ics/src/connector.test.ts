@@ -86,6 +86,7 @@ describe("IcsConnector", () => {
     expect(first.items[0]).toEqual({
       source_id: expect.stringMatching(/^event:[\w-]{43}$/),
       kind: "calendar.event",
+      raw: ["description"],
       occurred_at: "2026-01-10T09:00:00Z",
       data: expect.objectContaining({
         summary: "A",

@@ -164,6 +164,15 @@ export class ConnectorSync {
     return this.#load(id);
   }
 
+  /**
+   * Deletes what somebody wrote from items older than `olderThanMs`, keeping
+   * the rest of them (SPEC 9.8). Waits for a sync of the connector that runs.
+   * Returns how many items were purged.
+   */
+  purge(id: string, olderThanMs: number): Promise<number> {
+    return this.#lock.run(id, () => this.#items.purge(id, this.#clock.now() - olderThanMs));
+  }
+
   /** Connectors with a sync state or items here, also ones no longer configured. */
   async known(): Promise<string[]> {
     const ids = new Set(await this.#items.connectorIds());

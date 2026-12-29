@@ -22,6 +22,8 @@ export function toItem(message: GmailMessage): RawItem {
     // Core takes years of four digits only.
     ...(at > 0 && at < 253_402_300_800_000 ? { occurred_at: when.toISOString() } : {}),
     data: readMessage(message),
+    // What somebody wrote, deleted after the retention period (SPEC 9.8).
+    raw: ["snippet", "text"],
   };
 }
 

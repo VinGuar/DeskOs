@@ -15,6 +15,8 @@ const PARALLEL = 8;
 export const syncedItemSchema = z.looseObject({
   ...operationalShape,
   ...rawItemSchema.shape,
+  /** When the `raw` keys of `data` were deleted. The source handing the item over again restores them. */
+  purged_at: z.iso.datetime({ offset: true }).optional(),
 });
 export type SyncedItem = z.output<typeof syncedItemSchema>;
 
@@ -169,6 +171,30 @@ export class SyncedItemStore {
     return removed;
   }
 
+  /**
+   * Deletes the `raw` keys of `data` from items older than `before` (epoch
+   * ms): both when it happened and when it was last stored. An event to come
+   * keeps its description, an old message brought in today stays readable for
+   * the whole period. Returns how many items were purged.
+   */
+  async purge(connectorId: string, before: number): Promise<number> {
+    const store = this.#store(connectorId);
+    let purged = 0;
+    await inBatches(await store.ids(), async (id) => {
+      const item = await this.#read(store, id);
+      if (!item?.raw || item.purged_at !== undefined || !isRecord(item.data)) return;
+      const data = { ...item.data };
+      const keys = item.raw.filter((key) => Object.hasOwn(data, key));
+      if (keys.length === 0) return;
+      const at = Math.max(Date.parse(item.occurred_at ?? "") || 0, Date.parse(item.updated_at));
+      if (at >= before) return;
+      for (const key of keys) delete data[key];
+      await store.put(id, { ...item, data, purged_at: new Date(this.#clock.now()).toISOString() });
+      purged++;
+    });
+    return purged;
+  }
+
   /** Deletes everything a connector brought in. */
   async clear(connectorId: string): Promise<void> {
     await fsp.rm(this.#store(connectorId).dir, {
@@ -225,8 +251,16 @@ function plain(item: RawItem): RawItem {
 }
 
 function contentOf(item: RawItem) {
-  return { kind: item.kind, occurred_at: item.occurred_at ?? null, data: item.data };
+  return {
+    kind: item.kind,
+    occurred_at: item.occurred_at ?? null,
+    data: item.data,
+    raw: item.raw ?? null,
+  };
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Waits for what was started even when one fails, so nothing writes after the caller moved on. */
 async function inBatches<T>(items: readonly T[], fn: (item: T) => Promise<void>): Promise<void> {

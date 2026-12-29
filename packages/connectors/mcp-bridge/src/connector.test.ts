@@ -118,6 +118,7 @@ describe("McpBridgeConnector", () => {
     expect(a).toEqual({
       source_id: expect.stringMatching(/^resource:[\w-]{43}$/),
       kind: "docs.document",
+      raw: ["text"],
       data: {
         id: a?.source_id,
         type: "document",

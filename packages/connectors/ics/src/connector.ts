@@ -155,6 +155,8 @@ export class IcsConnector implements Connector {
       // Whole-day events have a date and no moment.
       ...(start === undefined ? {} : { occurred_at: start }),
       data: { ...event, calendar },
+      // What somebody wrote, deleted after the retention period (SPEC 9.8).
+      raw: ["description"],
     };
   }
 }

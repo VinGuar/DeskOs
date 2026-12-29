@@ -47,6 +47,7 @@ describe("toItem", () => {
     expect(toItem(message({ text: "hello <@U0ME>" }), place, names)).toEqual({
       source_id: "message:C01:1767225600.000100",
       kind: "chat.message",
+      raw: ["text"],
       occurred_at: "2026-01-01T00:00:00.000Z",
       data: {
         id: "C01:1767225600.000100",

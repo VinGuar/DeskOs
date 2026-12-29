@@ -49,6 +49,7 @@ describe("an Outlook event", () => {
     expect(item).toEqual({
       source_id: "event:e1",
       kind: "calendar.event",
+      raw: ["description"],
       occurred_at: "2026-12-23T15:00:00.000Z",
       data: {
         id: "e1",

@@ -59,6 +59,7 @@ describe("readMessage", () => {
     expect(item).toEqual({
       source_id: "message:a1",
       kind: "email.message",
+      raw: ["snippet", "text"],
       occurred_at: "2025-12-23T08:53:20.000Z",
       data: {
         id: "a1",
@@ -84,6 +85,7 @@ describe("readMessage", () => {
     expect(toItem(gmailMessageSchema.parse({ id: "a1", internalDate: "soon" }))).toEqual({
       source_id: "message:a1",
       kind: "email.message",
+      raw: ["snippet", "text"],
       data: {
         id: "a1",
         labels: [],

@@ -322,6 +322,8 @@ function toItem(key: string, calendar: GoogleCalendar, event: GoogleEvent): RawI
     // Whole-day events have a date and no moment.
     ...(isInstant(start) ? { occurred_at: start } : {}),
     data: { ...event, calendar: from },
+    // What somebody wrote, deleted after the retention period (SPEC 9.8).
+    raw: ["description"],
   };
 }
 

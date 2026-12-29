@@ -81,6 +81,8 @@ export function toItem({ path: file, mtime }: FoundFile, contents: Buffer | null
       ? { occurred_at: new Date(mtime).toISOString() }
       : {}),
     data,
+    // What the file says, deleted after the retention period (SPEC 9.8).
+    raw: ["text"],
   };
 }
 

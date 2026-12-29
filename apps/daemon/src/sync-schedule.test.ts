@@ -68,7 +68,7 @@ function setup(count = 3, built: Partial<BuiltConnector> = {}) {
     return { w, close, stored, later };
   };
   const reads = () => source.calls.filter((c) => c.op === "read").length;
-  return { folder, source, errors, open, reads };
+  return { folder, source, errors, open, reads, clock };
 }
 
 describe("syncs on a schedule", () => {
@@ -116,7 +116,11 @@ describe("syncs on a schedule", () => {
     const { open, reads, errors } = setup();
     const first = await open();
     await first.w.scheduler.idle();
-    expect(first.w.scheduler.list()).toHaveLength(1);
+    const syncs = (w: typeof first.w) =>
+      w.scheduler.list().filter((t) => t.kind === "connector.sync");
+    expect(syncs(first.w)).toHaveLength(1);
+    // The purge runs whatever is read: items stay after a connector is turned off.
+    expect(first.w.scheduler.get("connector-purge")).toBeDefined();
     await first.close();
     for (const connectors of [
       [{ ...mail, enabled: false }],
@@ -125,7 +129,8 @@ describe("syncs on a schedule", () => {
     ]) {
       const { w, close, later } = await open(connectors);
       await later(60);
-      expect(w.scheduler.list()).toEqual([]);
+      expect(syncs(w)).toEqual([]);
+      expect(w.scheduler.get("connector-purge") === undefined).toBe(connectors.length === 0);
       await w.setConnectorToken("mail", "t", OWNER);
       await w.scheduler.idle();
       await close();
@@ -245,6 +250,35 @@ describe("the kill switch", () => {
     w.resume();
     await w.scheduler.idle();
     expect(reads()).toBe(1);
+  });
+});
+
+describe("purging what somebody wrote", () => {
+  it("once a day deletes it from items older than 90 days, and keeps the rest", async () => {
+    const { source, open, clock } = setup(0);
+    const DAY = 24 * 60 * MINUTE;
+    source.items.push({
+      source_id: "m/old",
+      kind: "email.message",
+      data: { subject: "kept", text: "the body" },
+      raw: ["text"],
+    });
+    const { w } = await open();
+    await w.scheduler.idle();
+    expect(w.scheduler.get("connector-purge")?.trigger).toEqual({
+      type: "interval",
+      every_ms: DAY,
+    });
+    await w.scheduler.runNow("connector-purge");
+    await w.scheduler.idle();
+    expect((await w.synced.get("mail", "m/old"))?.data).toMatchObject({ text: "the body" });
+    // No timer fires on the jump: only the purge runs.
+    clock.setTime(clock.now() + 91 * DAY);
+    await w.scheduler.runNow("connector-purge");
+    await w.scheduler.idle();
+    expect((await w.synced.get("mail", "m/old"))?.data).toEqual({ subject: "kept" });
+    const purged = (await w.audit.read()).entries.filter((e) => e.action === "connector.purged");
+    expect(purged).toMatchObject([{ target: "mail", data: { items: 1 } }]);
   });
 });
 

@@ -78,7 +78,8 @@ function readWritten(text: string, input: PasteInput): PastedItem {
     throw new PasteError("from must be an email address, like Sam <sam@example.com>");
   }
   const { id, ...item } = identify("email", input.at, content);
-  return { ...item, data: { id, labels: [], manual_source: true, ...content } };
+  const data = { id, labels: [], manual_source: true as const, ...content };
+  return { ...item, data, raw: ["snippet", "text"] };
 }
 
 function readChat(text: string, input: PasteInput): PastedItem {
@@ -92,7 +93,7 @@ function readChat(text: string, input: PasteInput): PastedItem {
     ...(text.length > MAX_TEXT ? { text_cut: true as const } : {}),
   };
   const { id, ...item } = identify("chat", input.at, content);
-  return { ...item, data: { id, manual_source: true, ...content } };
+  return { ...item, data: { id, manual_source: true, ...content }, raw: ["text"] };
 }
 
 const isGiven = (value: string | undefined): boolean => (value ?? "").trim() !== "";

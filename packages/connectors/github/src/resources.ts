@@ -192,6 +192,9 @@ async function reviewsOf(input: ReadInput, pull: number): Promise<Review[]> {
   return reviews;
 }
 
+/** Kinds whose `body` somebody wrote. */
+const WRITTEN = new Set(["pull_request", "issue", "review"]);
+
 function item(
   repo: string,
   kind: string,
@@ -204,6 +207,8 @@ function item(
     kind,
     ...(at === undefined ? {} : { occurred_at: at }),
     data: { repository: repo, ...data },
+    // What somebody wrote, deleted after the retention period (SPEC 9.8).
+    ...(WRITTEN.has(kind) ? { raw: ["body"] } : {}),
   };
 }
 

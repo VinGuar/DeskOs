@@ -38,6 +38,7 @@ describe("toItem", () => {
     expect(got).toEqual({
       source_id: "message:m1",
       kind: "email.message",
+      raw: ["snippet", "text"],
       occurred_at: "2026-12-01T10:00:00.000Z",
       data: {
         id: "m1",
@@ -69,6 +70,7 @@ describe("toItem", () => {
     expect(item({ ...nothing, receivedDateTime: "soon" })).toEqual({
       source_id: "message:m1",
       kind: "email.message",
+      raw: ["snippet", "text"],
       data: { id: "m1", ...empty, attachments: [] },
     });
   });

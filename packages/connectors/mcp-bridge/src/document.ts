@@ -128,5 +128,6 @@ function item(
     ...(text.length > MAX_TEXT || raw.length > MAX_RAW ? { text_cut: true as const } : {}),
     ...("unread" in contents ? { unread: contents.unread } : {}),
   };
-  return { source_id: sourceId, kind: "docs.document", data };
+  // What the document says, deleted after the retention period (SPEC 9.8).
+  return { source_id: sourceId, kind: "docs.document", data, raw: ["text"] };
 }

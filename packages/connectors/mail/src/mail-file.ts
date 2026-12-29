@@ -41,6 +41,8 @@ export function readMail(
     kind: "email.message",
     ...(date === null ? {} : { occurred_at: date }),
     data,
+    // What somebody wrote, deleted after the retention period (SPEC 9.8).
+    raw: ["snippet", "text"],
   };
 }
 

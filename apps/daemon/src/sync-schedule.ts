@@ -2,6 +2,9 @@ import type { ConnectorHost, ConnectorInfo, ConnectorSync, Scheduler } from "@de
 import { z } from "zod";
 
 const KIND = "connector.sync";
+const PURGE_KIND = "connector.purge";
+const PURGE_TASK = "connector-purge";
+const DAY = 24 * 60 * 60_000;
 const SOURCE = "connectors";
 const MINUTE = 60_000;
 /** One sync reads at most 50 pages, and the host gives each a minute. */
@@ -32,6 +35,10 @@ export interface SyncScheduleOptions {
   scheduler: Scheduler;
   /** Whether what one sync left is read at once. Otherwise it waits for the next one. */
   hurries: (id: string) => boolean;
+  /** Once a day, what somebody wrote is deleted from items older than this (SPEC 9.8). */
+  rawForMs: number;
+  /** After a purge that changed anything. */
+  onPurged: (id: string, items: number) => Promise<void>;
   onError: (err: unknown) => void;
 }
 
@@ -66,6 +73,27 @@ export class SyncSchedule {
       onInterrupt: "rerun",
       run: ({ payload, signal }) => this.#track(this.#run(payload.connector, signal)),
     });
+    scheduler.register({
+      kind: PURGE_KIND,
+      payload: z.object({}),
+      timeoutMs: TIMEOUT_MS,
+      onInterrupt: "rerun",
+      run: ({ signal }) => this.#track(this.#purge(signal)),
+    });
+    // Without connectors there are no items: those of removed ones went when the workspace opened.
+    if (connectors.list().length === 0) {
+      if (scheduler.get(PURGE_TASK)) await scheduler.remove(PURGE_TASK).catch(onError);
+    } else {
+      await scheduler
+        .upsert({
+          id: PURGE_TASK,
+          kind: PURGE_KIND,
+          source: SOURCE,
+          trigger: { type: "interval", every_ms: DAY },
+          payload: {},
+        })
+        .catch(onError);
+    }
     for (const { id, provider } of wanted) {
       const every_ms = (EVERY.get(provider) ?? EVERY_OTHER) * MINUTE;
       await scheduler
@@ -111,6 +139,20 @@ export class SyncSchedule {
   /** Resolves when no sync runs. */
   async idle(): Promise<void> {
     await Promise.allSettled([...this.#running]);
+  }
+
+  /** Purges every connector that has items, configured or not. Also the ones not read. */
+  async #purge(signal: AbortSignal): Promise<void> {
+    const { sync, rawForMs, onPurged, onError } = this.#opts;
+    for (const id of await sync.known()) {
+      if (signal.aborted) throw new Error("the purge was stopped");
+      try {
+        const items = await sync.purge(id, rawForMs);
+        if (items > 0) await onPurged(id, items);
+      } catch (err) {
+        onError(err);
+      }
+    }
   }
 
   async #run(id: string, signal: AbortSignal): Promise<void> {

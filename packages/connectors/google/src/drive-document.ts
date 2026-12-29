@@ -69,6 +69,8 @@ export function toItem(file: DriveFile, read: { text: string } | { unread: Unrea
     // Core takes years of four digits only.
     ...(at > 0 && at < 253_402_300_800_000 ? { occurred_at: new Date(at).toISOString() } : {}),
     data,
+    // What the document says, deleted after the retention period (SPEC 9.8).
+    raw: ["text"],
   };
 }
 

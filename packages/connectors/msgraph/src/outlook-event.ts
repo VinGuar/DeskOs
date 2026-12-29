@@ -65,6 +65,8 @@ export function toItem(event: GraphEvent, calendar: GraphCalendar): RawItem {
     // Whole-day events have a date and no moment.
     ...(at === undefined ? {} : { occurred_at: at }),
     data: { ...data, calendar: from(calendar) },
+    // What somebody wrote, deleted after the retention period (SPEC 9.8).
+    raw: ["description"],
   };
 }
 

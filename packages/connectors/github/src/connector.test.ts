@@ -80,6 +80,17 @@ describe("GitHubConnector", () => {
     hub.deployments = [{ id: 9, created: at, states: ["in_progress", "success"] }];
 
     const first = await round(null);
+    // What somebody wrote goes after the retention period. Runs and deployments are made by machines.
+    expect(first.items.map((i) => i.raw ?? null)).toEqual([
+      ["body"],
+      ["body"],
+      ["body"],
+      ["body"],
+      null,
+      null,
+      null,
+      null,
+    ]);
     expect(first.items.map((i) => [i.kind, i.source_id])).toEqual([
       ["pull_request", "pull:1"],
       ["review", "review:5"],

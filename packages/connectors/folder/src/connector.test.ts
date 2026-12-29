@@ -78,6 +78,7 @@ describe("FolderConnector", () => {
     expect(plan).toEqual({
       source_id: expect.stringMatching(/^document:[\w-]{43}$/),
       kind: "docs.document",
+      raw: ["text"],
       occurred_at: "2026-01-01T00:01:00.000Z",
       data: {
         id: plan?.source_id.slice("document:".length),

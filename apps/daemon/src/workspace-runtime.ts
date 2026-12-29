@@ -107,6 +107,17 @@ export const workspaceConfigSchema = z.object({
     .refine((cs) => new Set(cs.map((c) => c.id)).size === cs.length, {
       message: "connector ids must be unique",
     }),
+  /** How long what connectors bring in is kept whole (SPEC 9.8). */
+  retention: z
+    .object({
+      /**
+       * Days after which what somebody wrote (a body, a text, a description)
+       * is deleted from synced items; the rest of each item stays. Default 90.
+       */
+      raw_days: z.number().int().min(30).max(3650).optional(),
+    })
+    .strict()
+    .default({}),
   jobs: z
     .object({
       /** Run in each job's sandbox after a successful agent run, unless the job names its own. */
@@ -195,6 +206,8 @@ export interface SyncStatus {
 /** The one human who decides approvals on a local install. */
 export const OWNER: AuditActor = Object.freeze({ type: "user", id: "owner" });
 const SYSTEM: AuditActor = Object.freeze({ type: "system", id: "workspace" });
+/** SPEC 9.8: what connectors brought in is kept whole this long, unless the config says otherwise. */
+const DEFAULT_RAW_DAYS = 90;
 
 export interface WorkspaceRuntimeOptions {
   config: WorkspaceConfigInput;
@@ -454,6 +467,16 @@ export class WorkspaceRuntime {
       scheduler,
       // Whether a server makes up new addresses for ever cannot be known.
       hurries: (id) => !servers.has(id),
+      rawForMs: (config.retention.raw_days ?? DEFAULT_RAW_DAYS) * 86_400_000,
+      onPurged: async (id, items) => {
+        await audit.record({
+          actor: SYSTEM,
+          action: "connector.purged",
+          outcome: "ok",
+          target: id,
+          data: { items },
+        });
+      },
       onError,
     });
     const packs = new PackHost({

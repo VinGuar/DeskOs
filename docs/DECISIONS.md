@@ -998,6 +998,16 @@
 - `FakeGmail` now applies `after:` to messages with an `internalDate`.
 - No new dependencies.
 
+## 2026-12-29: Purging what somebody wrote (M4-T07 part 4c, SPEC 9.8)
+- Contract: `RawItem.raw` names the top-level keys of `data` that hold what somebody wrote. Core deletes those keys and sets `purged_at`; the rest of the item (ids, subject, people, times, links, labels) stays. Core knows no field by name. Alternative: a list of keys to keep; rejected, every connector would have to name every field of its shape, and a missed one would lose a title or a link.
+- Set by each connector: mail (Gmail, Outlook, mail files, pasted mail) `snippet` and `text`; chat (Slack, pasted chat) `text`; documents (folder, Drive, MCP) `text`; calendar events (Google, Outlook, feeds and files) `description`; GitHub pull requests, issues, and reviews `body`. Not purged: commit messages (nested in `commit`), and runs, statuses, and deployments, which machines write. Locations and subjects stay.
+- Age: the later of `occurred_at` and when the item was last stored. An event to come keeps its description until it is past; an old message brought in today stays whole for the whole period.
+- `retention.raw_days` per workspace, 30 to 3650, default 90. At least 30, because a source handing an item over again restores it (it counts as changed): Google Calendar lists 30 days back every week, so a shorter period would purge and restore the same events over and over.
+- A daily scheduler task per workspace (`connector-purge`, kind `connector.purge`) purges every connector that has items, also ones turned off, each under the connector's sync lock. The task exists only while the workspace has connectors: items of removed ones go when the workspace opens. Each purge that changed anything is audited (`connector.purged`, with the count). The kill switch holds it like any scheduled run.
+- `contentOf` in the item store now counts `raw`: items stored before this change are rewritten once, the next time their source hands them over.
+- Pastes: only the synced copy is purged. The paste connector's own copy stays until the owner removes the paste.
+- No new dependencies.
+
 ## Spec deviations
 - 2026-12-23: What connectors bring in is stored as JSON under `.deskos/synced/`, not as vault notes marked raw (SPEC 4.6). Thousands of messages would bury the owner's own notes in Obsidian and in search, and disconnecting has to delete them all. Features that keep something of an item write a note for it. See "Sync engine (M4-T07, part 1)".
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".

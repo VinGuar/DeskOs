@@ -114,6 +114,7 @@ describe("DriveConnector", () => {
     expect(items[2]).toEqual({
       source_id: "document:a",
       kind: "docs.document",
+      raw: ["text"],
       occurred_at: "2026-12-01T10:00:00.000Z",
       data: {
         id: "a",
@@ -129,6 +130,7 @@ describe("DriveConnector", () => {
     expect(items[1]).toEqual({
       source_id: "document:b",
       kind: "docs.document",
+      raw: ["text"],
       data: {
         id: "b",
         type: "document",

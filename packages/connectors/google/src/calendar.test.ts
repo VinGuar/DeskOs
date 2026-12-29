@@ -81,6 +81,7 @@ describe("GoogleCalendarConnector", () => {
     expect(items[0]).toEqual({
       source_id: `event:${fingerprint(ME)}:a`,
       kind: "calendar.event",
+      raw: ["description"],
       occurred_at: start,
       data: {
         id: "a",

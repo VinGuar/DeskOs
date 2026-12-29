@@ -62,6 +62,7 @@ describe("readMail", () => {
     expect(item).toEqual({
       source_id: expect.stringMatching(/^message:[\w-]{43}$/),
       kind: "email.message",
+      raw: ["snippet", "text"],
       occurred_at: "2026-12-23T08:52:00.000Z",
       data: {
         id: (item as RawItem).source_id.slice("message:".length),

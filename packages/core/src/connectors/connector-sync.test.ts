@@ -535,3 +535,58 @@ describe("complete listings", () => {
     expect(page("a:", "a:")).toBe(false);
   });
 });
+
+describe("purging what somebody wrote", () => {
+  const DAY = 86_400_000;
+  async function stored() {
+    const s = await setup({}, 0);
+    const at = (days: number) => new Date(s.clock.now() + days * DAY).toISOString();
+    const item = (id: string, occurred?: number, raw = ["text"]): RawItem => ({
+      source_id: id,
+      kind: "email.message",
+      ...(occurred === undefined ? {} : { occurred_at: at(occurred) }),
+      data: { id, subject: `about ${id}`, text: `body of ${id}` },
+      raw,
+    });
+    const data = async (id: string) => (await s.items.get("mail", id))?.data;
+    return { ...s, item, data };
+  }
+
+  it("deletes the raw keys of old items and keeps the rest", async () => {
+    const s = await stored();
+    s.mail.items.push(
+      s.item("old", -100),
+      s.item("soon", 50),
+      s.item("no-time"),
+      s.item("nothing-raw", -100, []),
+    );
+    await s.sync.sync("mail");
+    s.clock.advance(40 * DAY);
+    expect(await s.sync.purge("mail", 90 * DAY)).toBe(0);
+    s.clock.advance(60 * DAY);
+    expect(await s.sync.purge("mail", 90 * DAY)).toBe(2);
+    expect(await s.data("old")).toEqual({ id: "old", subject: "about old" });
+    expect(await s.data("no-time")).toEqual({ id: "no-time", subject: "about no-time" });
+    // An event 50 days on was 50 days ago: not yet.
+    expect(await s.data("soon")).toMatchObject({ text: "body of soon" });
+    expect(await s.data("nothing-raw")).toMatchObject({ text: "body of nothing-raw" });
+    expect((await s.items.get("mail", "old"))?.purged_at).toBe(
+      new Date(s.clock.now()).toISOString(),
+    );
+    expect(await s.sync.purge("mail", 90 * DAY)).toBe(0);
+  });
+
+  it("an old item stored today stays whole for the period, and comes back whole when handed over", async () => {
+    const s = await stored();
+    s.mail.items.push(s.item("imported", -400));
+    await s.sync.sync("mail");
+    expect(await s.sync.purge("mail", 90 * DAY)).toBe(0);
+    s.clock.advance(91 * DAY);
+    expect(await s.sync.purge("mail", 90 * DAY)).toBe(1);
+    // The source hands it over again, say after its cursor was lost.
+    s.mail.items.push(s.item("imported", -400));
+    await s.sync.sync("mail");
+    expect(await s.data("imported")).toMatchObject({ text: "body of imported" });
+    expect((await s.items.get("mail", "imported"))?.purged_at).toBeUndefined();
+  });
+});

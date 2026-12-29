@@ -38,6 +38,12 @@ export const rawItemSchema = z.object({
   kind: z.string().regex(DOTTED),
   occurred_at: isoInstant.optional(),
   data: z.unknown(),
+  /**
+   * Keys of `data` that hold what somebody wrote: a body, a text, a
+   * description. They are deleted once the retention period is over (SPEC
+   * 9.8); the rest of `data` stays.
+   */
+  raw: z.array(z.string().min(1).max(100)).max(50).optional(),
 });
 export type RawItem = z.output<typeof rawItemSchema>;
 

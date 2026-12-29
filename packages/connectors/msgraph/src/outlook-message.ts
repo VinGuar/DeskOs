@@ -34,6 +34,8 @@ export function toItem(
     // Core takes years of four digits only.
     ...(at > 0 && at < 253_402_300_800_000 ? { occurred_at: new Date(at).toISOString() } : {}),
     data: readMessage(message, attachments, places),
+    // What somebody wrote, deleted after the retention period (SPEC 9.8).
+    raw: ["snippet", "text"],
   };
 }
 
