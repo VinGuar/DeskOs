@@ -1,7 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import type { PasteConnector, PasteInput, PasteSummary } from "@deskos/connector-paste";
+import {
+  holdsPastes,
+  type PasteConnector,
+  type PasteInput,
+  type PasteSummary,
+} from "@deskos/connector-paste";
 import {
   type AgentRunner,
   AiDisabledError,
@@ -15,6 +20,7 @@ import {
   ClaudeCodeChatModel,
   ClaudeCodeRunner,
   type Clock,
+  CONNECTOR_ID_PATTERN,
   ConnectorHost,
   type ConnectorInfo,
   ConnectorSync,
@@ -188,6 +194,7 @@ export interface SyncStatus {
 
 /** The one human who decides approvals on a local install. */
 export const OWNER: AuditActor = Object.freeze({ type: "user", id: "owner" });
+const SYSTEM: AuditActor = Object.freeze({ type: "system", id: "workspace" });
 
 export interface WorkspaceRuntimeOptions {
   config: WorkspaceConfigInput;
@@ -595,6 +602,8 @@ export class WorkspaceRuntime {
         onError(err);
       }
     }
+    // Before any sync: what a removed connector brought in must not stay behind.
+    await runtime.#forgetGone();
     await unsent.start();
     // Reply drafts still in the inbox from before a restart are sent once approved.
     proposals.start();
@@ -856,12 +865,58 @@ export class WorkspaceRuntime {
     });
   }
 
+  /**
+   * Forgets the connectors no longer in the config: their items, sync state, and
+   * folder. A folder with pastes stays, so adding the connector again brings them back.
+   * A connector whose entry is broken is still in the config and keeps what it has.
+   */
+  async #forgetGone(): Promise<void> {
+    const configured = new Set(this.config.connectors.map((c) => c.id));
+    const gone = new Set(await this.sync.known());
+    for (const id of await connectorFolders(this.config.path)) {
+      if (!(await holdsPastes(connectorDir(this.config.path, id)))) gone.add(id);
+    }
+    for (const id of [...gone].sort()) {
+      if (configured.has(id)) continue;
+      try {
+        await this.sync.forget(id, async () => {
+          const dir = connectorDir(this.config.path, id);
+          if (await holdsPastes(dir)) return;
+          await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        });
+        await this.audit.record({
+          actor: SYSTEM,
+          action: "connector.forgotten",
+          outcome: "ok",
+          target: id,
+        });
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
+  }
+
   #scheduleReevaluate(): void {
     // A health check that outlived its sign-in can still end after the packs are gone.
     if (this.#closing) return;
     this.#reevaluating = this.#reevaluating
       .then(() => this.packs.reevaluate())
       .catch((err: unknown) => this.#onError(err));
+  }
+}
+
+/** Connector ids that have a folder in the workspace, also ones no longer configured. */
+async function connectorFolders(workspacePath: string): Promise<string[]> {
+  try {
+    const entries = await readdir(path.join(workspacePath, ".deskos", "connectors"), {
+      withFileTypes: true,
+    });
+    return entries
+      .filter((e) => e.isDirectory() && CONNECTOR_ID_PATTERN.test(e.name))
+      .map((e) => e.name);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
   }
 }
 

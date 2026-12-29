@@ -3,7 +3,7 @@ import path from "node:path";
 import { fetchPageSchema } from "@deskos/core";
 import { FakeClock, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
-import { PasteConnector } from "./connector.ts";
+import { holdsPastes, PasteConnector } from "./connector.ts";
 import type { PasteKind } from "./item.ts";
 
 const cleanups: (() => void)[] = [];
@@ -24,6 +24,19 @@ function setup(kind: PasteKind = "chat") {
 }
 const texts = (page: { items: { data?: unknown }[] }) =>
   page.items.map(({ data }) => (data as { text?: string; status?: string }).text ?? "deleted");
+
+describe("holdsPastes", () => {
+  it("is true only for a folder something was pasted into", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const dir = path.join(t.dir, "notes");
+    expect(await holdsPastes(dir)).toBe(false);
+    const connector = new PasteConnector({ id: "notes", kind: "email", stateDir: dir });
+    expect(await holdsPastes(dir)).toBe(false);
+    await connector.add({ text: "hello" });
+    expect(await holdsPastes(dir)).toBe(true);
+  });
+});
 
 describe("PasteConnector", () => {
   it("hands each paste over once, in order, also after a restart", async () => {

@@ -248,6 +248,56 @@ describe("the kill switch", () => {
   });
 });
 
+describe("connectors gone from the config", () => {
+  it("deletes what they brought in when the workspace opens, and keeps pastes", async () => {
+    const { folder, open } = setup();
+    const notes = { id: "notes", kind: "email", provider: "paste" };
+    const first = await open([mail, notes]);
+    await first.w.scheduler.idle();
+    await first.w.addPaste("notes", { text: "typed by the owner" }, OWNER);
+    await first.w.scheduler.idle();
+    expect(await first.stored("notes")).toBe(1);
+    const memory = path.join(folder, ".deskos", "connectors", "mail");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(path.join(memory, "seen.json"), "{}");
+    // Only a folder: from a connector that was never synced.
+    mkdirSync(path.join(folder, ".deskos", "connectors", "old"), { recursive: true });
+    await first.close();
+    const again = await open([]);
+    expect(await again.stored("mail")).toBe(0);
+    expect(await again.w.sync.state("mail")).toBeUndefined();
+    expect(existsSync(memory)).toBe(false);
+    expect(existsSync(path.join(folder, ".deskos", "connectors", "old"))).toBe(false);
+    // What the owner typed in cannot be read again from anywhere.
+    expect(await again.stored("notes")).toBe(0);
+    expect(existsSync(path.join(folder, ".deskos", "connectors", "notes"))).toBe(true);
+    const forgotten = async (w: typeof again.w) =>
+      (await w.audit.read()).entries
+        .filter((e) => e.action === "connector.forgotten")
+        .map((e) => e.target)
+        .sort();
+    expect(await forgotten(again.w)).toEqual(["mail", "notes", "old"]);
+    await again.close();
+    // Nothing is left to forget, so opening again records nothing new.
+    const third = await open([]);
+    expect(await forgotten(third.w)).toEqual(["mail", "notes", "old"]);
+    await third.close();
+    const back = await open([mail, notes]);
+    await back.w.scheduler.idle();
+    expect(await back.stored()).toBe(3);
+    expect(await back.stored("notes")).toBe(1);
+  });
+
+  it("keeps what a connector with a broken entry brought in", async () => {
+    const { open } = setup();
+    const first = await open();
+    await first.w.scheduler.idle();
+    await first.close();
+    const again = await open([{ ...mail, provider: "no-such-provider" }]);
+    expect(await again.stored()).toBe(3);
+  });
+});
+
 describe("connecting and disconnecting", () => {
   it("a new token does not sit out the wait after a refusal", async () => {
     const { source, open, reads } = setup();

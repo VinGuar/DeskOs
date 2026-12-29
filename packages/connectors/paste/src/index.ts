@@ -1,4 +1,9 @@
-export { PasteConnector, type PasteConnectorOptions, type PasteSummary } from "./connector.ts";
+export {
+  holdsPastes,
+  PasteConnector,
+  type PasteConnectorOptions,
+  type PasteSummary,
+} from "./connector.ts";
 export {
   type ChatMessage,
   PasteError,

@@ -1,10 +1,10 @@
-# Progress (last updated: 2026-12-23 by the overnight loop, pass 43)
+# Progress (last updated: 2026-12-29, M4-T07 part 4b)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
-- Test summary: vitest 2486 tests pass and 37 are skipped locally on Windows (overnight pass 43; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, pass 43). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
+- Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
 - Connecting and disconnecting GitHub, Slack, and calendar addresses in the Connectors view (M4-T07 part 3b-1): `packages/ui-core/src/shell/connectors.test.tsx`, `apps/web/e2e/connectors.spec.ts`, on a scripted GitHub. Not tried with a real token.
@@ -96,7 +96,7 @@
 - Fake claude event shapes were verified against the CLI docs in M2-T02, not against a real run yet: medium until the owner runs the real-CLI checks in TESTING.md.
 - Orphaned agents: when the daemon is killed, its agent process keeps running until it next writes to its closed stdout or finishes; on resume a second agent could briefly share the sandbox. Not killed by stored pid (pid reuse). Medium. Fix idea: a lock file in the sandbox the agent holds, or a process group / job object per agent (adapter code).
 - Approval held across the kill switch lives in memory only; a restart while paused drops it and the job goes to review: low.
-- Local Node 24 on Windows: a vitest worker running `apps/daemon/src/daemon.test.ts` exited with 0xC0000409 twice under full parallel load (about 2 of 15 full runs, never alone, never on CI Node 22, no assertion text). Low; watch. If it shows on CI, try `pool: "threads"` or isolate that file.
+- Local Node 24.15.0 on Windows: vitest workers exit with 0xC0000409 now and then. Cause found in the review: libuv 1.51.0 reads an uninitialized struct (nodejs/node#62991), fixed in Node 24.16.0. CI runs Node 22. Fix: the owner upgrades Node here (`winget upgrade OpenJS.NodeJS.24`). Low.
 - Post-run tests run the code the agent wrote with no OS-level isolation (network open, any file the user can reach). Env is reduced (no Claude credentials, no DeskOS variables) and the command is owner-only, but a hostile change could still act during `pnpm test`: medium. Fix with the per-agent process group / job object work in the adapters, plus network off where the OS allows. RUNBOOK warns the owner.
 - No "run tests again" button on review: tests rerun only with the next agent run: low.
 - Two Claude sessions worked in this folder at once on 2026-12-22: one committed (`1f3844f`, a docs commit) with the other's half-done M2-T05 files staged. Run one builder session per working tree, or give each its own worktree: medium (process, not code).
@@ -126,9 +126,11 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M4-T07 part 4 (HANDOFF.md).
-2. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
-3. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
+1. M4-T07 part 4 (HANDOFF.md), redone with the review's notes on the reverted part 3c (DECISIONS.md "Review of the overnight loop's work").
+2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
+3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
+4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
+5. Owner: try Windows modes by hand (TESTING.md D2 to D10, the parts not run), `pnpm eval` on the real model.
 
 ## Open questions for the owner
 - Repo is public; Section 12 default was private. Keep public? (default: keep, owner created it)
@@ -136,6 +138,18 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-29 session (owner-started)
+- Did: M4-T07 part 4b: connectors gone from the config are forgotten when the workspace opens; paste folders stay. MCP orphan test no longer asks a server whose input Node closed (`8b7e979`).
+- Verified by: `pnpm check` 2513 passed (38 skipped). CI on the push (HANDOFF.md).
+- Left off at: M4-T07 part 4a (sweeping).
+- Decisions: DECISIONS.md "Connectors gone from the config". No new dependencies.
+
+### 2026-12-23 review session (owner-started, not the loop)
+- Did: reviewed the loop's 100 commits (3bc4d92 to 0daa48f) by area with subagents and the official API docs; fixed what was verified wrong, a test first where possible, in 21 commits, `095c7c9` to `78991fc` (list in HANDOFF.md "Review"). Reverted the loop's unfinished part 3c (kept as a patch outside the repository). Found the cause of the local 0xC0000409 crash (Node 24.15.0).
+- Verified by: `pnpm check` 2509 passed (38 skipped) and `pnpm test:e2e` 30 passed on the last code change; CI on each push (HANDOFF.md has the latest run).
+- Left off at: M4-T07 part 4.
+- Decisions: DECISIONS.md "Review of the overnight loop's work (3bc4d92 to 0daa48f)". No new dependencies.
 
 ### 2026-12-23 overnight loop, pass 43
 - Did: M4-T07 part 3b-2 (`f291dc0`, `2589116`): browser sign-in and server values in the Connectors view; `has_client_secret` and `values` in `GET connectors`; RUNBOOK steps now start in the view.

@@ -4,7 +4,7 @@ import { type Clock, systemClock } from "../clock.ts";
 import { operationalShape } from "../entities/jobs.ts";
 import { CorruptRecordError, JsonStore } from "../storage/json-store.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
-import { ConnectorFailure, type FetchPage } from "./connector.ts";
+import { CONNECTOR_ID_PATTERN, ConnectorFailure, type FetchPage } from "./connector.ts";
 import { ConnectorError, type ConnectorHost } from "./connector-host.ts";
 import type { SyncedItemStore } from "./synced-items.ts";
 
@@ -139,6 +139,15 @@ export class ConnectorSync {
   /** Undefined: never synced. */
   state(id: string): Promise<SyncState | undefined> {
     return this.#load(id);
+  }
+
+  /** Connectors with a sync state or items here, also ones no longer configured. */
+  async known(): Promise<string[]> {
+    const ids = new Set(await this.#items.connectorIds());
+    for (const id of await this.#store.ids()) {
+      if (CONNECTOR_ID_PATTERN.test(id)) ids.add(id);
+    }
+    return [...ids].sort();
   }
 
   /**

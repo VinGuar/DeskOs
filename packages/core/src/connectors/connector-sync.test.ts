@@ -265,6 +265,17 @@ describe("ConnectorSync", () => {
     expect(await running).toMatchObject({ outcome: "ok", added: 5 });
   });
 
+  it("names every connector it holds something of, also one no longer added", async () => {
+    const s = await setup();
+    expect(await s.sync.known()).toEqual([]);
+    await s.sync.sync("mail");
+    await s.host.remove("mail");
+    writeFileSync(path.join(s.internalDir, "synced", "not a connector"), "");
+    expect(await s.sync.known()).toEqual(["mail"]);
+    await s.sync.forget("mail");
+    expect(await s.sync.known()).toEqual([]);
+  });
+
   it("asks nothing of a connector that may not read, and rejects an unknown one", async () => {
     const s = await setup();
     await s.host.configure("mail", { enabled: false });

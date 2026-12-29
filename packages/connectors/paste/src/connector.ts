@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   type Clock,
@@ -15,6 +16,21 @@ import {
 } from "@deskos/core";
 import { z } from "zod";
 import { ITEM_KINDS, type PasteInput, type PasteKind, readPaste } from "./item.ts";
+
+const PASTES = "pastes-";
+
+/**
+ * Whether a folder holds what was pasted. Only DeskOS has that, so nothing that
+ * forgets a connector may delete such a folder.
+ */
+export async function holdsPastes(stateDir: string): Promise<boolean> {
+  try {
+    return (await readdir(stateDir)).some((name) => name.startsWith(PASTES));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+}
 
 /** Per call: an item can hold 20,000 characters. */
 const MAX_ITEMS = 100;
@@ -86,7 +102,7 @@ export class PasteConnector implements Connector {
   constructor(opts: PasteConnectorOptions) {
     this.id = opts.id;
     this.kind = opts.kind;
-    this.#records = new JsonStore(path.join(opts.stateDir, `pastes-${opts.kind}`), recordSchema);
+    this.#records = new JsonStore(path.join(opts.stateDir, `${PASTES}${opts.kind}`), recordSchema);
     this.#clock = opts.clock ?? systemClock;
   }
 

@@ -577,7 +577,7 @@
 - Decision: the feed's address is a secret and is the connector's sealed `token`, so the token routes, the audit entries (`connector.token_set`), and `connect` work as they are. The schema is strict: an address in the config, under any field name, is refused with a message that names the field, never the value.
 - `GET connectors` answers `auth` as `token`, `address` (stored like a token, only the wording differs), `sign_in`, or `none` (a file). The token and sign-in routes answer 409 `wrong_auth` for a connector that does not connect that way.
 - New route `POST connectors/:id/check` asks any connector how it is, except one the config turns off. `connect` uses it for `none`, which had no other way to see a status.
-- `ConnectorContext.stateDir` is `<workspace>/.deskos/connectors/<id>`: inside the workspace, so two workspaces with the same connector id share nothing. `connect --remove` keeps it (it holds ids and fingerprints, no event text), so connecting again only brings what changed.
+- `ConnectorContext.stateDir` is `<workspace>/.deskos/connectors/<id>`: inside the workspace, so two workspaces with the same connector id share nothing. `connect --remove` kept it at first (it holds ids and fingerprints, no event text). Superseded by M4-T07 part 2: a disconnect forgets the connector, and that deletes this folder too.
 - `builtInConnectors` takes `resolve` beside `fetch`: tests of feeds must pass both, or they look up real names.
 
 ## 2026-12-23: Reading Gmail (M4-T02, part 3a)
@@ -949,6 +949,37 @@
 ## 2026-12-23: Worktrees of one repository, one at a time
 - CI run 51359929065 (ubuntu, on a docs commit) failed in `jobs.test.ts`: one of three jobs started together ended as failed. Cause, reproduced with plain git (1 of 195 rounds of three): `git worktree add` fails with "failed to read .git/worktrees/<name>/commondir" when another one is half made. A bug the owner could have hit, not a flaky test.
 - `WorktreeSandboxProvider` now adds, lists, removes, and prunes worktrees one at a time per repository, over all workspaces. Agents still run in parallel; on a very large repository the checkouts wait for each other. Alternative: retry on that message; rejected, git's words can change.
+
+## 2026-12-23: Review of the overnight loop's work (3bc4d92 to 0daa48f)
+- A full review of about 100 unreviewed commits, split by area: connectors, sign-in, the sync engine, routes and UI, approvals and sending, CI and tests. Real API shapes were checked against current official docs. Only verified faults were fixed, each with a test that failed first where one could be written.
+- Behavior that changed:
+  - Sign-out revokes at Google when no other connector of the same Cloud project holds a sign-in, counted over every workspace. Before, a connector that was configured but never signed in counted as holding one, so nothing was revoked. A stored sign-in with fewer scopes than now needed is still revoked on sign-out.
+  - Acts refuse every invisible character: controls other than tab and line breaks, format characters (a zero-width joiner only between emoji), line and paragraph separators, lone surrogates, variation selectors not after an emoji or keycap base, tag characters. Before, only bidirectional overrides.
+  - Sandbox git runs with `GIT_DIR` and `GIT_WORK_TREE` pinned to the worktree's own admin folder, with `core.fsmonitor=false` and submodules ignored. An agent could rewrite the worktree's `.git` file or add a nested repository whose hooks DeskOS then ran.
+  - Sync stops for this round when a connector says "more" but hands back the cursor it was given (it would ask the same page 50 times in a row, round after round).
+  - Gmail, Outlook mail, and Google Calendar skip an item that fails with a server error 3 times in a row (Gmail and Outlook list it as unreadable). Before, one broken message stopped the whole mailbox for good.
+  - Drive's cursor keeps `handed`: short fingerprints (id, trashed, modifiedTime) of what was handed over on the current page, at most 200, instead of a count. A page whose order changed between two calls lost edits. The old `done` count is read once and never written.
+  - Slack's cursor keeps `owed` (at most 50 conversations): what a conversation passed over for a round still owes now survives a restart.
+  - GitHub workflow runs: a run started again (updated since the last look, created before it) is read again.
+  - Folder documents and mail files open with `O_NOFOLLOW` where the OS has it, then check that the real path is still inside the folder and that the open file is the one checked (`openInFolder` in core's `folder-listing.ts`). A link or junction swapped in after the listing could read any file.
+  - Calendar files: one series that needs more than 200,000 steps counts as its first time only (and as doubtful), instead of refusing the whole file.
+  - Redaction runs in linear time. A 70,000 character word took 18 s, so a long log line could stall a sync or a job.
+  - `PUT connectors/:id/env` with no values is refused. It stored an empty secret and the connector looked set up.
+  - A reply approved while DeskOS stops is listed as not sent, instead of lost without a trace.
+  - Forgetting a connector marks its state `clearing` before it deletes anything, so a delete that fails or is cut off is finished by the next sync, and runs the connector folder's delete inside the sync's lock.
+  - MCP: structured tool answers are not indented (deep nesting multiplied their size). On macOS and Linux a server's process group is killed also when its launcher ended first and left it running.
+- Not changed, and why: Google's revoke is assumed project-wide, from Google's docs, never tried with two connectors on a real account. Outlook replies go out with `sendMail` and an `In-Reply-To` header; whether Outlook joins them to the conversation needs a real mailbox. MCP tools listed in the config run without ApprovalGate (the M4-T05 decision above): fine for read tools, but a listed tool that writes would break the rule that every act goes through the gate. That needs the owner's decision.
+- The loop's unfinished start on M4-T07 part 3c (sweeping) was reverted, not committed. Its diff is kept outside the repository (`C:\Users\bosto\deskos-overnight\part-3c-sweep-unfinished.patch`). Faults the review found in it, for whoever redoes it: a change on a page without a listing dropped the mark; nested id prefixes lost items; a prefix match needs a separator; an empty `scopes` list wiped everything; the time window must stay fixed per mark; a field of one vendor (`timeOf`) was read in core; every unchanged item was rewritten on each listing (one sidecar set of seen ids is cheaper).
+- The Windows test-worker crash (0xC0000409) is libuv 1.51.0 in Node 24.15.0, this machine's Node: `uv__is_fast_loopback_fail_supported` reads an uninitialized `OSVERSIONINFOW` (nodejs/node#62991, fixed in Node 24.16.0). CI runs Node 22, which never had it. Fix: upgrade Node on this machine.
+- No new dependencies.
+
+## 2026-12-29: Connectors gone from the config (M4-T07 part 4b)
+- When a workspace opens, every connector id that has a sync state, stored items, or a folder under `.deskos/connectors/` but no entry in the config is forgotten: items, sync state, and folder go, with the same `ConnectorSync.forget` a disconnect uses. Each one is audited as `connector.forgotten` by `system:workspace`.
+- On open, not on a config change: the daemon reads the config only when it opens a workspace, and opening is before any sync, so nothing of a removed connector is ever read again.
+- A folder that holds pastes (`holdsPastes` in `@deskos/connector-paste`: a `pastes-*` entry) is kept. Only DeskOS has what was pasted, so taking an entry out of the config by mistake must not lose it. Its items go; adding the entry back brings them back. A paste folder with nothing else left is not forgotten again, so it is not audited on every open.
+- A connector whose entry is broken (unknown provider, bad field) is still in the config and keeps what it has: fixing a typo must not read everything again.
+- Only ids that match `CONNECTOR_ID_PATTERN` are touched; other names in those folders are left alone.
+- No new dependencies.
 
 ## Spec deviations
 - 2026-12-23: What connectors bring in is stored as JSON under `.deskos/synced/`, not as vault notes marked raw (SPEC 4.6). Thousands of messages would bury the owner's own notes in Obsidian and in search, and disconnecting has to delete them all. Features that keep something of an item write a note for it. See "Sync engine (M4-T07, part 1)".

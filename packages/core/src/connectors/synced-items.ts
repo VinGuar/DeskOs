@@ -64,6 +64,21 @@ export class SyncedItemStore {
     this.#onError = opts.onError ?? (() => {});
   }
 
+  /** Connectors that have items here, also ones no longer configured. */
+  async connectorIds(): Promise<string[]> {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fsp.readdir(this.#root, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
+    }
+    return entries
+      .filter((e) => e.isDirectory() && CONNECTOR_ID_PATTERN.test(e.name))
+      .map((e) => e.name)
+      .sort();
+  }
+
   /** Rejects when anything could not be stored. Storing it all again is then safe. */
   async store(connectorId: string, items: readonly RawItem[]): Promise<StoredCounts> {
     const store = this.#store(connectorId);
