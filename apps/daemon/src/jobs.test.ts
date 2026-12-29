@@ -100,8 +100,10 @@ async function start(dir: string, runner: AgentRunner, catalog = new PackCatalog
       if (latest.get(id) === state) return;
       await new Promise((r) => setTimeout(r, 10));
     }
+    // What the job itself says went wrong, for a failure seen only on CI.
+    const job = await w.jobQueue.get(id).catch(() => undefined);
     throw new Error(
-      `job ${id} never reached ${state}; last ${latest.get(id)}; ${errors.join("; ")}`,
+      `job ${id} never reached ${state}; last ${latest.get(id)}: ${job?.error ?? "no error"}; ${errors.join("; ")}`,
     );
   };
   return { daemon, w, errors, waitFor, stop, space };
