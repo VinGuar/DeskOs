@@ -112,6 +112,7 @@ export class GitHubConnector implements Connector {
     const count = { requests: 0 };
     let walk = resumed;
     let at = index;
+    let refused: GitHubFailure | undefined;
     while (at < this.#stops.length) {
       const stop = this.#stops[at] as Stop;
       try {
@@ -128,6 +129,7 @@ export class GitHubConnector implements Connector {
         }
         // Its mark stays, so nothing is lost if it becomes readable again.
         this.#unreadable.set(stop, err.message);
+        refused = err;
         walk = undefined;
       }
       if (walk === undefined) at++;
@@ -140,6 +142,9 @@ export class GitHubConnector implements Connector {
         break;
       }
     }
+    // Nothing at all can be read: a token for other repositories, or an answer that is not
+    // GitHub's API, such as a network's sign-in page. That is a failure, not an empty success.
+    if (refused && this.#unreadable.size >= this.#stops.length) throw refused;
     const next = this.#stops[at];
     if (next) {
       cursor.at = { repo: next.key, resource: next.resource, ...(walk ? { walk } : {}) };

@@ -63,7 +63,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 - [x] M4-T05 (CI run 51335472526) MCP bridge connector: local servers, resources and owner-listed tools as documents, config and `connect`. Not tried with a third-party server.
 - [x] M4-T06 (CI run 51366692560) Draft support per connector. Send/act implemented but disabled by default and gated. GitHub comments and pull requests, Slack messages and thread replies, Gmail and Outlook replies.
 - [ ] M4-T07 Sync engine: cursors, pagination, backoff, rate limits, token refresh, revocation, health panel. Parts 1, 2, and 3 done: the engine, the store for items, the daemon syncing on a schedule, and the Connectors view with connecting there. Part 4: connectors gone from the config forgotten, sweeping (Google Calendar, Gmail), purging. All parts done; waits for CI.
-- [ ] M4-T08 Contract tests with recorded, scrubbed fixtures for every connector, plus failure modes.
+- [ ] M4-T08 Contract tests with recorded, scrubbed fixtures for every connector, plus failure modes. Part 1 done: one contract suite every connector answers, with failure modes, on its scripted service. Left: fixtures from documented answers (part 2), recording real ones (part 3).
 - [ ] M4-T09 Ask (F13) context sources for each connector, with citations; re-run F13 isolation, AI-off, injection tests.
 Exit: connectors sync into a workspace, health visible, no writes possible without approval.
 

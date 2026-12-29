@@ -239,13 +239,25 @@ describe("GitHubConnector failures", () => {
     expect(await connector.health(signal)).toEqual({ status: "ok" });
   });
 
-  it("is in error when nothing can be read", async () => {
+  it("fails the read when nothing can be read, and reads again once something can", async () => {
     const { hub, connector, round } = setup();
+    hub.issues = [{ id: 3, updated: NOW - HOUR }];
     for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments"]) {
       hub.refuse.set(end, status(404));
     }
-    expect((await round(null)).items).toEqual([]);
+    // A sync that reads nothing at all is a failure, not an empty success.
+    await expect(round(null)).rejects.toMatchObject({ status: "error", httpStatus: 404 });
     expect(await connector.health(signal)).toMatchObject({ status: "error" });
+    hub.refuse.delete("/issues");
+    expect((await round(null)).ids).toEqual(["issue:3"]);
+  });
+
+  it("fails the read when GitHub answers with something that is not its API", async () => {
+    const { hub, round } = setup();
+    for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments"]) {
+      hub.refuse.set(end, () => new Response("<html>Sign in to the network</html>"));
+    }
+    await expect(round(null)).rejects.toMatchObject({ status: "error", httpStatus: 200 });
   });
 
   it.each([
