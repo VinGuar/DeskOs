@@ -981,6 +981,21 @@
 - Only ids that match `CONNECTOR_ID_PATTERN` are touched; other names in those folders are left alone.
 - No new dependencies.
 
+## 2026-12-29: Sweeping what a source no longer has (M4-T07 part 4a)
+- Contract: a page may carry `listings`, each `{ prefix, mark, first, last, from?, to? }`: the page is part of a complete listing of what the source has under `prefix`. At the page with `last`, items under the prefix that no page of the same `mark` named are deleted. A page of changes carries none.
+- Redone from scratch, not from the reverted part 3c, after the review's notes on it:
+  - What a listing named is kept in a sidecar, `.deskos/listings/<connector>.json`: per prefix the mark, the window, and a 20-character hash of each item's `source_id`. Items are not rewritten, so a change on a page of changes between two pages of a listing loses nothing.
+  - No `scopes`. A calendar no longer read is an empty listing of one page that the connector sends (`first` and `last`), so no empty list can wipe everything.
+  - A prefix must end in `:` or `/`, so `a:` never covers `ab:1`. Prefixes on one page must not begin one another. A sweep spares items under a longer prefix that has a listing of its own.
+  - The window is the first page's; later pages cannot move it. Items outside it stay, and so do items without `occurred_at` when the listing has a bound. Core reads only `occurred_at`, no field of a vendor.
+  - Nothing is swept for a listing whose `first` page was not seen (a cursor from before this change, a sidecar that cannot be read). An ended listing is remembered, so its last page read again after a cut deletes nothing more.
+- The sidecar is written after the sweep and before the cursor: a cut repeats the page, and the sweep with it, which deletes nothing new.
+- Google Calendar sends listings for its full listings (first, after 7 days, after a refused sync token), mark = when the listing began, window = its own less a day at either end (Google lists by overlap, `occurred_at` is the start). A calendar that leaves the cursor (unticked, hidden, removed, past the 10-calendar cap) gets the empty listing once.
+- Still kept: whole-day events (no `occurred_at`) that vanished while a sync token had lapsed, and events of a calendar unticked while the cursor was lost.
+- `FakeCalendar` now applies Google's window (by overlap) and can `drop` an event so no change names it. One test had an event 356 days ahead, outside the window, and was moved inside it.
+- Next connectors to send listings: Gmail and Outlook mail when their history or delta lapses and they list again, Outlook calendar, Drive.
+- No new dependencies.
+
 ## Spec deviations
 - 2026-12-23: What connectors bring in is stored as JSON under `.deskos/synced/`, not as vault notes marked raw (SPEC 4.6). Thousands of messages would bury the owner's own notes in Obsidian and in search, and disconnecting has to delete them all. Features that keep something of an item write a note for it. See "Sync engine (M4-T07, part 1)".
 - 2026-12-22: Linux: no `wmctrl` (SPEC 4.5: "xdg-open, wmctrl if present"); a python3 helper speaks EWMH and Xlib itself, which also gives global hotkeys. `xdg-open` is the fallback for folders and pages. On Wayland window control answers "not supported". See "Linux adapter (M3-T04)".

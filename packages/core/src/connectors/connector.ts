@@ -41,8 +41,50 @@ export const rawItemSchema = z.object({
 });
 export type RawItem = z.output<typeof rawItemSchema>;
 
+/**
+ * Where a listing's `source_id`s begin. It ends in a separator, so `a:` never
+ * covers `ab:1`.
+ */
+const listingPrefix = z.string().min(2).max(512).regex(/[:/]$/, "must end in : or /");
+
+/**
+ * Part of a complete listing of what the source has under `prefix`. The page
+ * with `last` ends it: what the pages of the same `mark` did not name is gone at
+ * the source and is deleted. Nothing is deleted for a listing whose `first`
+ * page was not seen. Prefixes of one connector must not begin one another.
+ */
+export const listingSchema = z.object({
+  prefix: listingPrefix,
+  /** The same on every page of one listing, another one for the next listing. */
+  mark: z.string().min(1).max(100),
+  first: z.boolean(),
+  last: z.boolean(),
+  /**
+   * The time it covers, by `occurred_at`, as the first page gives it. Items
+   * outside it stay, and so do items without a time when there is a bound.
+   * Leave room for what the source counts differently.
+   */
+  from: isoInstant.optional(),
+  to: isoInstant.optional(),
+});
+export type Listing = z.output<typeof listingSchema>;
+
+/** True when one prefix begins the other, the same one included. */
+export const prefixesOverlap = (a: string, b: string): boolean =>
+  a.startsWith(b) || b.startsWith(a);
+
 export const fetchPageSchema = z.object({
   items: z.array(rawItemSchema),
+  /** Complete listings this page is part of. Leave it out for a page of changes. */
+  listings: z
+    .array(listingSchema)
+    .max(100)
+    .refine(
+      (all) =>
+        all.every((a, i) => all.every((b, j) => j <= i || !prefixesOverlap(a.prefix, b.prefix))),
+      "listings of one page must not overlap",
+    )
+    .optional(),
   /** Opaque cursor to pass next time. null: start over next time. */
   next: z.string().max(4096).nullable(),
   /** More items are available right now. */

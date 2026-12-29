@@ -4,6 +4,7 @@ import {
   type Connector,
   type FetchPage,
   type HealthReport,
+  type Listing,
   type RawItem,
   systemClock,
 } from "@deskos/core";
@@ -117,6 +118,16 @@ export class GoogleCalendarConnector implements Connector {
     );
     let walk = stops[first]?.key === old?.at?.cal ? old?.at : undefined;
     const items: RawItem[] = [];
+    const listings: Listing[] = [];
+    // A calendar no longer read (unticked, removed, left out) leaves nothing behind.
+    const keys = new Set(stops.map((s) => s.key));
+    const read = new Set([...Object.keys(old?.seen ?? {}), ...(old?.at ? [old.at.cal] : [])]);
+    const now = Math.floor(this.#clock.now() / 1000);
+    for (const key of [...read].sort()) {
+      if (!keys.has(key)) {
+        listings.push({ prefix: prefixOf(key), mark: `gone:${now}`, first: true, last: true });
+      }
+    }
     const started = this.#clock.now();
     let at = first;
     while (at < stops.length) {
@@ -124,6 +135,7 @@ export class GoogleCalendarConnector implements Connector {
       try {
         const result = await this.#readPage(stop, cursor, walk, signal);
         items.push(...result.items);
+        if (result.listing) listings.push(result.listing);
         walk = result.walk;
         this.#unreadable.delete(stop.key);
         this.#failures.delete(stop.key);
@@ -144,7 +156,12 @@ export class GoogleCalendarConnector implements Connector {
     }
     const next = stops[at];
     if (next) cursor.at = walk ?? { cal: next.key };
-    return { items, next: JSON.stringify(cursor), more: next !== undefined };
+    return {
+      items,
+      ...(listings.length > 0 ? { listings } : {}),
+      next: JSON.stringify(cursor),
+      more: next !== undefined,
+    };
   }
 
   /**
@@ -189,13 +206,16 @@ export class GoogleCalendarConnector implements Connector {
     return stops;
   }
 
-  /** One page of one calendar. `walk` in the result: there is more of it. */
+  /**
+   * One page of one calendar. `walk` in the result: there is more of it.
+   * `listing`: the page is part of a full listing.
+   */
   async #readPage(
     { key, calendar }: Stop,
     cursor: CalendarCursor,
     walk: At | undefined,
     signal: AbortSignal,
-  ): Promise<{ items: RawItem[]; walk: At | undefined }> {
+  ): Promise<{ items: RawItem[]; walk: At | undefined; listing?: Listing }> {
     const now = Math.floor(this.#clock.now() / 1000);
     const ask = (range: EventRange, page?: string) =>
       this.#client.get(endpoints.events(calendar.id, range, page), signal);
@@ -205,8 +225,10 @@ export class GoogleCalendarConnector implements Connector {
     let full = resumed === undefined ? null : (walk?.full ?? null);
     if (seen === undefined || (resumed === undefined && isDue(seen.s, now))) full ??= now;
     let got: EventPage;
+    let first = false;
     if (full !== null || seen === undefined) {
       got = await ask(windowOf(full ?? now), resumed);
+      first = resumed === undefined;
     } else {
       try {
         got = await ask({ syncToken: seen.t }, resumed);
@@ -215,17 +237,20 @@ export class GoogleCalendarConnector implements Connector {
         delete cursor.seen[key];
         full = now;
         got = await ask(windowOf(now));
+        first = true;
       }
     }
     const items = got.items.map((event) => toItem(key, calendar, event));
+    const last = got.nextPageToken === undefined;
+    const listing = full === null ? {} : { listing: listingOf(key, full, first, last) };
     if (got.nextPageToken !== undefined) {
       if (!isPageToken(got.nextPageToken)) throw unusable("page");
       const at = { cal: key, page: got.nextPageToken, ...(full === null ? {} : { full }) };
-      return { items, walk: at };
+      return { items, walk: at, ...listing };
     }
     if (got.nextSyncToken === undefined || !isSyncToken(got.nextSyncToken)) throw unusable("sync");
     cursor.seen[key] = { t: got.nextSyncToken, s: full ?? seen?.s ?? now };
-    return { items, walk: undefined };
+    return { items, walk: undefined, ...listing };
   }
 }
 
@@ -234,10 +259,29 @@ const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** Time for a full listing. One that began in the future was made with a wrong clock. */
 const isDue = (began: number, now: number): boolean => began > now || now - began >= RELIST;
 
-const windowOf = (began: number): EventRange => ({
+const windowOf = (began: number): { from: number; to: number } => ({
   from: (began - PAST) * 1000,
   to: (began + FUTURE) * 1000,
 });
+
+const prefixOf = (key: string): string => `event:${key}:`;
+
+/**
+ * A full listing names every event of the calendar in its window. Google goes by
+ * overlap and `occurred_at` is the start, so a day is left out at either end:
+ * an event that ends right where the window begins is not listed.
+ */
+function listingOf(key: string, began: number, first: boolean, last: boolean): Listing {
+  const { from, to } = windowOf(began);
+  return {
+    prefix: prefixOf(key),
+    mark: String(began),
+    first,
+    last,
+    from: new Date(from + DAY * 1000).toISOString(),
+    to: new Date(to - DAY * 1000).toISOString(),
+  };
+}
 
 /** Google no longer takes a sync token (410), or a page token that goes with it. */
 const isStale = (err: unknown): boolean =>
@@ -267,7 +311,7 @@ function toItem(key: string, calendar: GoogleCalendar, event: GoogleEvent): RawI
     name: calendar.summaryOverride ?? calendar.summary ?? calendar.id,
     primary: calendar.primary ?? false,
   };
-  const base = { source_id: `event:${key}:${id}`, kind: "calendar.event" };
+  const base = { source_id: `${prefixOf(key)}${id}`, kind: "calendar.event" };
   if (event.status === "cancelled") {
     // Google can still send what a deleted event said. Nothing needs it.
     return { ...base, data: { id: event.id, status: event.status, calendar: from } };

@@ -1,6 +1,8 @@
+import path from "node:path";
 import type { FetchPage, RawItem } from "@deskos/core";
-import { FakeClock } from "@deskos/testkit";
-import { describe, expect, it } from "vitest";
+import { AuditLog, ConnectorHost, ConnectorSync, SyncedItemStore } from "@deskos/core";
+import { FakeClock, makeTempDir } from "@deskos/testkit";
+import { afterEach, describe, expect, it } from "vitest";
 import { GoogleCalendarConnector } from "./calendar.ts";
 import { fingerprint, MAX_CALENDARS, MAX_PAGE_TOKEN, MAX_SYNC_TOKEN } from "./calendar-cursor.ts";
 import { GoogleClient } from "./client.ts";
@@ -64,7 +66,7 @@ describe("GoogleCalendarConnector", () => {
 
   it("hands over an event with its calendar and start, and only known fields", async () => {
     const { google, round } = setup();
-    const start = "2026-12-23T10:00:00-05:00";
+    const start = "2026-01-05T10:00:00-05:00";
     google.put(ME, {
       id: "a",
       summary: "Standup",
@@ -178,6 +180,46 @@ describe("GoogleCalendarConnector", () => {
       new Date(Math.floor(clock.now() / 1000) * 1000 + 180 * DAY).toISOString(),
     );
     expect((await round(again.next)).ids).toEqual([]);
+  });
+
+  it("names its full listings and their window, a day short at either end", async () => {
+    const { google, connector, clock } = setup();
+    google.pageSize = 2;
+    for (const id of ["a", "b", "c"]) google.put(ME, { id });
+    const began = Math.floor(clock.now() / 1000);
+    const one = await connector.fetchSince(null, signal());
+    const listing = {
+      prefix: `event:${fingerprint(ME)}:`,
+      mark: String(began),
+      from: new Date((began - 29 * 86_400) * 1000).toISOString(),
+      to: new Date((began + 179 * 86_400) * 1000).toISOString(),
+    };
+    expect(one.listings).toEqual([{ ...listing, first: true, last: false }]);
+    clock.advance(5000);
+    const two = await connector.fetchSince(one.next, signal());
+    expect(two.listings).toEqual([{ ...listing, first: false, last: true }]);
+    google.put(ME, { id: "d" });
+    const changes = await connector.fetchSince(two.next, signal());
+    expect(changes.items).toHaveLength(1);
+    expect(changes.listings).toBeUndefined();
+  });
+
+  it("an unticked calendar ends in an empty listing, once", async () => {
+    const { google, round, connector, addTeam, clock } = setup();
+    addTeam();
+    google.put(TEAM, { id: "t" });
+    const { next } = await round(null);
+    (google.calendars[1] as { selected: boolean }).selected = false;
+    const page = await connector.fetchSince(next, signal());
+    expect(page.listings).toEqual([
+      {
+        prefix: `event:${fingerprint(TEAM)}:`,
+        mark: `gone:${Math.floor(clock.now() / 1000)}`,
+        first: true,
+        last: true,
+      },
+    ]);
+    expect((await connector.fetchSince(page.next, signal())).listings).toBeUndefined();
   });
 
   it("starts a calendar over when Google drops its sync token, and leaves the others", async () => {
@@ -306,5 +348,58 @@ describe("GoogleCalendarConnector", () => {
       status: "degraded",
       message: "reads at most 10 calendars, 2 left out: untick some in Google Calendar",
     });
+  });
+});
+
+describe("Google Calendar through the sync engine", () => {
+  const cleanups: (() => void)[] = [];
+  afterEach(() => {
+    for (const c of cleanups.splice(0)) c();
+  });
+
+  async function synced() {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const internalDir = path.join(t.dir, ".deskos");
+    const { google, connector, clock, addTeam } = setup();
+    const audit = new AuditLog({ internalDir, workspaceId: "ws", clock });
+    const host = new ConnectorHost({ workspaceId: "ws", audit, clock });
+    await host.add(connector);
+    const items = new SyncedItemStore({ internalDir, workspaceId: "ws", clock });
+    const sync = new ConnectorSync({ internalDir, host, items, clock });
+    const ids = async () =>
+      (await items.list("gcal")).map((i) => (i.data as { id: string }).id).sort();
+    return { google, clock, addTeam, sync, ids };
+  }
+  const at = (ms: number) => ({ dateTime: new Date(ms).toISOString() });
+
+  it("deletes an event that vanished while the sync token had lapsed, not older ones", async () => {
+    const { google, clock, sync, ids } = await synced();
+    const now = clock.now();
+    google.put(ME, { id: "old", start: at(now - 20 * DAY) });
+    google.put(ME, { id: "b", start: at(now + 10 * DAY) });
+    google.put(ME, { id: "c", start: at(now + 20 * DAY) });
+    google.put(ME, { id: "whole-day", start: { date: "2026-01-09" } });
+    await sync.sync("gcal");
+    expect(await ids()).toEqual(["b", "c", "old", "whole-day"]);
+    clock.advance(15 * DAY);
+    google.drop(ME, "b");
+    google.drop(ME, "whole-day");
+    google.refuse.set(ME, (q) => (q.has("syncToken") ? gone() : undefined));
+    expect(await sync.sync("gcal")).toMatchObject({ outcome: "ok", removed: 1 });
+    // "old" is before the window now, and a whole-day event has no moment to place it.
+    expect(await ids()).toEqual(["c", "old", "whole-day"]);
+  });
+
+  it("deletes the events of a calendar that is no longer ticked", async () => {
+    const { google, addTeam, sync, ids } = await synced();
+    addTeam();
+    google.put(ME, { id: "a" });
+    google.put(TEAM, { id: "t" });
+    await sync.sync("gcal");
+    expect(await ids()).toEqual(["a", "t"]);
+    (google.calendars[1] as { selected: boolean }).selected = false;
+    expect(await sync.sync("gcal")).toMatchObject({ outcome: "ok", removed: 1 });
+    expect(await ids()).toEqual(["a"]);
   });
 });

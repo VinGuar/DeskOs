@@ -6,7 +6,7 @@ import { CorruptRecordError, JsonStore } from "../storage/json-store.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import { CONNECTOR_ID_PATTERN, ConnectorFailure, type FetchPage } from "./connector.ts";
 import { ConnectorError, type ConnectorHost } from "./connector-host.ts";
-import type { SyncedItemStore } from "./synced-items.ts";
+import { type SyncedItemStore, seenKey } from "./synced-items.ts";
 
 /** Pages read in one sync. What is left waits for the next one. */
 export const DEFAULT_MAX_PAGES = 50;
@@ -42,6 +42,25 @@ export const syncStateSchema = z.looseObject({
     .nullable(),
 });
 export type SyncState = z.output<typeof syncStateSchema>;
+
+/** A connector's complete listings, by prefix: those under way, and the last one that ended. */
+const listingsSchema = z.looseObject({
+  ...operationalShape,
+  listings: z.array(
+    z.object({
+      prefix: z.string().min(1),
+      mark: z.string().min(1),
+      from: isoInstant.optional(),
+      to: isoInstant.optional(),
+      /** Swept. Its pages, read again, delete nothing more. */
+      ended: z.boolean(),
+      /** `seenKey` of every item its pages named so far. */
+      seen: z.array(z.string()),
+    }),
+  ),
+});
+type Listings = z.output<typeof listingsSchema>;
+type ListingEntry = Listings["listings"][number];
 
 export type SyncOutcome =
   /** Everything the source had is stored. */
@@ -88,6 +107,7 @@ export class ConnectorSync {
   readonly #host: ConnectorHost;
   readonly #items: SyncedItemStore;
   readonly #store: JsonStore<typeof syncStateSchema>;
+  readonly #listings: JsonStore<typeof listingsSchema>;
   readonly #clock: Clock;
   readonly #maxPages: number;
   readonly #random: () => number;
@@ -105,6 +125,9 @@ export class ConnectorSync {
     this.#items = opts.items;
     this.#clock = opts.clock ?? systemClock;
     this.#store = new JsonStore(path.join(opts.internalDir, "sync"), syncStateSchema, {
+      clock: this.#clock,
+    });
+    this.#listings = new JsonStore(path.join(opts.internalDir, "listings"), listingsSchema, {
       clock: this.#clock,
     });
     this.#maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
@@ -164,6 +187,7 @@ export class ConnectorSync {
       const known = await this.#load(id);
       if (known !== undefined) await this.#save({ ...this.#fresh(id), clearing: true });
       await this.#items.clear(id);
+      await this.#listings.delete(id);
       await also?.();
       await this.#store.delete(id);
       this.#states.delete(id);
@@ -184,6 +208,7 @@ export class ConnectorSync {
     let state = (await this.#load(id)) ?? this.#fresh(id);
     if (state.clearing) {
       await this.#items.clear(id);
+      await this.#listings.delete(id);
       state = await this.#save(this.#fresh(id));
     }
     const retryAt = this.#waitsUntil(state, now);
@@ -203,6 +228,8 @@ export class ConnectorSync {
         total.added += counts.added;
         total.changed += counts.changed;
         total.removed += counts.removed;
+        // Before the cursor: a page read again after a cut sweeps what it would have.
+        total.removed += await this.#list(id, page);
         // Without a cursor the next page would be the first one again. With the same
         // one it would be this page again, as long as anything asks.
         const stuck = page.more && page.next !== null && page.next === state.cursor;
@@ -230,6 +257,80 @@ export class ConnectorSync {
       if (!(ConnectorFailure.is(err) || err instanceof ConnectorError)) this.#report(err);
       return { outcome: "failed", ...total, retryAt: failed.error?.retry_at ?? this.#now() };
     }
+  }
+
+  /**
+   * Notes what the page's listings named, and at a listing's last page deletes
+   * what it did not. Returns how many items went.
+   */
+  async #list(id: string, page: FetchPage): Promise<number> {
+    const listings = page.listings ?? [];
+    if (listings.length === 0) return 0;
+    const known = await this.#loadListings(id);
+    const entries = new Map((known?.listings ?? []).map((e) => [e.prefix, e]));
+    let removed = 0;
+    let changed = false;
+    for (const listing of listings) {
+      const { prefix, mark } = listing;
+      let entry: ListingEntry | undefined = entries.get(prefix);
+      if (entry?.mark === mark && entry.ended) continue;
+      if (entry?.mark !== mark) {
+        // Without its first page, what the listing named before is not known.
+        if (!listing.first) continue;
+        entry = {
+          prefix,
+          mark,
+          ...(listing.from === undefined ? {} : { from: listing.from }),
+          ...(listing.to === undefined ? {} : { to: listing.to }),
+          ended: false,
+          seen: [],
+        };
+      }
+      const seen = new Set(entry.seen);
+      for (const item of page.items) {
+        if (item.source_id.startsWith(prefix)) seen.add(seenKey(item.source_id));
+      }
+      if (listing.last) {
+        // Another listing's, under a longer prefix: that one decides about them.
+        const spare = [...entries.keys()].filter((p) => p !== prefix && p.startsWith(prefix));
+        removed += await this.#items.sweep(id, {
+          prefix,
+          seen,
+          spare,
+          from: entry.from,
+          to: entry.to,
+        });
+        entries.set(prefix, { ...entry, ended: true, seen: [] });
+      } else {
+        entries.set(prefix, { ...entry, seen: [...seen] });
+      }
+      changed = true;
+    }
+    if (changed) {
+      const now = this.#now();
+      await this.#listings.put(id, {
+        id,
+        workspace_id: this.#host.workspaceId,
+        created_at: known?.created_at ?? now,
+        updated_at: now,
+        source: id,
+        listings: [...entries.values()],
+      });
+    }
+    return removed;
+  }
+
+  /** Undefined when unreadable: listings under way then delete nothing. */
+  async #loadListings(id: string): Promise<Listings | undefined> {
+    try {
+      const known = await this.#listings.get(id);
+      if (known === undefined || known.workspace_id === this.#host.workspaceId) return known;
+      this.#report(new Error(`listings of ${id} belong to another workspace`));
+    } catch (err) {
+      if (!(err instanceof CorruptRecordError)) throw err;
+      this.#report(err);
+    }
+    return undefined;
   }
 
   #failed(state: SyncState, err: unknown): SyncState {

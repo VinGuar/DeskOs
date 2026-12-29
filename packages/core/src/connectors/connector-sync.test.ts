@@ -3,7 +3,7 @@ import path from "node:path";
 import { FakeClock, FakeConnector, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuditLog } from "../audit/audit-log.ts";
-import { ConnectorFailure, type FetchPage, type RawItem } from "./connector.ts";
+import { ConnectorFailure, type FetchPage, fetchPageSchema, type RawItem } from "./connector.ts";
 import { ConnectorHost } from "./connector-host.ts";
 import { ConnectorSync, type ConnectorSyncOptions } from "./connector-sync.ts";
 import { isRemoval, SyncedItemStore } from "./synced-items.ts";
@@ -366,5 +366,172 @@ describe("SyncedItemStore", () => {
     expect(item("email.message", { text: "deleted" })).toBe(false);
     expect(item("email.message", null)).toBe(false);
     expect(item("email.message", "deleted")).toBe(false);
+  });
+});
+
+describe("complete listings", () => {
+  /** A connector that hands out the pages it is given, one per read, then nothing new. */
+  class Scripted extends FakeConnector {
+    readonly pages: Partial<FetchPage>[] = [];
+    override async fetchSince(cursor: string | null): Promise<FetchPage> {
+      this.calls.push({ op: "read", cursor });
+      const page = this.pages.shift() ?? {};
+      return {
+        items: [],
+        ...page,
+        next: String(Number(cursor ?? 0) + 1),
+        more: this.pages.length > 0,
+      };
+    }
+  }
+
+  const at = (day: number) => new Date(Date.UTC(2026, 0, day)).toISOString();
+  const item = (id: string, day?: number): RawItem => ({
+    source_id: id,
+    kind: "calendar.event",
+    ...(day === undefined ? {} : { occurred_at: at(day) }),
+    data: { text: id },
+  });
+  type L = { prefix?: string; mark: string; first?: boolean; last?: boolean } & {
+    from?: string;
+    to?: string;
+  };
+  const listing = ({ prefix = "a:", first = false, last = false, ...rest }: L) => ({
+    prefix,
+    first,
+    last,
+    ...rest,
+  });
+
+  async function scripted() {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const internalDir = path.join(t.dir, ".deskos");
+    const clock = new FakeClock();
+    const audit = new AuditLog({ internalDir, workspaceId: "ws-1", clock });
+    const host = new ConnectorHost({ workspaceId: "ws-1", audit, clock });
+    const cal = new Scripted({ id: "cal", kind: "calendar" });
+    await host.add(cal);
+    const items = new SyncedItemStore({ internalDir, workspaceId: "ws-1", clock });
+    const make = () => new ConnectorSync({ internalDir, host, items, clock, random: () => 1 });
+    const sync = make();
+    /** Hands these pages out in one sync. */
+    const run = async (...pages: Partial<FetchPage>[]) => {
+      cal.pages.push(...pages);
+      return sync.sync("cal");
+    };
+    const ids = async () => (await items.list("cal")).map((i) => i.source_id).sort();
+    return { internalDir, run, ids, sync, make, cal };
+  }
+
+  it("deletes what a listing did not name, at its last page only", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1"), item("a:2"), item("a:3"), item("b:1")] });
+    const first = await s.run({
+      items: [item("a:1")],
+      listings: [listing({ mark: "two", first: true })],
+    });
+    expect(first.removed).toBe(0);
+    expect(await s.ids()).toEqual(["a:1", "a:2", "a:3", "b:1"]);
+    const last = await s.run({
+      items: [item("a:3")],
+      listings: [listing({ mark: "two", last: true })],
+    });
+    expect(last.removed).toBe(1);
+    expect(await s.ids()).toEqual(["a:1", "a:3", "b:1"]);
+  });
+
+  it("goes on with a listing after a restart", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1"), item("a:2")] });
+    await s.run({ items: [item("a:1")], listings: [listing({ mark: "m", first: true })] });
+    s.cal.pages.push({ items: [], listings: [listing({ mark: "m", last: true })] });
+    await s.make().sync("cal");
+    expect(await s.ids()).toEqual(["a:1"]);
+  });
+
+  it("keeps an item a page of changes named in the middle of a listing", async () => {
+    const s = await scripted();
+    await s.run(
+      { items: [item("a:1"), item("a:2")], listings: [listing({ mark: "m", first: true })] },
+      { items: [{ ...item("a:2"), data: { text: "changed" } }] },
+      { items: [item("a:3")], listings: [listing({ mark: "m", last: true })] },
+    );
+    expect(await s.ids()).toEqual(["a:1", "a:2", "a:3"]);
+  });
+
+  it("deletes nothing more when the last page comes again, as after a cut", async () => {
+    const s = await scripted();
+    const last = {
+      items: [item("a:1")],
+      listings: [listing({ mark: "m", first: true, last: true })],
+    };
+    await s.run(last);
+    await s.run({ items: [item("a:9")] });
+    expect((await s.run(last)).removed).toBe(0);
+    expect(await s.ids()).toEqual(["a:1", "a:9"]);
+  });
+
+  it("deletes nothing for a listing whose first page it did not see", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1"), item("a:2")] });
+    await s.run({ items: [], listings: [listing({ mark: "new", last: true })] });
+    // Another mark's page does not go on with the one under way.
+    await s.run({ items: [], listings: [listing({ mark: "x", first: true })] });
+    await s.run({ items: [], listings: [listing({ mark: "y", last: true })] });
+    expect(await s.ids()).toEqual(["a:1", "a:2"]);
+  });
+
+  it("an empty listing of one page deletes everything under its prefix", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1"), item("a:2"), item("ab:1"), item("b:1")] });
+    const done = await s.run({
+      items: [],
+      listings: [listing({ mark: "gone", first: true, last: true })],
+    });
+    expect(done.removed).toBe(2);
+    expect(await s.ids()).toEqual(["ab:1", "b:1"]);
+  });
+
+  it("keeps what lies outside the first page's window, and items without a time", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1", 1), item("a:5", 5), item("a:9", 9), item("a:x")] });
+    await s.run(
+      { items: [], listings: [listing({ mark: "m", first: true, from: at(3), to: at(9) })] },
+      // Later pages cannot move the window.
+      { items: [], listings: [listing({ mark: "m", last: true, from: at(1), to: at(20) })] },
+    );
+    expect(await s.ids()).toEqual(["a:1", "a:9", "a:x"]);
+  });
+
+  it("leaves a longer prefix to its own listing", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1"), item("a:b:1")] });
+    await s.run({ items: [], listings: [listing({ prefix: "a:b:", mark: "m", first: true })] });
+    await s.run({ items: [], listings: [listing({ mark: "m", first: true, last: true })] });
+    expect(await s.ids()).toEqual(["a:b:1"]);
+  });
+
+  it("forgetting drops the listings under way", async () => {
+    const s = await scripted();
+    await s.run({ items: [item("a:1")], listings: [listing({ mark: "m", first: true })] });
+    await s.sync.forget("cal");
+    expect(readdirSync(path.join(s.internalDir, "listings"))).toEqual([]);
+    await s.run({ items: [item("a:2")] });
+    await s.run({ items: [], listings: [listing({ mark: "m", last: true })] });
+    expect(await s.ids()).toEqual(["a:2"]);
+  });
+
+  it("refuses prefixes without a separator, and overlapping listings on one page", () => {
+    const page = (...prefixes: string[]) =>
+      fetchPageSchema.safeParse({
+        items: [],
+        next: null,
+        listings: prefixes.map((prefix) => listing({ prefix, mark: "m" })),
+      }).success;
+    expect(page("a:", "b/")).toBe(true);
+    expect(page("a")).toBe(false);
+    expect(page("a:", "a:b:")).toBe(false);
+    expect(page("a:", "a:")).toBe(false);
   });
 });

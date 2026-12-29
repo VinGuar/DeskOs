@@ -132,6 +132,43 @@ export class SyncedItemStore {
     return (await this.#store(connectorId).ids()).length;
   }
 
+  /**
+   * Deletes the items under `prefix` that a complete listing did not name:
+   * those whose `seenKey` is not in `seen`. Spared: items under one of
+   * `spare`, and, when the listing has a bound, items outside it or without a
+   * time. Returns how many went.
+   */
+  async sweep(
+    connectorId: string,
+    listing: {
+      prefix: string;
+      seen: ReadonlySet<string>;
+      spare: readonly string[];
+      from?: string | undefined;
+      to?: string | undefined;
+    },
+  ): Promise<number> {
+    const store = this.#store(connectorId);
+    const from = listing.from === undefined ? null : Date.parse(listing.from);
+    const to = listing.to === undefined ? null : Date.parse(listing.to);
+    const covers = (item: SyncedItem): boolean => {
+      const { source_id } = item;
+      if (!source_id.startsWith(listing.prefix)) return false;
+      if (listing.spare.some((p) => source_id.startsWith(p))) return false;
+      if (from === null && to === null) return true;
+      if (item.occurred_at === undefined) return false;
+      const at = Date.parse(item.occurred_at);
+      return (from === null || at >= from) && (to === null || at < to);
+    };
+    let removed = 0;
+    const unseen = (await store.ids()).filter((id) => !listing.seen.has(keyOf(id)));
+    await inBatches(unseen, async (id) => {
+      const item = await this.#read(store, id);
+      if (item && covers(item) && (await store.delete(id))) removed++;
+    });
+    return removed;
+  }
+
   /** Deletes everything a connector brought in. */
   async clear(connectorId: string): Promise<void> {
     await fsp.rm(this.#store(connectorId).dir, {
@@ -172,6 +209,14 @@ export class SyncedItemStore {
 /** Ids at a source can hold any character and be long, so files are named by their hash. */
 function recordId(sourceId: string): string {
   return createHash("sha256").update(sourceId).digest("hex");
+}
+
+/** Short enough to keep thousands of while a listing runs, long enough never to meet twice. */
+const keyOf = (recordId: string): string => recordId.slice(0, 20);
+
+/** What `sweep` takes in `seen` for an item. */
+export function seenKey(sourceId: string): string {
+  return keyOf(recordId(sourceId));
 }
 
 /** As it comes back from disk, so that comparing the two is fair. */

@@ -189,6 +189,8 @@ export {
   type HealthReport,
   type HealthStatus,
   healthSchema,
+  type Listing,
+  listingSchema,
   type RawItem,
   rawItemSchema,
   validateConnector,

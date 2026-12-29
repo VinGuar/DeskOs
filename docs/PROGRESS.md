@@ -1,4 +1,4 @@
-# Progress (last updated: 2026-12-29, M4-T07 part 4b)
+# Progress (last updated: 2026-12-29, M4-T07 part 4a-1)
 
 ## Status
 - Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
@@ -140,10 +140,10 @@
 ## Session log (newest first)
 
 ### 2026-12-29 session (owner-started)
-- Did: M4-T07 part 4b: connectors gone from the config are forgotten when the workspace opens; paste folders stay. MCP orphan test no longer asks a server whose input Node closed (`8b7e979`).
-- Verified by: `pnpm check` 2513 passed (38 skipped). CI on the push (HANDOFF.md).
-- Left off at: M4-T07 part 4a (sweeping).
-- Decisions: DECISIONS.md "Connectors gone from the config". No new dependencies.
+- Did: M4-T07 part 4b: connectors gone from the config are forgotten when the workspace opens; paste folders stay (`6a2b8c8`, CI green on all six). Part 4a-1: complete listings in the connector contract, sweeping in `ConnectorSync`, Google Calendar sends them. MCP orphan test no longer asks a server whose input Node closed (`8b7e979`).
+- Verified by: `pnpm check` 2521 passed (38 skipped); one run hit the known 0xC0000409 worker crash in `sign-ins.test.ts`, which passes alone (42). CI on each push (HANDOFF.md).
+- Left off at: M4-T07 part 4a-2 (more connectors send listings).
+- Decisions: DECISIONS.md "Connectors gone from the config", "Sweeping what a source no longer has". No new dependencies.
 
 ### 2026-12-23 review session (owner-started, not the loop)
 - Did: reviewed the loop's 100 commits (3bc4d92 to 0daa48f) by area with subagents and the official API docs; fixed what was verified wrong, a test first where possible, in 21 commits, `095c7c9` to `78991fc` (list in HANDOFF.md "Review"). Reverted the loop's unfinished part 3c (kept as a patch outside the repository). Found the cause of the local 0xC0000409 crash (Node 24.15.0).

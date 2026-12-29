@@ -28,6 +28,15 @@ export class FakeCalendar {
     this.#log.set(calendar, log);
   }
 
+  /** Forgets an event, as Google does with deleted ones after a while: no change names it. */
+  drop(calendar: string, id: string): void {
+    const log = this.#log.get(calendar) ?? [];
+    this.#log.set(
+      calendar,
+      log.filter((e) => e.id !== id),
+    );
+  }
+
   readonly fetch: HttpFetch = async (href) => {
     const url = new URL(href);
     const q = url.searchParams;
@@ -44,7 +53,9 @@ export class FakeCalendar {
       return new Response("{}", { status: 400 });
     }
     const changed = token === null ? log : log.slice(Number(token.replace(this.tokenPrefix, "")));
-    const latest = [...new Map(changed.map((e) => [e.id, e])).values()];
+    const latest = [...new Map(changed.map((e) => [e.id, e])).values()].filter((e) =>
+      overlaps(e, q.get("timeMin"), q.get("timeMax")),
+    );
     return Response.json(
       this.#page(q, latest, { nextSyncToken: `${this.tokenPrefix}${log.length}` }),
     );
@@ -57,4 +68,19 @@ export class FakeCalendar {
     const end = from + size;
     return { items, ...(end < all.length ? { nextPageToken: `page-${end}` } : last) };
   }
+}
+
+/**
+ * Google's window: an event is listed when it ends after `timeMin` and starts
+ * before `timeMax`. Events without a moment here are always listed.
+ */
+function overlaps(event: FakeEvent, min: string | null, max: string | null): boolean {
+  const moment = (key: "start" | "end") =>
+    (event[key] as { dateTime?: string } | undefined)?.dateTime;
+  const start = moment("start");
+  if (start === undefined || Number.isNaN(Date.parse(start))) return true;
+  const end = Date.parse(moment("end") ?? start);
+  return (
+    (min === null || end > Date.parse(min)) && (max === null || Date.parse(start) < Date.parse(max))
+  );
 }
