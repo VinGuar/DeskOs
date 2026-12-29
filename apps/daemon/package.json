@@ -9,7 +9,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "start": "node --experimental-strip-types src/main.ts",
-    "connect": "node --experimental-strip-types src/connect-main.ts"
+    "connect": "node --experimental-strip-types src/connect-main.ts",
+    "record": "node --experimental-strip-types src/recording/record-main.ts"
   },
   "dependencies": {
     "@deskos/connector-folder": "workspace:^",

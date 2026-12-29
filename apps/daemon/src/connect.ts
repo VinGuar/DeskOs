@@ -179,6 +179,16 @@ async function daemonApi(opts: ConnectTarget): Promise<Call> {
   };
 }
 
+/** Whether DeskOS is running for this config folder. */
+export async function isDeskOsRunning(configDir: string): Promise<boolean> {
+  try {
+    await runningPort(configDir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The pid is checked so a file left by a crash does not send the token to whoever has the port now. */
 async function runningPort(configDir: string): Promise<number> {
   const notRunning = new Error("DeskOS is not running: start it, then run this again");
