@@ -2,7 +2,15 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Recording, recordConnector, recordingSchema } from "./record.ts";
+import {
+  aliasesOf,
+  leftBehind,
+  type Recording,
+  RecordingFetch,
+  recordConnector,
+  recordingSchema,
+  scrubExchanges,
+} from "./record.ts";
 import { replayRecording } from "./replay.ts";
 import { Scrubber } from "./scrub.ts";
 
@@ -100,6 +108,87 @@ describe("Scrubber: deny by default", () => {
     expect(s.replaced()).toContain("ann/secret-plans");
     // Other words with it are still somebody's.
     expect(s.value({ body: "ann/secret-plans is due" })).toEqual({ body: "body 1" });
+  });
+});
+
+describe("RecordingFetch", () => {
+  it("keeps no sign-in answer, and only some headers; text that is not JSON is not kept", async () => {
+    const answers: Record<string, Response> = {
+      "https://oauth2.googleapis.com/token": Response.json({ access_token: "ya29" }),
+      "https://graph.example.test/v1/oauth2/token": Response.json({ access_token: "x" }),
+      "https://api.example.test/a?mail=ann@corp.io": Response.json(
+        { id: "1", name: "Ann" },
+        {
+          headers: {
+            etag: "W/1",
+            "x-secret-header": "s",
+            link: "<https://api.example.test/a?page=2>",
+          },
+        },
+      ),
+      "https://api.example.test/b": new Response("plain words about Ann", {
+        headers: { "content-type": "text/plain" },
+      }),
+      "https://api.example.test/c": new Response("{not json", {
+        headers: { "content-type": "application/json" },
+      }),
+      "https://api.example.test/d": new Response(null, { status: 204 }),
+    };
+    const rec = new RecordingFetch(async (url) => answers[url] as Response);
+    for (const url of Object.keys(answers)) {
+      const res = await rec.fetch(url, {});
+      // The connector still gets the answer.
+      expect(res.status).toBeLessThan(300);
+    }
+    const kept = scrubExchanges(rec, new Scrubber());
+    expect(kept.map((k) => k.url)).toEqual(["/a?mail=person1@example.com", "/b", "/c", "/d"]);
+    expect(kept[0]).toMatchObject({
+      method: "GET",
+      status: 200,
+      headers: { etag: "W/1", link: "<https://api.example.test/a?page=2>" },
+      body: { id: "1", name: "name 1" },
+    });
+    expect(kept[0]?.headers).not.toHaveProperty("x-secret-header");
+    expect(kept.map((k) => k.body).slice(1)).toEqual([
+      "Scrubbed text.",
+      "(not JSON, not kept)",
+      "",
+    ]);
+  });
+
+  it("names stand-ins by their form, and skips short and config values", () => {
+    expect(
+      aliasesOf({
+        id: "gh",
+        kind: "vcs",
+        provider: "github",
+        repositories: ["ann/plans", "ann/plans"],
+        channels: ["#launch", "#x"],
+        folder: "notes",
+      }),
+    ).toEqual(
+      new Map([
+        ["ann/plans", "acme/repo-1"],
+        ["launch", "name-2"],
+        ["notes", "name-3"],
+      ]),
+    );
+  });
+
+  it("refuses a recording that still holds something it replaced", () => {
+    const scrubber = new Scrubber();
+    scrubber.value({ summary: "Dinner with the Lees" });
+    const recording = {
+      format: 1 as const,
+      recorded_at: "2026-12-29T00:00:00.000Z",
+      connector: { id: "c", kind: "calendar", provider: "google" },
+      exchanges: [
+        { method: "GET", url: "/x", status: 200, headers: {}, body: "Dinner with the Lees" },
+      ],
+      items: {},
+    };
+    expect(() => leftBehind(recording, scrubber)).toThrow(/nothing was written/);
+    expect(() => leftBehind({ ...recording, exchanges: [] }, scrubber)).not.toThrow();
   });
 });
 
