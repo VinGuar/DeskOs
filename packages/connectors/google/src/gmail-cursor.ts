@@ -13,6 +13,8 @@ const cursorSchema = z.object({
       page: pageToken.optional(),
       /** It started over once already. */
       again: z.literal(true).optional(),
+      /** A message could not be read, so the listing is not complete and deletes nothing. */
+      short: z.literal(true).optional(),
     })
     .optional(),
   /** The last message handed over of that page, or of the change after `h`. */

@@ -18,6 +18,7 @@ import {
   type DraftRequest,
   type FetchPage,
   type HealthReport,
+  type Listing,
   type RawItem,
   refuseRequest,
   systemClock,
@@ -48,6 +49,8 @@ const ENOUGH_MS = 15_000;
 const MAX_EMPTY_PAGES = 10;
 /** Failures of one message in a row before it is passed over. */
 const MAX_TRIES = 3;
+/** Left out at either end of a listing's window, for clocks that disagree. */
+const MARGIN = 3600;
 
 export interface GmailConnectorOptions {
   id: string;
@@ -55,7 +58,7 @@ export interface GmailConnectorOptions {
   clock?: Clock;
 }
 
-type Listing = NonNullable<GmailCursor["list"]>;
+type MailListing = NonNullable<GmailCursor["list"]>;
 
 /** What one call may still do, and what it has so far. */
 interface Work {
@@ -168,7 +171,7 @@ export class GmailConnector implements Connector {
   }
 
   /** One page of the first listing. */
-  async #list(cursor: GmailCursor, list: Listing, signal: AbortSignal): Promise<FetchPage> {
+  async #list(cursor: GmailCursor, list: MailListing, signal: AbortSignal): Promise<FetchPage> {
     let got: MessagePage;
     try {
       got = await this.#client.get(endpoints.messages(list.from, list.page), signal);
@@ -184,18 +187,26 @@ export class GmailConnector implements Connector {
       throw new GoogleFailure("error", "Google sent no usable page token", { httpStatus: 200 });
     }
     const work = this.#begin();
+    const first = list.page === undefined;
     let { done } = cursor;
     for (const id of after(
       got.messages.map((m) => m.id),
       done,
     )) {
       const read = await this.#read(id, work, signal);
-      if (read === "stop") return pageOf(work, { v: 1, h: cursor.h, list, done }, true);
+      if (read === "stop") {
+        const at = { v: 1 as const, h: cursor.h, list, done };
+        return pageOf(work, at, true, listingOf(list, first, false));
+      }
+      if (read === "unreadable") list = { ...list, short: true };
       if (typeof read === "object") work.items.push(read);
       done = id;
     }
-    if (next === undefined) return pageOf(work, { v: 1, h: cursor.h }, true);
-    return pageOf(work, { v: 1, h: cursor.h, list: { ...list, page: next } }, true);
+    if (next === undefined) {
+      return pageOf(work, { v: 1, h: cursor.h }, true, listingOf(list, first, !list.short));
+    }
+    const at = { v: 1 as const, h: cursor.h, list: { ...list, page: next } };
+    return pageOf(work, at, true, listingOf(list, first, false));
   }
 
   /** What changed after `cursor.h`. Each message comes as it is now, once per call. */
@@ -211,7 +222,7 @@ export class GmailConnector implements Connector {
           const read = deleted.has(id) ? "gone" : await this.#read(id, work, signal);
           if (read === "stop") return pageOf(work, { v: 1, h, done }, true);
           if (read === "gone") work.items.push(goneItem(id));
-          else if (read !== "skip") work.items.push(read);
+          else if (typeof read === "object") work.items.push(read);
           handled.add(id);
         }
         done = id;
@@ -242,14 +253,14 @@ export class GmailConnector implements Connector {
 
   /**
    * One message as it is now. "gone": deleted, in the trash, or spam. "skip":
-   * nothing to hand over. "stop": this call has done enough, or met a failure
-   * that the next call will meet first.
+   * nothing to hand over. "unreadable": passed over, Gmail still has it. "stop":
+   * this call has done enough, or met a failure that the next call will meet first.
    */
   async #read(
     id: string,
     work: Work,
     signal: AbortSignal,
-  ): Promise<RawItem | "gone" | "skip" | "stop"> {
+  ): Promise<RawItem | "gone" | "skip" | "unreadable" | "stop"> {
     const enough =
       work.requests >= MESSAGES_PER_PAGE || this.#clock.now() - work.started >= ENOUGH_MS;
     if (work.requests > 0 && enough) return "stop";
@@ -274,7 +285,7 @@ export class GmailConnector implements Connector {
       if (answered(err, 200)) {
         work.requests++;
         this.#unreadable.add(id);
-        return "skip";
+        return "unreadable";
       }
       // Google failing on this one message, again and again, must not hold up the rest for good.
       if (isMessageFault(err)) {
@@ -284,7 +295,7 @@ export class GmailConnector implements Connector {
           work.requests++;
           this.#failures.delete(id);
           this.#unreadable.add(id);
-          return "skip";
+          return "unreadable";
         }
       }
       if (work.requests > 0) return "stop";
@@ -306,8 +317,24 @@ function messagesOf(record: HistoryRecord): string[] {
   return [...new Set(all.map((c) => c.message.id))];
 }
 
-const pageOf = (work: Work, cursor: GmailCursor, more: boolean): FetchPage => ({
+const pageOf = (work: Work, cursor: GmailCursor, more: boolean, listing?: Listing): FetchPage => ({
   items: work.items,
+  ...(listing ? { listings: [listing] } : {}),
   next: JSON.stringify(cursor),
   more,
 });
+
+/**
+ * The listing names every message received in its window that is not in the
+ * trash or spam. It ends where it began: what arrived since comes as a change.
+ */
+function listingOf(list: MailListing, first: boolean, last: boolean): Listing {
+  return {
+    prefix: sourceId(""),
+    mark: String(list.from),
+    first,
+    last,
+    from: new Date((list.from + MARGIN) * 1000).toISOString(),
+    to: new Date((list.from + PAST - MARGIN) * 1000).toISOString(),
+  };
+}

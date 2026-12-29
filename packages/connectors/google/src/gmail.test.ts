@@ -1,6 +1,8 @@
+import path from "node:path";
 import type { FetchPage, RawItem } from "@deskos/core";
-import { FakeClock } from "@deskos/testkit";
-import { describe, expect, it } from "vitest";
+import { AuditLog, ConnectorHost, ConnectorSync, SyncedItemStore } from "@deskos/core";
+import { FakeClock, makeTempDir } from "@deskos/testkit";
+import { afterEach, describe, expect, it } from "vitest";
 import { GoogleClient } from "./client.ts";
 import { FakeGmail } from "./fake-gmail.ts";
 import { GmailConnector } from "./gmail.ts";
@@ -207,6 +209,38 @@ describe("GmailConnector", () => {
     expect((await round(short.next)).ids).toEqual(["new"]);
   });
 
+  it("names its listings, which end only when every message was read", async () => {
+    const { google, connector, clock } = setup();
+    for (const id of names(30)) google.add({ id });
+    const from = Math.floor(clock.now() / 1000) - 30 * 86_400;
+    const listing = {
+      prefix: "message:",
+      mark: String(from),
+      from: new Date((from + 3600) * 1000).toISOString(),
+      to: new Date((from + 30 * 86_400 - 3600) * 1000).toISOString(),
+    };
+    const one = await connector.fetchSince(null, signal());
+    expect(one.listings).toEqual([{ ...listing, first: true, last: false }]);
+    const two = await connector.fetchSince(one.next, signal());
+    expect(two.listings).toEqual([{ ...listing, first: false, last: true }]);
+    google.add({ id: "new" });
+    const three = await connector.fetchSince(two.next, signal());
+    expect(three.listings).toBeUndefined();
+
+    // The history lapses, and one message cannot be read in the listing that follows.
+    google.forgotten = Number(JSON.parse(three.next as string).h);
+    google.add({ id: "odd" });
+    google.refuse.set("odd", () => Response.json({ id: 5 }));
+    const ends: boolean[] = [];
+    let page = three;
+    do {
+      page = await connector.fetchSince(page.next, signal());
+      for (const l of page.listings ?? []) ends.push(l.last);
+    } while (page.more);
+    expect(ends.length).toBeGreaterThan(1);
+    expect(ends).not.toContain(true);
+  });
+
   it("skips a message it cannot read, and says so", async () => {
     const { google, round, connector } = setup();
     google.add({ id: "a" });
@@ -259,5 +293,42 @@ describe("GmailConnector", () => {
     for (const cursor of ["nonsense", '{"v":2}', '{"v":1,"h":"x"}']) {
       expect((await round(cursor)).ids).toEqual(["a"]);
     }
+  });
+});
+
+describe("Gmail through the sync engine", () => {
+  const cleanups: (() => void)[] = [];
+  afterEach(() => {
+    for (const c of cleanups.splice(0)) c();
+  });
+
+  it("deletes mail that went while the history had lapsed, not older mail", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const internalDir = path.join(t.dir, ".deskos");
+    const { google, connector, clock } = setup();
+    const audit = new AuditLog({ internalDir, workspaceId: "ws", clock });
+    const host = new ConnectorHost({ workspaceId: "ws", audit, clock });
+    await host.add(connector);
+    const items = new SyncedItemStore({ internalDir, workspaceId: "ws", clock });
+    const sync = new ConnectorSync({ internalDir, host, items, clock });
+    const ids = async () =>
+      (await items.list("mail")).map((i) => (i.data as { id: string }).id).sort();
+    const DAY = 86_400_000;
+    const received = (daysAgo: number) => String(clock.now() - daysAgo * DAY);
+    google.add({ id: "a", internalDate: received(5) });
+    google.add({ id: "b", internalDate: received(3) });
+    await sync.sync("mail");
+    // Old mail can still come as a change, say when it is moved back to the inbox.
+    google.add({ id: "old", internalDate: received(45) });
+    await sync.sync("mail");
+    expect(await ids()).toEqual(["a", "b", "old"]);
+    // About a week later the history has lapsed; meanwhile b went and c came.
+    clock.advance(8 * DAY);
+    google.forgotten = Number(JSON.parse((await sync.state("mail"))?.cursor as string).h);
+    google.delete("b", { quietly: true });
+    google.add({ id: "c", internalDate: received(1) });
+    expect(await sync.sync("mail")).toMatchObject({ outcome: "ok", removed: 1 });
+    expect(await ids()).toEqual(["a", "c", "old"]);
   });
 });

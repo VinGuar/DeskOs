@@ -69,8 +69,12 @@ export class FakeGmail {
       return Response.json({ emailAddress: "me@example.com", historyId: String(this.#at) });
     }
     if (what === "messages") {
+      // Only the `after:<seconds>` the connector sends. Messages without a time always match.
+      const after = Number(/^after:(\d+)$/.exec(q.get("q") ?? "")?.[1] ?? 0) * 1000;
       const listed = this.#messages.filter(
-        (m) => !m.labelIds?.some((l) => l === "TRASH" || l === "SPAM"),
+        (m) =>
+          !m.labelIds?.some((l) => l === "TRASH" || l === "SPAM") &&
+          (m.internalDate === undefined || Number(m.internalDate) > after),
       );
       const { items, more } = page(q, listed, Number(q.get("maxResults")));
       const messages = items.map((m) => ({ id: m.id, threadId: m.threadId }));

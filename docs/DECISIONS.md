@@ -993,7 +993,9 @@
 - Google Calendar sends listings for its full listings (first, after 7 days, after a refused sync token), mark = when the listing began, window = its own less a day at either end (Google lists by overlap, `occurred_at` is the start). A calendar that leaves the cursor (unticked, hidden, removed, past the 10-calendar cap) gets the empty listing once.
 - Still kept: whole-day events (no `occurred_at`) that vanished while a sync token had lapsed, and events of a calendar unticked while the cursor was lost.
 - `FakeCalendar` now applies Google's window (by overlap) and can `drop` an event so no change names it. One test had an event 356 days ahead, outside the window, and was moved inside it.
-- Next connectors to send listings: Gmail and Outlook mail when their history or delta lapses and they list again, Outlook calendar, Drive.
+- Part 4a-2, Gmail: its listing of the last 30 days (on connect, and when the history has lapsed, after about a week) sends a listing with prefix `message:`, mark = where its window begins, window = that to when the listing began, less an hour at either end for clocks that disagree (`occurred_at` is `internalDate`). Mail received since comes as a change. A message passed over as unreadable sets `short` in the cursor: that listing never ends, so nothing is deleted on its strength.
+- Not given listings, and why: the Outlook calendar already compares its window with what it handed over and looks up what is missing. Outlook mail lists one folder again at a time, and its ids (`message:<id>`) do not say the folder, so one folder's listing cannot be told from the others'; it would need a prefix per folder, and Graph ids change when a message moves unless immutable ids are asked for. Drive's change tokens do not expire (Google), and changes report removals. Slack, GitHub, folders, mail files, and feeds: not looked at for this yet.
+- `FakeGmail` now applies `after:` to messages with an `internalDate`.
 - No new dependencies.
 
 ## Spec deviations
