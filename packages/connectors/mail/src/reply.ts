@@ -16,7 +16,7 @@ const MAX_RECIPIENTS = 10;
 const MAX_QUOTE = 300;
 const MAX_NAME = 100;
 /** Not something to answer: deleted, junk, unsent, or the owner's own words. */
-const NOT_ANSWERED = ["TRASH", "SPAM", "DRAFT", "CHAT", "SENT"];
+export const NOT_ANSWERED: readonly string[] = ["TRASH", "SPAM", "DRAFT", "CHAT", "SENT"];
 
 const paramsSchema = z
   .object({ text: z.string(), to: z.array(z.string()).min(1).optional() })
@@ -60,28 +60,41 @@ export interface Envelope {
   readonly answers: MailMessage;
 }
 
+/** Where answers to a message go. */
+function answerTo(answers: Pick<MailMessage, "reply_to" | "from">): string[] {
+  const people = answers.reply_to ?? (answers.from ? [answers.from] : []);
+  return [...new Set(people.map((p) => p.email))];
+}
+
+/**
+ * Why a message cannot be answered, whoever the owner is, or null if it can.
+ * Ask offers a reply only to messages this lets through.
+ */
+export function whyNotAnswered(
+  answers: Pick<MailMessage, "labels" | "reply_to" | "from"> | null,
+): string | null {
+  if (answers === null || answers.labels.some((l) => NOT_ANSWERED.includes(l))) {
+    return "the message to answer is no longer there, or is not one you received";
+  }
+  const to = answerTo(answers);
+  if (to.length === 0) return "the message has no address to answer to";
+  if (to.length > MAX_RECIPIENTS) {
+    return `the message wants answers sent to more than ${MAX_RECIPIENTS} addresses`;
+  }
+  if (!to.every(isPlainAddress)) return "DeskOS cannot write to an address with such characters";
+  return null;
+}
+
 /** Refuses what cannot be answered, and anybody but those the owner approved. */
 export function envelopeOf(
   reply: ReplyToSend,
   answers: MailMessage | null,
   from?: string,
 ): Envelope {
-  if (answers === null || answers.labels.some((l) => NOT_ANSWERED.includes(l))) {
-    throw refuseRequest(
-      "nothing was sent: the message to answer is no longer there, or is not one you received",
-    );
-  }
-  const people = answers.reply_to ?? (answers.from ? [answers.from] : []);
-  const to = [...new Set(people.map((p) => p.email))];
-  if (to.length === 0) {
-    throw refuseRequest("nothing was sent: the message has no address to answer to");
-  }
-  if (to.length > MAX_RECIPIENTS) {
-    throw refuseRequest(
-      `nothing was sent: the message wants answers sent to more than ${MAX_RECIPIENTS} addresses`,
-    );
-  }
-  if (![...(from === undefined ? [] : [from]), ...to].every(isPlainAddress)) {
+  const why = whyNotAnswered(answers);
+  if (answers === null || why !== null) throw refuseRequest(`nothing was sent: ${why}`);
+  const to = answerTo(answers);
+  if (from !== undefined && !isPlainAddress(from)) {
     throw refuseRequest("nothing was sent: DeskOS cannot write to an address with such characters");
   }
   if (reply.to !== undefined && JSON.stringify(reply.to) !== JSON.stringify(to)) {

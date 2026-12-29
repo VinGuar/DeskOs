@@ -38,6 +38,16 @@ export function isRemoval(item: Pick<RawItem, "kind" | "data">): boolean {
   return status === "deleted" || (status === "cancelled" && item.kind === "calendar.event");
 }
 
+/**
+ * Called after items of a connector changed: added, changed, removed, or
+ * purged, by source id. Null: all of them may have (the connector's items
+ * were cleared).
+ */
+export type SyncedItemsListener = (
+  connectorId: string,
+  sourceIds: readonly string[] | null,
+) => void;
+
 export interface SyncedItemStoreOptions {
   /** The workspace's `.deskos` folder. Records go in `synced/<connector id>/` under it. */
   internalDir: string;
@@ -57,6 +67,7 @@ export class SyncedItemStore {
   readonly #root: string;
   readonly #clock: Clock;
   readonly #onError: (err: unknown) => void;
+  readonly #listeners = new Set<SyncedItemsListener>();
 
   constructor(opts: SyncedItemStoreOptions) {
     if (opts.workspaceId.length === 0) throw new Error("workspaceId is required");
@@ -64,6 +75,23 @@ export class SyncedItemStore {
     this.#root = path.join(opts.internalDir, "synced");
     this.#clock = opts.clock ?? systemClock;
     this.#onError = opts.onError ?? (() => {});
+  }
+
+  /** Hears of every change made through this store. Returns the way to stop. */
+  subscribe(listener: SyncedItemsListener): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #changed(connectorId: string, sourceIds: readonly string[] | null): void {
+    if (sourceIds !== null && sourceIds.length === 0) return;
+    for (const listener of this.#listeners) {
+      try {
+        listener(connectorId, sourceIds);
+      } catch (err) {
+        this.#onError(err);
+      }
+    }
   }
 
   /** Connectors that have items here, also ones no longer configured. */
@@ -87,30 +115,39 @@ export class SyncedItemStore {
     // The last word on an item counts, also within one page.
     const latest = new Map(items.map((item) => [item.source_id, item]));
     const counts = { added: 0, changed: 0, unchanged: 0, removed: 0 };
-    await inBatches([...latest.values()], async (item) => {
-      const id = recordId(item.source_id);
-      if (isRemoval(item)) {
-        // Sources also name items DeskOS never saw.
-        if (await store.delete(id)) counts.removed++;
-        return;
-      }
-      const before = await this.#read(store, id);
-      const fresh = plain(item);
-      if (before && canonicalJson(contentOf(before)) === canonicalJson(contentOf(fresh))) {
-        counts.unchanged++;
-        return;
-      }
-      const now = new Date(this.#clock.now()).toISOString();
-      await store.put(id, {
-        ...fresh,
-        id,
-        workspace_id: this.workspaceId,
-        created_at: before?.created_at ?? now,
-        updated_at: now,
-        source: connectorId,
+    const touched: string[] = [];
+    try {
+      await inBatches([...latest.values()], async (item) => {
+        const id = recordId(item.source_id);
+        if (isRemoval(item)) {
+          // Sources also name items DeskOS never saw.
+          if (await store.delete(id)) {
+            counts.removed++;
+            touched.push(item.source_id);
+          }
+          return;
+        }
+        const before = await this.#read(store, id);
+        const fresh = plain(item);
+        if (before && canonicalJson(contentOf(before)) === canonicalJson(contentOf(fresh))) {
+          counts.unchanged++;
+          return;
+        }
+        const now = new Date(this.#clock.now()).toISOString();
+        await store.put(id, {
+          ...fresh,
+          id,
+          workspace_id: this.workspaceId,
+          created_at: before?.created_at ?? now,
+          updated_at: now,
+          source: connectorId,
+        });
+        counts[before ? "changed" : "added"]++;
+        touched.push(item.source_id);
       });
-      counts[before ? "changed" : "added"]++;
-    });
+    } finally {
+      this.#changed(connectorId, touched);
+    }
     return counts;
   }
 
@@ -162,13 +199,17 @@ export class SyncedItemStore {
       const at = Date.parse(item.occurred_at);
       return (from === null || at >= from) && (to === null || at < to);
     };
-    let removed = 0;
+    const gone: string[] = [];
     const unseen = (await store.ids()).filter((id) => !listing.seen.has(keyOf(id)));
-    await inBatches(unseen, async (id) => {
-      const item = await this.#read(store, id);
-      if (item && covers(item) && (await store.delete(id))) removed++;
-    });
-    return removed;
+    try {
+      await inBatches(unseen, async (id) => {
+        const item = await this.#read(store, id);
+        if (item && covers(item) && (await store.delete(id))) gone.push(item.source_id);
+      });
+    } finally {
+      this.#changed(connectorId, gone);
+    }
+    return gone.length;
   }
 
   /**
@@ -179,30 +220,39 @@ export class SyncedItemStore {
    */
   async purge(connectorId: string, before: number): Promise<number> {
     const store = this.#store(connectorId);
-    let purged = 0;
-    await inBatches(await store.ids(), async (id) => {
-      const item = await this.#read(store, id);
-      if (!item?.raw || item.purged_at !== undefined || !isRecord(item.data)) return;
-      const data = { ...item.data };
-      const keys = item.raw.filter((key) => Object.hasOwn(data, key));
-      if (keys.length === 0) return;
-      const at = Math.max(Date.parse(item.occurred_at ?? "") || 0, Date.parse(item.updated_at));
-      if (at >= before) return;
-      for (const key of keys) delete data[key];
-      await store.put(id, { ...item, data, purged_at: new Date(this.#clock.now()).toISOString() });
-      purged++;
-    });
-    return purged;
+    const purged: string[] = [];
+    try {
+      await inBatches(await store.ids(), async (id) => {
+        const item = await this.#read(store, id);
+        if (!item?.raw || item.purged_at !== undefined || !isRecord(item.data)) return;
+        const data = { ...item.data };
+        const keys = item.raw.filter((key) => Object.hasOwn(data, key));
+        if (keys.length === 0) return;
+        const at = Math.max(Date.parse(item.occurred_at ?? "") || 0, Date.parse(item.updated_at));
+        if (at >= before) return;
+        for (const key of keys) delete data[key];
+        const now = new Date(this.#clock.now()).toISOString();
+        await store.put(id, { ...item, data, purged_at: now });
+        purged.push(item.source_id);
+      });
+    } finally {
+      this.#changed(connectorId, purged);
+    }
+    return purged.length;
   }
 
   /** Deletes everything a connector brought in. */
   async clear(connectorId: string): Promise<void> {
-    await fsp.rm(this.#store(connectorId).dir, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 100,
-    });
+    try {
+      await fsp.rm(this.#store(connectorId).dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    } finally {
+      this.#changed(connectorId, null);
+    }
   }
 
   #store(connectorId: string): JsonStore<typeof syncedItemSchema> {

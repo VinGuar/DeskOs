@@ -13,6 +13,9 @@ import { defineExtensionPoint } from "../packs/extension-points.ts";
 /** Kinds are lowercase words, so they are safe inside a prompt tag. Packs prefix theirs (`swe.change`). */
 export const CONTEXT_KIND = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?$/;
 
+/** Longest item id: a connector's item is `<connector id>/<source id>`, up to 40 + 1 + 512. */
+export const CONTEXT_ID_MAX = 600;
+
 export interface ContextQuery {
   /** The owner's question as typed. */
   text: string;

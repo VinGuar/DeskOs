@@ -9,6 +9,7 @@ import {
   type FolderListing,
   type FoundFile,
   type HealthReport,
+  type ItemDescription,
   isGone,
   listFolder,
   openInFolder,
@@ -17,6 +18,7 @@ import {
   systemClock,
 } from "@deskos/core";
 import { z } from "zod";
+import { describeMail } from "./describe.ts";
 import { readMail } from "./mail-file.ts";
 import { MAX_MAIL_BYTES, readMbox } from "./mbox.ts";
 
@@ -120,6 +122,11 @@ export class MailFilesConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "email.message" ? describeMail(item, { provider: "Mail files" }) : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     const listing = await this.#list(signal);
     let tooLarge = 0;

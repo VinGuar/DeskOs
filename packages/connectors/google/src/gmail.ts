@@ -1,5 +1,6 @@
 import {
   composeMail,
+  describeMail,
   type Envelope,
   envelopeOf,
   REPLY,
@@ -18,6 +19,7 @@ import {
   type DraftRequest,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type Listing,
   type RawItem,
   refuseRequest,
@@ -94,6 +96,13 @@ export class GmailConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). A reply answers the message by its id. */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "email.message"
+      ? describeMail(item, { provider: "Gmail", replies: true })
+      : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.mailbox(), signal);
     const count = this.#unreadable.size;

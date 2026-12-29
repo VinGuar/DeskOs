@@ -2,6 +2,7 @@ import {
   AiDisabledError,
   type AskHandle,
   ChatBusyError,
+  CONTEXT_ID_MAX,
   ConversationFullError,
   InvalidProposalEditError,
   InvalidQuestionError,
@@ -27,7 +28,11 @@ const emptyBody = z.object({}).strict();
 const acceptBody = z
   .object({ edits: proposalEditsSchema.optional(), start: z.boolean().optional() })
   .strict();
-const sourceQuery = z.object({ kind: z.string().min(1).max(60), id: z.string().min(1).max(512) });
+const itemQuery = z.object({ id: z.string().min(1).max(CONTEXT_ID_MAX) });
+const sourceQuery = z.object({
+  kind: z.string().min(1).max(60),
+  id: z.string().min(1).max(CONTEXT_ID_MAX),
+});
 
 type ReadBody = <S extends z.ZodType>(
   c: Context,
@@ -59,6 +64,17 @@ export function registerChatRoutes(
       const target = await w.chat.resolve(q.data.kind, q.data.id);
       if (!target) return c.json({ error: "unknown_source" }, 404);
       return c.json({ target });
+    }),
+  );
+
+  // A connector's item a citation names, for the item view: what Ask was sent, as text.
+  api.get("/workspaces/:ws/chat/item", (c) =>
+    withWorkspace(c, async (w) => {
+      const q = itemQuery.safeParse(c.req.query());
+      if (!q.success) return c.json({ error: "bad_request", detail: q.error.message }, 400);
+      const item = await w.syncedSource.open(q.data.id);
+      if (!item) return c.json({ error: "unknown_source" }, 404);
+      return c.json({ item });
     }),
   );
 

@@ -278,6 +278,19 @@ export const noteViewSchema = z.looseObject({
 });
 export type NoteView = z.output<typeof noteViewSchema>;
 
+/** Something a connector brought in, as Ask was sent it. All of it came from outside. */
+export const syncedItemViewSchema = z.looseObject({
+  id: z.string(),
+  kind: z.string(),
+  connector: z.string(),
+  provider: z.string(),
+  title: z.string(),
+  text: z.string(),
+  link: z.string().optional(),
+  occurred_at: z.string().optional(),
+});
+export type SyncedItemView = z.output<typeof syncedItemViewSchema>;
+
 const zoneViewSchema = z.union([
   z.string(),
   z.looseObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
@@ -852,6 +865,17 @@ export class DaemonClient {
       z.object({ target: sourceTargetSchema }),
     );
     return r.target;
+  }
+
+  /** A connector's item a citation names. Fails with `unknown_source` once it is gone. */
+  async chatItem(workspaceId: string, id: string): Promise<SyncedItemView> {
+    const query = new URLSearchParams({ id });
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/chat/item?${query.toString()}`,
+      z.object({ item: syncedItemViewSchema }),
+    );
+    return r.item;
   }
 
   /** One vault note, read only, by its path or its entity id. */

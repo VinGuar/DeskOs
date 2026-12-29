@@ -19,6 +19,7 @@ import {
   chatLabels,
   citationRenderer,
   hideProposalBlocks,
+  ItemSourceView,
   NoteSourceView,
   ProposalCard,
   proposalEdits,
@@ -431,6 +432,30 @@ describe("chat rendering", () => {
       <NoteSourceView note={null} error="That source no longer exists." onBack={noop} />,
     );
     expect(gone).toContain("That source no longer exists.");
+  });
+
+  it("renders a connector's item as plain text, with a link only to https", () => {
+    const item = {
+      id: "talk/message:1",
+      kind: "message",
+      connector: "talk",
+      provider: "slack",
+      title: "Kim in #plans: numbers?",
+      text: "From: Kim\n\nSend <b>numbers</b> **now**",
+      link: "https://chat.example.com/1",
+    };
+    const html = renderToString(<ItemSourceView item={item} onBack={noop} />);
+    expectNoInlineStyles(html);
+    expect(html).toContain("Kim in #plans: numbers?");
+    expect(html).toContain("Message from talk (slack)");
+    // Not markup: tags and emphasis show as written.
+    expect(html).toContain("Send &lt;b&gt;numbers&lt;/b&gt; **now**");
+    expect(html).toContain('href="https://chat.example.com/1"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    for (const link of ["javascript:alert(1)", "http://chat.example.com/1", "not a url"]) {
+      const other = renderToString(<ItemSourceView item={{ ...item, link }} onBack={noop} />);
+      expect(other).not.toContain("<a ");
+    }
   });
 
   it("opens the panel over another view, with Ask and the chats in the sidebar", () => {

@@ -9,8 +9,10 @@ import {
   cutText,
   type Draft,
   type DraftRequest,
+  describeChatMessage,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type RawItem,
   refuseRequest,
   shortLine,
@@ -21,7 +23,13 @@ import { decodeCursor, MAX_OWED, type Round, type SlackCursor } from "./cursor.t
 import { type Endpoint, endpoints, SLACK_SCOPES, SLACK_WRITE_SCOPES, writes } from "./endpoints.ts";
 import { goneItem, isDeleted, isSpoken, type Place, peopleIn, toItem } from "./message.ts";
 import type { Conversation, Identity, Message, Page } from "./schemas.ts";
-import { type Destination, type MessageToSend, messagePreview, readMessage } from "./send.ts";
+import {
+  type Destination,
+  MESSAGE,
+  type MessageToSend,
+  messagePreview,
+  readMessage,
+} from "./send.ts";
 
 /** The most channels one connector reads: each costs a request every round. */
 export const MAX_CHANNELS = 50;
@@ -109,6 +117,17 @@ export class SlackConnector implements Connector {
    * Failures are thrown: the host turns them into a status. Looks at the
    * permissions and the channels too, so a mistake shows when connecting.
    */
+  /** An item in words, for Ask (F13). A reply goes to the thread the message is in. */
+  describe(item: RawItem): ItemDescription | null {
+    if (item.kind !== "chat.message") return null;
+    const data = item.data as { id?: unknown; thread_id?: unknown };
+    const thread = typeof data.thread_id === "string" ? data.thread_id : data.id;
+    return describeChatMessage(item, {
+      provider: "Slack",
+      ...(typeof thread === "string" ? { reply: { type: MESSAGE, target: thread } } : {}),
+    });
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.identity(), signal);
     const { granted } = this.#client;

@@ -8,6 +8,7 @@ import { KeyedLock } from "../util/keyed-lock.ts";
 import type { ChatModel, ChatModelEvent, ChatModelMessage } from "./chat-model.ts";
 import {
   type ChatContextSource,
+  CONTEXT_ID_MAX,
   CONTEXT_KIND,
   type ContextBudget,
   type ContextItem,
@@ -289,7 +290,7 @@ export class ChatEngine {
    * (F13 AC1). Null when the kind is unknown or the item is gone.
    */
   async resolve(kind: string, id: string): Promise<ContextTarget | null> {
-    if (!CONTEXT_KIND.test(kind) || id.length === 0 || id.length > 512) return null;
+    if (!CONTEXT_KIND.test(kind) || id.length === 0 || id.length > CONTEXT_ID_MAX) return null;
     for (const source of this.#o.sources?.() ?? []) {
       if (!source.kinds.includes(kind)) continue;
       try {
@@ -752,7 +753,7 @@ function validItem(source: ChatContextSource, item: ContextItem): boolean {
     CONTEXT_KIND.test(item.kind) &&
     typeof item.id === "string" &&
     item.id.length > 0 &&
-    item.id.length <= 512 &&
+    item.id.length <= CONTEXT_ID_MAX &&
     typeof item.title === "string" &&
     typeof item.text === "string" &&
     (item.relevance === "match" || item.relevance === "recent") &&

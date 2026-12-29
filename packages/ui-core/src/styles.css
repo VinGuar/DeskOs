@@ -2797,6 +2797,19 @@ select.dk-input {
   line-height: 1.7;
 }
 
+.dk-item-link {
+  margin-top: 16px;
+}
+
+.dk-item-text {
+  margin-top: 24px;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Command palette. */
 .dk-overlay {
   position: fixed;

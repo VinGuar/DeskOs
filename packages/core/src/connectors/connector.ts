@@ -116,6 +116,41 @@ export const draftSchema = z.object({
 });
 export type Draft = z.output<typeof draftSchema>;
 
+/**
+ * What Ask may call an item (F13). `item` is anything else, named in its
+ * title. Plain words, so they are safe in a prompt.
+ */
+export const DESCRIBED_KINDS = ["message", "email", "event", "document", "item"] as const;
+export type DescribedKind = (typeof DESCRIBED_KINDS)[number];
+
+/** Longest title and text a description may have; the host cuts longer ones. */
+export const DESCRIBED_TITLE_MAX = 300;
+export const DESCRIBED_TEXT_MAX = 20_000;
+
+/**
+ * A synced item in words, for Ask and for showing it to the owner. Everything
+ * in it came from the source and is untrusted.
+ */
+export const itemDescriptionSchema = z
+  .object({
+    kind: z.enum(DESCRIBED_KINDS),
+    /** One line: a subject, a title, or who said it where. */
+    title: z.string().min(1).max(DESCRIBED_TITLE_MAX),
+    /** Who, when, and where in lines, then what was written. */
+    text: z.string().max(DESCRIBED_TEXT_MAX),
+    /** Where it opens at the source. */
+    link: z
+      .url({ protocol: /^https$/ })
+      .max(2048)
+      .optional(),
+    /** Where a reply to it would be drafted, for connectors that draft replies. */
+    reply: z
+      .object({ type: z.string().regex(DOTTED), target: z.string().min(1).max(512) })
+      .optional(),
+  })
+  .strict();
+export type ItemDescription = z.output<typeof itemDescriptionSchema>;
+
 export interface ActRequest {
   readonly type: string;
   readonly target: string;
@@ -143,6 +178,12 @@ export interface Connector {
   health(signal: AbortSignal): Promise<HealthReport>;
   fetchSince(cursor: string | null, signal: AbortSignal): Promise<FetchPage>;
   draft?(req: DraftRequest, signal: AbortSignal): Promise<Draft>;
+  /**
+   * An item this connector brought in, in words (F13), or null if Ask should
+   * not see it. Pure and quick: it reads only the item, which may have been
+   * purged (its `raw` keys gone).
+   */
+  describe?(item: RawItem): ItemDescription | null;
   /** Called only inside ApprovalGate.execute, with the approval that allowed it. */
   act?(req: ActRequest, approval: Approval, signal: AbortSignal): Promise<ActResult>;
 }
@@ -205,6 +246,9 @@ export function validateConnector(connector: Connector): void {
   z.array(capabilitySchema).parse(connector.capabilities);
   if (connector.capabilities.includes("draft") && typeof connector.draft !== "function") {
     throw new Error(`connector ${connector.id} claims draft but has no draft()`);
+  }
+  if (connector.describe !== undefined && typeof connector.describe !== "function") {
+    throw new Error(`connector ${connector.id} has a describe that is not a function`);
   }
   if (connector.capabilities.includes("act") && typeof connector.act !== "function") {
     throw new Error(`connector ${connector.id} claims act but has no act()`);

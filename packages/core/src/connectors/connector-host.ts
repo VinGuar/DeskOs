@@ -17,6 +17,8 @@ import {
   type ConnectorConfigInput,
   ConnectorFailure,
   connectorConfigSchema,
+  DESCRIBED_TEXT_MAX,
+  DESCRIBED_TITLE_MAX,
   type Draft,
   type DraftRequest,
   draftRequestSchema,
@@ -26,6 +28,9 @@ import {
   type Health,
   type HealthReport,
   healthSchema,
+  type ItemDescription,
+  itemDescriptionSchema,
+  type RawItem,
   validateConnector,
 } from "./connector.ts";
 
@@ -218,6 +223,52 @@ export class ConnectorHost {
 
   list(): ConnectorInfo[] {
     return [...this.#entries.values()].map(infoOf);
+  }
+
+  /**
+   * Connectors whose items Ask may read: they describe items and reading is
+   * on in their config. A connector refused by its source still counts, since
+   * what it brought in before is still here.
+   */
+  describing(): { id: string; provider: string }[] {
+    return [...this.#entries.values()]
+      .filter((e) => typeof e.connector.describe === "function" && readOn(e))
+      .map((e) => ({ id: e.connector.id, provider: e.connector.provider }));
+  }
+
+  /**
+   * One of a connector's items in words, checked; null when the connector is
+   * gone, does not describe, has reading off, or gives nothing usable. A reply
+   * address is kept only while drafting is on. Lines are kept, but a title is
+   * one line, and both are cut to size.
+   */
+  describe(id: string, item: RawItem): ItemDescription | null {
+    const entry = this.#entries.get(id);
+    if (!entry || typeof entry.connector.describe !== "function" || !readOn(entry)) return null;
+    let raw: unknown;
+    try {
+      raw = entry.connector.describe(item);
+    } catch (err) {
+      this.#report(err);
+      return null;
+    }
+    if (raw === null || typeof raw !== "object") return null;
+    const given = raw as Record<string, unknown>;
+    const parsed = itemDescriptionSchema.safeParse({
+      ...given,
+      ...(typeof given.title === "string" ? { title: oneLine(given.title) || "(untitled)" } : {}),
+      ...(typeof given.text === "string" ? { text: cutText(given.text) } : {}),
+    });
+    if (!parsed.success) {
+      this.#report(new ConnectorError(id, "malformed", "described an item in a malformed way"));
+      return null;
+    }
+    const { reply, ...rest } = parsed.data;
+    const drafts =
+      entry.config.enabled &&
+      entry.connector.capabilities.includes("draft") &&
+      entry.config.capabilities.includes("draft");
+    return reply !== undefined && drafts ? { ...rest, reply } : rest;
   }
 
   /** Union of effective capabilities over this workspace's connectors of a kind. PackHost reads this. */
@@ -494,6 +545,25 @@ export class ConnectorHost {
       // A throwing reporter must not break the host.
     }
   }
+}
+
+function readOn(entry: Entry): boolean {
+  return (
+    entry.config.enabled &&
+    entry.connector.capabilities.includes("read") &&
+    entry.config.capabilities.includes("read")
+  );
+}
+
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length <= DESCRIBED_TITLE_MAX ? line : `${line.slice(0, DESCRIBED_TITLE_MAX - 3)}...`;
+}
+
+function cutText(text: string): string {
+  return text.length <= DESCRIBED_TEXT_MAX
+    ? text
+    : `${text.slice(0, DESCRIBED_TEXT_MAX - 6)} [cut]`;
 }
 
 /** Implemented, enabled by config, and not blocked by an auth failure. */

@@ -51,6 +51,7 @@ import {
   ScratchSandboxProvider,
   SecretStore,
   SecretsLockedError,
+  SyncedContextSource,
   SyncedItemStore,
   type SyncState,
   sandboxProviderPoint,
@@ -250,6 +251,8 @@ export class WorkspaceRuntime {
   readonly signIns: SignIns;
   /** What connectors brought in. Untrusted third-party content (SPEC 9.4). */
   readonly synced: SyncedItemStore;
+  /** Ask's view of `synced`; also opens an item a citation names. */
+  readonly syncedSource: SyncedContextSource;
   /** Where each connector's sync stands. */
   readonly sync: ConnectorSync;
   /** What the owner does to connect each one, by id. */
@@ -292,6 +295,7 @@ export class WorkspaceRuntime {
     connectors: ConnectorHost;
     signIns: SignIns;
     synced: SyncedItemStore;
+    syncedSource: SyncedContextSource;
     sync: ConnectorSync;
     schedule: SyncSchedule;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
@@ -322,6 +326,7 @@ export class WorkspaceRuntime {
     this.connectors = parts.connectors;
     this.signIns = parts.signIns;
     this.synced = parts.synced;
+    this.syncedSource = parts.syncedSource;
     this.sync = parts.sync;
     this.#schedule = parts.schedule;
     this.connectorAuth = parts.connectorAuth;
@@ -523,10 +528,13 @@ export class WorkspaceRuntime {
       ...withClock,
     });
     // Core sources first, then any from enabled packs. All read only this workspace.
+    // What connectors brought in, as each connector describes it (M4-T09).
+    const syncedSource = new SyncedContextSource({ items: synced, host: connectors, ...withClock });
     const coreSources = [
       new NotesContextSource({ vault, index }),
       new WorkItemsContextSource({ vault, index }),
       new JobsContextSource({ jobs }),
+      syncedSource,
     ];
     const sources = () => [
       ...coreSources,
@@ -598,6 +606,7 @@ export class WorkspaceRuntime {
       connectors,
       signIns,
       synced,
+      syncedSource,
       sync,
       schedule,
       connectorAuth,
@@ -863,6 +872,7 @@ export class WorkspaceRuntime {
     await this.signIns.close();
     await this.#reevaluating;
     await this.chat.close().catch((err: unknown) => this.#onError(err));
+    this.syncedSource.close();
     this.#proposals.close();
     // Running agents stop first and their jobs become interrupted (F1 AC2).
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));

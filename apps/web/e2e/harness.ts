@@ -190,6 +190,8 @@ const chatModel = new FakeChatModel((req) => {
       ],
     };
   }
+  // What a connector brought in (M4-T09): the scripted GitHub's issue.
+  if (ref && /lettuce/i.test(question)) return `The slugs issue is still open [${ref}].`;
   if (/take your time/i.test(question)) {
     return { deltas: ["Thinking ", "it over"], end: "hang" };
   }

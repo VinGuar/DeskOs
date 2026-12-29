@@ -1,12 +1,15 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import { describeMail } from "@deskos/connector-mail";
 import {
   type Clock,
   type Connector,
   CorruptRecordError,
   cutText,
+  describeChatMessage,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   JsonStore,
   KeyedLock,
   type RawItem,
@@ -138,6 +141,13 @@ export class PasteConnector implements Connector {
       await this.#put(entries, id, known.pasted_at, null, null);
       return true;
     });
+  }
+
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    if (item.kind === ITEM_KINDS.chat) return describeChatMessage(item, { provider: "Pasted" });
+    if (item.kind === ITEM_KINDS.email) return describeMail(item, { provider: "Pasted" });
+    return null;
   }
 
   health(): Promise<HealthReport> {

@@ -3,8 +3,10 @@ import {
   type Clock,
   type Connector,
   ConnectorFailure,
+  describeCalendarEvent,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type RawItem,
   SnapshotStore,
   systemClock,
@@ -83,6 +85,13 @@ export class IcsConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "calendar.event"
+      ? describeCalendarEvent(item, { provider: "Calendar feed" })
+      : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     const { calendar } = await this.#read(signal);
     const { unreadable, unrepeated, leftOut, unknownZones } = calendar;

@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   type Clock,
   type Connector,
+  describeDocument,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type RawItem,
   systemClock,
 } from "@deskos/core";
@@ -64,6 +66,13 @@ export class DriveConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "docs.document"
+      ? describeDocument(item, { provider: "Google Docs" })
+      : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.driveStart(), signal);
     const count = [...this.#failures.values()].filter((n) => n >= MAX_TRIES).length;

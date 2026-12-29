@@ -64,7 +64,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 - [x] M4-T06 (CI run 51366692560) Draft support per connector. Send/act implemented but disabled by default and gated. GitHub comments and pull requests, Slack messages and thread replies, Gmail and Outlook replies.
 - [ ] M4-T07 Sync engine: cursors, pagination, backoff, rate limits, token refresh, revocation, health panel. Parts 1, 2, and 3 done: the engine, the store for items, the daemon syncing on a schedule, and the Connectors view with connecting there. Part 4: connectors gone from the config forgotten, sweeping (Google Calendar, Gmail), purging. All parts done; waits for CI.
 - [ ] M4-T08 Contract tests with recorded, scrubbed fixtures for every connector, plus failure modes. Part 1 done: one contract suite every connector answers, with failure modes, on its scripted service. Part 2 done: a public calendar feed recorded and replayed. Left (part 3): recording the owner's accounts, scrubbed; needs the owner to connect them.
-- [ ] M4-T09 Ask (F13) context sources for each connector, with citations; re-run F13 isolation, AI-off, injection tests.
+- [ ] M4-T09 Ask (F13) context sources for each connector, with citations; re-run F13 isolation, AI-off, injection tests. Done, waits for CI: every connector describes its items, one context source searches them, citations open an item view, replies draft through the connector.
 Exit: connectors sync into a workspace, health visible, no writes possible without approval.
 
 ## M5: Context restore (F3), triage (F4), meeting to agents (F5)

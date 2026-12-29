@@ -102,6 +102,45 @@ test("the chat panel opens over a view, answers with citations, and runs proposa
   expect(violations).toEqual([]);
 });
 
+test("Ask cites what a connector brought in, and the citation opens it (M4-T09)", async ({
+  page,
+}) => {
+  const violations = await open(page);
+  // The scripted GitHub's issue, once the first sync has stored it.
+  await expect
+    .poll(async () => {
+      const res = await page.request.get("/api/workspaces/home/connectors", {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const { connectors } = (await res.json()) as {
+        connectors: { id: string; sync?: { items: number } }[];
+      };
+      return connectors.find((c) => c.id === "gh")?.sync?.items ?? 0;
+    })
+    .toBeGreaterThan(0);
+
+  await page.keyboard.press("Control+j");
+  const ask = panel(page);
+  const box = ask.getByRole("textbox", { name: "Ask about this workspace" });
+  await box.fill("What about the slugs in the lettuce?");
+  await box.press("Enter");
+  const answer = ask.locator('[data-role="assistant"][data-status="complete"]').last();
+  await expect(answer).toContainText("The slugs issue is still open");
+
+  await answer.getByRole("button", { name: "Source S1: Issue #1: Slugs in the lettuce" }).click();
+  const source = page.getByRole("region", { name: "Source" });
+  await expect(
+    source.getByRole("heading", { name: "Issue #1: Slugs in the lettuce" }),
+  ).toBeVisible();
+  await expect(source).toContainText("Item from gh (github)");
+  await expect(source).toContainText("Repository: acme/garden (GitHub)");
+  await expect(source.getByRole("link", { name: "Open where it came from" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/garden/issues/1",
+  );
+  expect(violations).toEqual([]);
+});
+
 test("the palette asks the typed question, Stop ends an answer, and delete removes a conversation", async ({
   page,
 }) => {

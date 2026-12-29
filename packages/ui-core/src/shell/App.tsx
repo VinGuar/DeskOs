@@ -12,6 +12,7 @@ import {
   type NoteView,
   type PanelView,
   type PendingActionView,
+  type SyncedItemView,
   type UnsentActionView,
   type Vocabulary,
   type WorkspaceSummary,
@@ -24,6 +25,7 @@ import {
   type ChatState,
   chatErrorText,
   chatLabels,
+  ItemSourceView,
   NoteSourceView,
   useChat,
 } from "./chat.tsx";
@@ -53,7 +55,16 @@ import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
 
 export type { NavView, Theme } from "./sidebar.tsx";
+
 /** `source`: a note or work item opened from Ask. */
+/** What the source view shows: a note, a connector's item, or why neither opened. */
+interface SourceState {
+  note: NoteView | null;
+  item: SyncedItemView | null;
+  error: string | null;
+}
+const NO_SOURCE: SourceState = { note: null, item: null, error: null };
+
 export type View = NavView | "source";
 
 export const WORKSPACE_STORAGE_KEY = "deskos.workspace";
@@ -128,10 +139,7 @@ export function App(props: AppProps): ReactNode {
   // The open job, read by the live-update handler without resubscribing.
   const openJob = useRef<string | null>(init.review?.job.id ?? null);
   const [chatPanelOpen, setChatPanelOpen] = useState(init.chatPanelOpen ?? false);
-  const [source, setSource] = useState<{ note: NoteView | null; error: string | null }>({
-    note: null,
-    error: null,
-  });
+  const [source, setSource] = useState<SourceState>(NO_SOURCE);
   const sourceBack = useRef<View>("home");
   const composer = useRef<HTMLTextAreaElement | null>(null);
   const homeComposer = useRef<HTMLTextAreaElement | null>(null);
@@ -315,7 +323,7 @@ export function App(props: AppProps): ReactNode {
         setView("approvals");
         return;
       }
-      if (target.view !== "note" && target.view !== "work-item") {
+      if (target.view !== "note" && target.view !== "work-item" && target.view !== "item") {
         setError("That source cannot be opened here.");
         return;
       }
@@ -323,15 +331,20 @@ export function App(props: AppProps): ReactNode {
         if (v !== "source") sourceBack.current = v;
         return "source";
       });
-      setSource({ note: null, error: null });
+      setSource(NO_SOURCE);
       try {
+        if (target.view === "item") {
+          const item = await client.chatItem(current, target.id);
+          setSource({ ...NO_SOURCE, item });
+          return;
+        }
         const note = await client.note(
           current,
           target.view === "note" ? { path: target.id } : { id: target.id },
         );
-        setSource({ note, error: null });
+        setSource({ ...NO_SOURCE, note });
       } catch (err) {
-        setSource({ note: null, error: chatErrorText(err) });
+        setSource({ ...NO_SOURCE, error: chatErrorText(err) });
       }
     },
     [client, current, openJobPage],
@@ -348,7 +361,7 @@ export function App(props: AppProps): ReactNode {
           if (v !== "source") sourceBack.current = v;
           return "source";
         });
-        setSource({ note: null, error: chatErrorText(err) });
+        setSource({ ...NO_SOURCE, error: chatErrorText(err) });
       }
     },
     [client, current, openTarget],
@@ -732,7 +745,9 @@ export function App(props: AppProps): ReactNode {
         <JobsView jobs={jobs} labels={labels} onOpen={openJobPage} onHome={() => openChat(null)} />
       );
   } else if (view === "source") {
-    content = (
+    content = source.item ? (
+      <ItemSourceView item={source.item} onBack={() => setView(sourceBack.current)} />
+    ) : (
       <NoteSourceView
         note={source.note}
         error={source.error}

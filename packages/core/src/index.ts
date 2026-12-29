@@ -93,6 +93,7 @@ export {
 } from "./chat/claude-chat-model.ts";
 export {
   type ChatContextSource,
+  CONTEXT_ID_MAX,
   CONTEXT_KIND,
   type ContextBudget,
   type ContextItem,
@@ -164,6 +165,11 @@ export {
   NotesContextSource,
   WorkItemsContextSource,
 } from "./chat/sources.ts";
+export {
+  type DescribedItem,
+  type ItemDescriber,
+  SyncedContextSource,
+} from "./chat/synced-source.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export { checkActText, HIDDEN_CHARACTERS, refuseRequest } from "./connectors/act-text.ts";
 export type { ChatMessageData } from "./connectors/chat-message.ts";
@@ -178,6 +184,8 @@ export {
   type ConnectorConfigInput,
   ConnectorFailure,
   connectorConfigSchema,
+  DESCRIBED_KINDS,
+  type DescribedKind,
   type Draft,
   type DraftRequest,
   draftRequestSchema,
@@ -189,6 +197,8 @@ export {
   type HealthReport,
   type HealthStatus,
   healthSchema,
+  type ItemDescription,
+  itemDescriptionSchema,
   type Listing,
   listingSchema,
   type RawItem,
@@ -220,6 +230,17 @@ export {
   syncStateSchema,
 } from "./connectors/connector-sync.ts";
 export {
+  describeCalendarEvent,
+  describeChatMessage,
+  describeDocument,
+  described,
+  fieldLines,
+  httpsLink,
+  people,
+  personName,
+  purgedNote,
+} from "./connectors/describe.ts";
+export {
   type FolderLimits,
   type FolderListing,
   type FoundFile,
@@ -234,6 +255,7 @@ export {
   type SyncedItem,
   SyncedItemStore,
   type SyncedItemStoreOptions,
+  type SyncedItemsListener,
   syncedItemSchema,
 } from "./connectors/synced-items.ts";
 export {

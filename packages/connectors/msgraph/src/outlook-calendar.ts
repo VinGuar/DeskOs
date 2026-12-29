@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   type Clock,
   type Connector,
+  describeCalendarEvent,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type RawItem,
   SnapshotStore,
   systemClock,
@@ -74,6 +76,13 @@ export class OutlookCalendarConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "calendar.event"
+      ? describeCalendarEvent(item, { provider: "Outlook calendar" })
+      : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.calendar(), signal);
     const notes = [

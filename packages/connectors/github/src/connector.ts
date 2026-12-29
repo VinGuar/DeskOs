@@ -8,6 +8,7 @@ import {
   type DraftRequest,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type RawItem,
   systemClock,
 } from "@deskos/core";
@@ -26,6 +27,7 @@ import {
   type Walk,
   writeSeen,
 } from "./cursor.ts";
+import { describeGitHub } from "./describe.ts";
 import { type Endpoint, endpoints, writes } from "./endpoints.ts";
 import { OPEN_PULL, type PullToOpen, pullPreview, readPullToOpen } from "./pull-request.ts";
 import { refuse } from "./request.ts";
@@ -90,6 +92,11 @@ export class GitHubConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return describeGitHub(item);
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.viewer(), { signal });
     const [first] = this.#unreadable;

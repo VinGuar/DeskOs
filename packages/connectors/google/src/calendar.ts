@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   type Clock,
   type Connector,
+  describeCalendarEvent,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type Listing,
   type RawItem,
   systemClock,
@@ -81,6 +83,13 @@ export class GoogleCalendarConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "calendar.event"
+      ? describeCalendarEvent(item, { provider: "Google Calendar" })
+      : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.primaryCalendar(), signal);
     const [reason] = this.#unreadable.values();

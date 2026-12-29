@@ -3,11 +3,13 @@ import path from "node:path";
 import {
   type Clock,
   type Connector,
+  describeDocument,
   type FetchPage,
   type FolderLimits,
   type FolderListing,
   type FoundFile,
   type HealthReport,
+  type ItemDescription,
   isGone,
   isMissing,
   listFolder,
@@ -89,6 +91,11 @@ export class FolderConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "docs.document" ? describeDocument(item, { provider: "Folder" }) : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     const listing = await this.#list(signal);
     // Counts only: names of files need not be in the audit log.

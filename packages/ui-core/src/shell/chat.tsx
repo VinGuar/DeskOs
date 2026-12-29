@@ -20,6 +20,7 @@ import {
   type NoteView,
   type ProposalEditsInput,
   type ProposalOutcomeView,
+  type SyncedItemView,
   type Vocabulary,
 } from "../api/client.ts";
 import type { EventStream } from "../api/event-stream.ts";
@@ -786,13 +787,24 @@ function kindLabel(kind: string, labels: ChatLabels): string {
   if (kind === "work-item") return labels.workItem;
   if (kind === "job") return labels.job;
   if (kind === "reply") return "Reply draft";
-  return kind;
+  return ITEM_KINDS[kind] ?? kind;
 }
+
+/** What connectors bring in, as Ask names it. */
+const ITEM_KINDS: Record<string, string> = {
+  message: "Message",
+  email: "Email",
+  event: "Event",
+  document: "Document",
+  item: "Item",
+};
 
 function kindIcon(kind: string): IconName {
   if (kind === "work-item") return "task";
   if (kind === "job") return "bolt";
   if (kind === "reply") return "reply";
+  if (kind === "message" || kind === "email") return "chat";
+  if (kind === "event") return "clock";
   return "file";
 }
 
@@ -1053,6 +1065,54 @@ export function bodyWithoutTitle(body: string, title: string): string {
   const m = /^\s*#{1,6}[ \t]+(.*?)[ \t#]*(?:\r?\n|$)/.exec(body);
   if (!m || (m[1] ?? "").trim().toLowerCase() !== title.trim().toLowerCase()) return body;
   return body.slice(m[0].length).replace(/^\s*\n/, "");
+}
+
+/** Only https addresses open from DeskOS; the daemon checks the same. */
+function safeLink(link: string | undefined): string | null {
+  if (link === undefined) return null;
+  try {
+    return new URL(link).protocol === "https:" ? link : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Something a connector brought in, opened from a citation (M4-T09). Read
+ * only, shown as plain text exactly as Ask was sent it: none of it is markup.
+ */
+export function ItemSourceView(props: { item: SyncedItemView; onBack: () => void }): ReactNode {
+  const { item } = props;
+  const link = safeLink(item.link);
+  return (
+    <section className="dk-page dk-page-narrow" aria-label="Source">
+      <div className="dk-back-row">
+        <button
+          type="button"
+          className="dk-btn dk-btn-ghost dk-btn-sm dk-back"
+          onClick={props.onBack}
+        >
+          <Icon name="back" />
+          Back
+        </button>
+      </div>
+      <article>
+        <h1 className="dk-note-title">{item.title}</h1>
+        <p className="dk-note-path">
+          {`${ITEM_KINDS[item.kind] ?? item.kind} from ${item.connector} (${item.provider})`}
+        </p>
+        {link ? (
+          <p className="dk-item-link">
+            <a className="dk-btn dk-btn-sm" href={link} target="_blank" rel="noopener noreferrer">
+              <Icon name="globe" />
+              Open where it came from
+            </a>
+          </p>
+        ) : null}
+        <pre className="dk-item-text">{item.text}</pre>
+      </article>
+    </section>
+  );
 }
 
 /** A note or work item opened from a citation or an accepted proposal. Read only. */

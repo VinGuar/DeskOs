@@ -2,8 +2,10 @@ import {
   type Clock,
   type Connector,
   cutText,
+  describeDocument,
   type FetchPage,
   type HealthReport,
+  type ItemDescription,
   type RawItem,
   SnapshotStore,
   systemClock,
@@ -109,6 +111,13 @@ export class McpBridgeConnector implements Connector {
   }
 
   /** Failures are thrown: the host turns them into a status. */
+  /** An item in words, for Ask (F13). */
+  describe(item: RawItem): ItemDescription | null {
+    return item.kind === "docs.document"
+      ? describeDocument(item, { provider: "MCP server" })
+      : null;
+  }
+
   async health(signal: AbortSignal): Promise<HealthReport> {
     const offers = await this.#client.offers(signal);
     const missing = this.#calls.length > 0 ? await this.#missingTools(offers.tools, signal) : [];

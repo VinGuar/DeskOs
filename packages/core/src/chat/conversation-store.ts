@@ -24,8 +24,8 @@ export const chatSourceRefSchema = z.object({
     .optional(),
   /** What it is, for example `note` or `job`. */
   kind: z.string().min(1).max(40),
-  /** Its id in that kind. */
-  id: z.string().min(1).max(512),
+  /** Its id in that kind. Same cap as CONTEXT_ID_MAX in context.ts. */
+  id: z.string().min(1).max(600),
   title: z.string().max(200).optional(),
 });
 export type ChatSourceRef = z.output<typeof chatSourceRefSchema>;

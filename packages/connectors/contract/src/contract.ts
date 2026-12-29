@@ -5,6 +5,7 @@ import {
   ConnectorFailure,
   ConnectorHost,
   type FetchPage,
+  isRemoval,
   validateConnector,
 } from "@deskos/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -117,6 +118,43 @@ export function connectorContract(name: string, make: () => Promise<ContractWorl
         expect(typeof item.data === "object" && item.data !== null).toBe(true);
         // Never what tells the item apart.
         expect(item.raw).not.toContain("id");
+      }
+    });
+
+    it("describes what it reads for Ask, also once what somebody wrote is purged", async () => {
+      const { world, host, id, pass } = await setup();
+      await world.add();
+      const { items } = await pass(null);
+      const kept = items.filter((item) => !isRemoval(item));
+      expect(kept.length).toBeGreaterThan(0);
+      for (const item of kept) {
+        const described = host.describe(id, item);
+        expect(described, `${item.kind} ${item.source_id}`).not.toBeNull();
+        expect(described?.title.trim()).not.toBe("");
+        // Purged as SyncedItemStore.purge does it: the raw keys go.
+        const data = { ...(item.data as Record<string, unknown>) };
+        for (const key of item.raw ?? []) delete data[key];
+        const purged = { ...item, data, purged_at: "2027-01-01T00:00:00.000Z" };
+        expect(host.describe(id, purged), `${item.source_id} purged`).not.toBeNull();
+        if (item.raw === undefined) continue;
+        for (const key of item.raw) {
+          const written = (item.data as Record<string, unknown>)[key];
+          if (typeof written !== "string" || written.trim().length < 12) continue;
+          // What was purged is not in the description any more.
+          expect(host.describe(id, purged)?.text).not.toContain(written.trim());
+        }
+      }
+    });
+
+    it("gives reply addresses its own drafts take", async () => {
+      const { world, host, id, pass } = await setup();
+      await world.add();
+      const { items } = await pass(null);
+      for (const item of items.filter((i) => !isRemoval(i))) {
+        const reply = host.describe(id, item)?.reply;
+        if (reply === undefined) continue;
+        const draft = await host.draft(id, { ...reply, params: { text: "Thanks, will do." } });
+        expect(draft).toMatchObject({ type: reply.type, target: reply.target });
       }
     });
 
