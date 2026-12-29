@@ -85,8 +85,11 @@ describe("startServer", () => {
   it.skipIf(process.platform === "win32")(
     "kills a server whose launcher ended first and left it running",
     async () => {
-      const { client } = setup("orphan");
+      const { client } = setup("both");
       const { pid: server, launcher } = await ask(client);
+      // Ended by the test once the server has answered: one that ends by itself can be
+      // gone before a slow machine has started the server, and then nothing is answered.
+      process.kill(Number(launcher), "SIGTERM");
       await vi.waitFor(() => expect(isRunning(Number(launcher))).toBe(false), {
         timeout: 10_000,
         interval: 50,
