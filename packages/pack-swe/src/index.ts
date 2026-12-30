@@ -1,14 +1,16 @@
 /**
- * Software engineering pack (SPEC 3.4). M2-T01: vocabulary and the git
- * worktree sandbox provider. The agent runner, queue, and review screens
- * arrive in later M2 tasks.
+ * Software engineering pack (SPEC 3.4): vocabulary, the git worktree sandbox
+ * provider, and what the repository says about a work item.
  */
-import { definePack, sandboxProviderPoint } from "@deskos/core";
-import { type WorktreeProviderOptions, WorktreeSandboxProvider } from "./worktree-provider.ts";
+import { contextProviderPoint, definePack, sandboxProviderPoint } from "@deskos/core";
+import type { GitOptions } from "./git.ts";
+import { GitContextProvider } from "./git-context.ts";
+import { WorktreeSandboxProvider } from "./worktree-provider.ts";
 
+export { GitError, type GitOptions } from "./git.ts";
+export { type GitContextOptions, GitContextProvider } from "./git-context.ts";
 export {
   BRANCH_PREFIX,
-  GitError,
   MERGE_MODE,
   MergeConflictError,
   PUSH_MODE,
@@ -16,11 +18,10 @@ export {
   parseNumstat,
   RemoteError,
   WorkChangedError,
-  type WorktreeProviderOptions,
   WorktreeSandboxProvider,
 } from "./worktree-provider.ts";
 
-export function createSwePack(opts: WorktreeProviderOptions = {}) {
+export function createSwePack(opts: GitOptions = {}) {
   return definePack({
     manifest: {
       id: "swe",
@@ -41,6 +42,18 @@ export function createSwePack(opts: WorktreeProviderOptions = {}) {
         id: "worktrees",
         register(ctx) {
           ctx.contribute(sandboxProviderPoint, "git-worktree", new WorktreeSandboxProvider(opts));
+        },
+      },
+      {
+        id: "context",
+        register(ctx) {
+          const { folder } = ctx;
+          if (folder !== null)
+            ctx.contribute(
+              contextProviderPoint,
+              "repository",
+              new GitContextProvider({ ...opts, folder }),
+            );
         },
       },
     ],

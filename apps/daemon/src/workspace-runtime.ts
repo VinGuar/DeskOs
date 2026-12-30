@@ -486,6 +486,7 @@ export class WorkspaceRuntime {
     });
     const packs = new PackHost({
       workspaceId,
+      folder: config.path,
       catalog: opts.catalog,
       audit,
       bus: opts.bus,

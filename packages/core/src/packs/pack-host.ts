@@ -112,6 +112,11 @@ export interface FeatureContext {
   readonly workspaceId: string;
   readonly packId: string;
   readonly featureId: string;
+  /**
+   * The workspace folder, to look at. Changes go through the vault, a
+   * sandbox, or an approval. Null: the host was given none.
+   */
+  readonly folder: string | null;
   /** `{ type: "feature", id: "<pack>/<feature>" }`. */
   readonly actor: AuditActor;
   /** Aborts when the feature unloads. */
@@ -138,6 +143,8 @@ export interface FeatureContext {
 
 export interface PackHostOptions {
   workspaceId: string;
+  /** The workspace folder, absolute. */
+  folder?: string;
   catalog: PackCatalog;
   /** Must belong to the same workspace. */
   audit: AuditLog;
@@ -206,6 +213,7 @@ interface EnabledPack {
  */
 export class PackHost {
   readonly workspaceId: string;
+  readonly #folder: string | null;
   readonly #catalog: PackCatalog;
   readonly #audit: AuditLog;
   readonly #bus: WorkspaceBus | null;
@@ -235,6 +243,7 @@ export class PackHost {
       }
     }
     this.workspaceId = opts.workspaceId;
+    this.#folder = opts.folder ?? null;
     this.#catalog = opts.catalog;
     this.#audit = opts.audit;
     this.#bus = opts.bus ? opts.bus.forWorkspace(opts.workspaceId) : null;
@@ -487,6 +496,7 @@ export class PackHost {
       workspaceId: this.workspaceId,
       packId,
       featureId,
+      folder: this.#folder,
       actor,
       signal: unit.controller.signal,
       bus: this.#bus ? packBus(this.#bus, packId, unit) : null,

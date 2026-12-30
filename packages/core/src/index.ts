@@ -271,6 +271,7 @@ export {
   type RelatedItems,
   ThreadsContextProvider,
 } from "./context/core-providers.ts";
+export { JobsContextProvider } from "./context/jobs-provider.ts";
 export {
   type ContextProvider,
   type ContextSubject,

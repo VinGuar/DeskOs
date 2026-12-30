@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, realpath } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import {
   type ChangedFile,
@@ -13,7 +12,6 @@ import {
   KeyedLock,
   type PreparedDelivery,
   type RunProcessResult,
-  runProcess,
   type Sandbox,
   type SandboxDiff,
   type SandboxProvider,
@@ -23,6 +21,7 @@ import {
   systemClock,
 } from "@deskos/core";
 import { destinationOf, sameDestination } from "./destination.ts";
+import { GitError, type GitExec, type GitOptions, gitRunner } from "./git.ts";
 
 /** Branches DeskOS creates and is allowed to delete. Nothing else is touched. */
 export const BRANCH_PREFIX = "deskos/";
@@ -110,44 +109,18 @@ export class RemoteError extends Error {
   }
 }
 
-export class GitError extends Error {
-  readonly args: readonly string[];
-  readonly stderr: string;
-  constructor(args: readonly string[], result: RunProcessResult | null, detail?: string) {
-    const stderr = result?.stderr.trim() ?? "";
-    super(`git ${args.join(" ")} failed: ${detail ?? (stderr || `exit ${result?.code}`)}`);
-    this.name = "GitError";
-    this.args = args;
-    this.stderr = stderr;
-  }
-}
-
-export interface WorktreeProviderOptions {
-  /** The git executable. Default `git` from PATH. */
-  git?: string;
-  clock?: Clock;
-  /** Per git command. Default 2 minutes (large checkouts). */
-  timeoutMs?: number;
-  /** Added to this process's environment for every git call (tests: a hermetic config). */
-  env?: Readonly<Record<string, string>>;
-}
-
 /**
  * One git worktree on a new `deskos/<id>` branch per job. Design:
  * DECISIONS.md "Sandbox providers and pack-swe skeleton (M2-T01)".
  */
 export class WorktreeSandboxProvider implements SandboxProvider {
   readonly label = "Git worktree";
-  readonly #git: string;
+  readonly #git: GitExec;
   readonly #clock: Clock;
-  readonly #timeoutMs: number;
-  readonly #env: Readonly<Record<string, string>>;
 
-  constructor(opts: WorktreeProviderOptions = {}) {
-    this.#env = opts.env ?? {};
-    this.#git = opts.git ?? "git";
+  constructor(opts: GitOptions = {}) {
+    this.#git = gitRunner(opts);
     this.#clock = opts.clock ?? systemClock;
-    this.#timeoutMs = opts.timeoutMs ?? 120_000;
   }
 
   async create(spec: SandboxSpec, signal: AbortSignal): Promise<Sandbox> {
@@ -527,38 +500,10 @@ export class WorktreeSandboxProvider implements SandboxProvider {
     args: string[],
     cwd: string,
     signal?: AbortSignal,
-    maxOutputBytes = 16 * 1024 * 1024,
+    maxOutputBytes?: number,
     extra: { timeoutMs?: number; env?: Readonly<Record<string, string>> } = {},
   ): Promise<RunProcessResult> {
-    // core.longpaths: deep trees on Windows. No pager, no prompts, no color. No hooks: a
-    // hooks path can point into files the agent wrote, and DeskOS's own steps need none.
-    return runProcess(
-      this.#git,
-      [
-        "-c",
-        "core.longpaths=true",
-        "-c",
-        "color.ui=false",
-        "-c",
-        `core.hooksPath=${os.devNull}`,
-        ...args,
-      ],
-      {
-        cwd,
-        env: {
-          ...process.env,
-          ...this.#env,
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_PAGER: "cat",
-          LC_ALL: "C",
-          ...extra.env,
-        },
-        timeoutMs: extra.timeoutMs ?? this.#timeoutMs,
-        maxOutputBytes,
-        clock: this.#clock,
-        ...(signal ? { signal } : {}),
-      },
-    );
+    return this.#git(args, cwd, { signal, maxOutputBytes, ...extra });
   }
 }
 
