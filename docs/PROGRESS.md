@@ -126,7 +126,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. Tick M4-T07 once CI is green on part 4c, then M4-T08 parts 2 and 3 (HANDOFF.md).
+1. M5-T01, then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -138,6 +138,10 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 short session (owner-started)
+- Did: decided M5 starts while M4-T08 waits on the owner (DECISIONS.md "Spec deviations"), pointed HANDOFF at M5-T01, restarted the overnight loop.
+- Left off at: M5-T01, for the loop's first pass.
 
 ### 2026-12-29 session (owner-started)
 - Did: M4-T07 part 4b: connectors gone from the config are forgotten when the workspace opens; paste folders stay (`6a2b8c8`, CI green on all six). Part 4a: complete listings in the connector contract, sweeping in `ConnectorSync`, Google Calendar and Gmail send them (`31be274`, `b05d124`). Part 4c: purging what somebody wrote after `retention.raw_days` (`d81d1bd`). M4-T08 part 1: a contract suite every connector answers, with failure modes; it found GitHub taking "nothing readable" for success. The MCP orphan test race on macOS (`0569534`). MCP orphan test no longer asks a server whose input Node closed (`8b7e979`).
