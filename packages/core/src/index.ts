@@ -691,6 +691,15 @@ export {
   type TriageReasonCode,
 } from "./triage/rank.ts";
 export {
+  ReplyNotPossibleError,
+  type ReplyState,
+  ReplyWaitingError,
+  TRIAGE_APPROVAL_SOURCE,
+  TriageReplies,
+  type TriageRepliesOptions,
+  type TriageReplyRequest,
+} from "./triage/replies.ts";
+export {
   readSuggestion,
   SUGGESTION_PROMPT_VERSION,
   SUGGESTION_SYSTEM_PROMPT,

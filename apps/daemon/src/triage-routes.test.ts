@@ -332,3 +332,72 @@ describe("suggestions", () => {
     expect((await s.list("a")).items).toEqual([s.item]);
   });
 });
+
+describe("replies", () => {
+  const REPLY = "/workspaces/a/triage/reply";
+  async function review() {
+    const s = await setup();
+    await s.a.setConnectorToken("gh", ["fake", "one", "value"].join("-"), OWNER);
+    await s.a.sync.sync("gh");
+    const [item] = (await s.list("a")).items;
+    return { ...s, item, ask: { thread: item.thread, item: item.id, text: "Looks good." } };
+  }
+
+  it("puts the owner's text in the inbox of its workspace, and the list tells", async () => {
+    const s = await review();
+    expect(s.item).toMatchObject({ can_reply: true, reply_request: null });
+    const got = await s.call("POST", REPLY, s.ask);
+    expect(got).toEqual({ status: 201, json: { request: expect.any(String) } });
+    const { request } = got.json;
+    const { pending } = (await s.call("GET", "/workspaces/a/approvals")).json;
+    // Sending is off unless the config turns it on: it waits, and says so.
+    expect(pending).toMatchObject([
+      {
+        id: request,
+        source: "triage",
+        summary: "Comment on octo/garden#12:\n\nLooks good.",
+        blocked: expect.stringMatching(/turned off/),
+      },
+    ]);
+    expect(s.b.pending()).toEqual([]);
+    expect((await s.list("a")).items).toMatchObject([{ reply_request: request }]);
+    expect(await s.call("POST", REPLY, s.ask)).toEqual({
+      status: 409,
+      json: { error: "reply_waiting", request },
+    });
+
+    const { entries } = await s.a.audit.read();
+    const drafted = entries.filter((e) => e.action === "triage.reply_drafted");
+    expect(drafted).toMatchObject([
+      { actor: OWNER, target: s.ask.item, refs: { outputs: [`approvals:${request}`] } },
+    ]);
+    expect(JSON.stringify(drafted)).not.toContain("Looks good");
+  });
+
+  it("refuses what is gone, not seen, from another workspace, and nonsense", async () => {
+    const s = await review();
+    const post = async (body: object, to = REPLY) => {
+      const { status, json } = await s.call("POST", to, body);
+      return [status, json.error];
+    };
+    expect(await post({ ...s.ask, thread: "gh/none" })).toEqual([404, "unknown_triage_item"]);
+    expect(await post({ ...s.ask, item: "gh/other" })).toEqual([409, "triage_item_changed"]);
+    expect(await post(s.ask, "/workspaces/b/triage/reply")).toEqual([404, "unknown_triage_item"]);
+    expect(await post({ ...s.ask, text: " " })).toEqual([400, "bad_request"]);
+    // Nobody but the connector says where it goes.
+    expect(await post({ ...s.ask, target: "octo/other#1" })).toEqual([400, "bad_request"]);
+    // What the owner would not see in the inbox.
+    expect(await post({ ...s.ask, text: "Hi\u200b" })).toEqual([409, "reply_not_possible"]);
+    expect(s.a.pending()).toEqual([]);
+  });
+
+  it("cannot answer a paste", async () => {
+    const s = await setup();
+    await s.paste("a", "Is the shed locked?");
+    const [item] = (await s.list("a")).items;
+    expect(item).toMatchObject({ can_reply: false, reply_request: null });
+    const ask = { thread: item.thread, item: item.id, text: "Yes." };
+    const got = await s.call("POST", REPLY, ask);
+    expect(got).toMatchObject({ status: 409, json: { error: "reply_not_possible" } });
+  });
+});

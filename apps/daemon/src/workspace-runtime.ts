@@ -74,6 +74,8 @@ import {
   ThreadsContextProvider,
   TriageList,
   TriageMarks,
+  TriageReplies,
+  type TriageReplyRequest,
   TriageSuggester,
   triageChangedTopic,
   UnsentStore,
@@ -302,6 +304,8 @@ export class WorkspaceRuntime {
   readonly triage: TriageList;
   /** What a model suggests for items of `triage`, when the owner asks (F4 AC3). */
   readonly suggestions: SuggestionRuns;
+  /** The owner's replies to items of `triage`: into the inbox, sent once approved. */
+  readonly replies: TriageReplies;
   /** Where each connector's sync stands. */
   readonly sync: ConnectorSync;
   /** What the owner does to connect each one, by id. */
@@ -356,6 +360,7 @@ export class WorkspaceRuntime {
     syncedSource: SyncedContextSource;
     triage: TriageList;
     suggestions: SuggestionRuns;
+    replies: TriageReplies;
     sync: ConnectorSync;
     schedule: SyncSchedule;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
@@ -394,6 +399,7 @@ export class WorkspaceRuntime {
     this.syncedSource = parts.syncedSource;
     this.triage = parts.triage;
     this.suggestions = parts.suggestions;
+    this.replies = parts.replies;
     this.sync = parts.sync;
     this.#schedule = parts.schedule;
     this.connectorAuth = parts.connectorAuth;
@@ -741,6 +747,7 @@ export class WorkspaceRuntime {
       onChange: triageChanged,
       onError,
     });
+    const replies = new TriageReplies({ list: triage, connectors, approvals, unsent, onError });
     const chat = new ChatEngine({
       ...asking,
       workspaceId,
@@ -762,6 +769,7 @@ export class WorkspaceRuntime {
       syncedSource,
       triage,
       suggestions,
+      replies,
       sync,
       schedule,
       connectorAuth,
@@ -801,6 +809,7 @@ export class WorkspaceRuntime {
     await unsent.start();
     // Reply drafts still in the inbox from before a restart are sent once approved.
     proposals.start();
+    replies.start();
     await pulls.start();
     if (opts.paused) await runtime.pause();
     // After the packs, so jobs that need a pack's sandbox provider find it.
@@ -833,7 +842,11 @@ export class WorkspaceRuntime {
 
   /** Why approving a request would send nothing now. Null: it can be approved. */
   blocked(request: PendingAction): string | null {
-    return this.#proposals.blocked(request) ?? this.#pulls.blocked(request);
+    return (
+      this.#proposals.blocked(request) ??
+      this.replies.blocked(request) ??
+      this.#pulls.blocked(request)
+    );
   }
 
   /** How a job's work can be delivered, and what follows each way. */
@@ -983,6 +996,19 @@ export class WorkspaceRuntime {
     return result;
   }
 
+  /** Puts the owner's reply to an item of `triage` in the inbox. Sends nothing. */
+  async replyToTriage(request: TriageReplyRequest): Promise<PendingAction> {
+    const pending = await this.replies.draft(request, OWNER);
+    await this.audit.record({
+      actor: OWNER,
+      action: "triage.reply_drafted",
+      outcome: "ok",
+      target: request.item,
+      refs: { outputs: [`approvals:${pending.id}`] },
+    });
+    return pending;
+  }
+
   /** Where a connector's sync stands, for the owner. Without the cursor, which is the source's. */
   async syncStatus(id: string): Promise<SyncStatus> {
     const [state, items] = await Promise.all([this.sync.state(id), this.synced.count(id)]);
@@ -1084,6 +1110,7 @@ export class WorkspaceRuntime {
     await this.suggestions.close();
     this.triage.close();
     this.#proposals.close();
+    this.replies.close();
     // Running agents stop first and their jobs become interrupted (F1 AC2).
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
     await this.#pulls.close();

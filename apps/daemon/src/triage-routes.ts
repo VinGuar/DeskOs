@@ -1,6 +1,8 @@
 import {
   AiDisabledError,
   NoSuchTriageItemError,
+  ReplyNotPossibleError,
+  ReplyWaitingError,
   SuggestionBusyError,
   type SuggestionState,
   TRIAGE_PRIORITIES,
@@ -24,6 +26,10 @@ const priorityBody = z
 
 const suggestionBody = z.object({ thread: z.string().min(1), item: z.string().min(1) }).strict();
 
+/** What one answer takes at most. Connectors have limits of their own, mostly lower. */
+const MAX_REPLY_CHARS = 20_000;
+const replyBody = suggestionBody.extend({ text: z.string().trim().min(1).max(MAX_REPLY_CHARS) });
+
 type ReadBody = <S extends z.ZodType>(
   c: Context,
   schema: S,
@@ -36,8 +42,9 @@ type WithWorkspace = (
 
 /**
  * What waits on the owner in a workspace (F4), the most pressing first. What can
- * be done here: say that an item has the wrong priority, and ask a model what
- * it asks and for a reply to start from. All of it stays in DeskOS.
+ * be done here: say that an item has the wrong priority, ask a model what it
+ * asks and for a reply to start from, and put a reply in the Approvals inbox.
+ * Nothing here sends anything.
  */
 export function registerTriageRoutes(
   api: Hono,
@@ -48,10 +55,14 @@ export function registerTriageRoutes(
     withWorkspace(c, async (w) => {
       const all = await w.triage.read();
       const states = w.suggestions.follow(all);
+      const shown = all.slice(0, MAX_TRIAGE_ITEMS);
+      const replies = w.replies.follow(shown);
       return c.json({
-        items: all
-          .slice(0, MAX_TRIAGE_ITEMS)
-          .map((i) => ({ ...viewOf(i), ...suggestionOf(states.get(i.id)) })),
+        items: shown.map((i, n) => ({
+          ...viewOf(i),
+          ...replies[n],
+          ...suggestionOf(states.get(i.id)),
+        })),
         total: all.length,
       });
     }),
@@ -79,12 +90,8 @@ export function registerTriageRoutes(
         await w.suggestions.start(body.value);
         return c.json({ started: true }, 202);
       } catch (err) {
-        if (err instanceof NoSuchTriageItemError) {
-          return c.json({ error: "unknown_triage_item" }, 404);
-        }
-        if (err instanceof TriageItemChangedError) {
-          return c.json({ error: "triage_item_changed" }, 409);
-        }
+        const gone = notThere(c, err);
+        if (gone) return gone;
         if (err instanceof AiDisabledError) {
           return c.json({ error: "ai_disabled", detail: err.message }, 409);
         }
@@ -101,6 +108,34 @@ export function registerTriageRoutes(
       return c.json({ cancelled: w.suggestions.cancel(body.value.item) });
     }),
   );
+
+  // Where it goes is the item's to say, not the caller's. It is sent once approved in the inbox.
+  api.post("/workspaces/:ws/triage/reply", (c) =>
+    withWorkspace(c, async (w) => {
+      const body = await readBody(c, replyBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      try {
+        return c.json({ request: (await w.replyToTriage(body.value)).id }, 201);
+      } catch (err) {
+        const gone = notThere(c, err);
+        if (gone) return gone;
+        if (err instanceof ReplyWaitingError) {
+          return c.json({ error: "reply_waiting", request: err.request }, 409);
+        }
+        if (err instanceof ReplyNotPossibleError) {
+          return c.json({ error: "reply_not_possible", detail: err.message }, 409);
+        }
+        throw err;
+      }
+    }),
+  );
+}
+
+/** The item the owner named is not the one that waits now. */
+function notThere(c: Context, err: unknown): Response | null {
+  if (err instanceof NoSuchTriageItemError) return c.json({ error: "unknown_triage_item" }, 404);
+  if (err instanceof TriageItemChangedError) return c.json({ error: "triage_item_changed" }, 409);
+  return null;
 }
 
 /** Next to the item's own ask and priority, never in their place. Nothing when none was asked for. */

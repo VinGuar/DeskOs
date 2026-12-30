@@ -1479,3 +1479,15 @@
 - `GET .../triage` gives an item `suggestion` (`ask` with the ids it follows from, `reply`, `reply_dropped`, `model`, `generated_at`) and `suggestion_run` (`running`, `problem`), both left out when none was asked for. `ask`, priority, score, and reasons of the item are the same with and without (AC6). `triage.changed` is sent when one begins and ends.
 - An earlier suggestion stays until a new one is made, also when the new one fails.
 - No new dependencies.
+
+## 2026-12-30: Using a reply (M5-T04, part 3c)
+- `TriageReplies` in `packages/core/src/triage/replies.ts`, as `WorkspaceRuntime.replies`: its own `ConnectorRequests` with the source `triage`, part of `WorkspaceRuntime.blocked`, and started again after a restart. The connector drafts it, it waits in Approvals, and it is sent once approved there.
+- `POST /api/workspaces/:ws/triage/reply` `{ thread, item, text }` gives 201 `{ request }` (the approval's id), 404 `unknown_triage_item`, or 409 `triage_item_changed`, `reply_waiting` (with `request`), or `reply_not_possible` (with `detail`, the connector's own words). It takes no address: where a reply goes is the item's to say (AC6).
+- The text is the owner's, whether it began as a suggestion or not, so replying works with AI off (AC3). The rules for the model's reply (no links, no numbers) do not apply to it. Connectors still refuse hidden characters and what is too long.
+- One reply at a time per place, counting requests of every source, so a second click or a reply from Ask to the same message makes no second request. Cost: two matters on one pull request are answered one after the other. The other way round is not checked: Ask still drafts while one from triage waits.
+- `GET .../triage` gives each item `can_reply` (its connector drafts) and `reply_request` (the id of the one that waits, or null). Items in `also` have neither: only the item itself is answered. With sending off a reply can still be drafted; Approvals then says why it cannot be sent, as for Ask.
+- An item stays in the list until the next sync brings the owner's reply back. Alternative: hide it once sent. Rejected: the source says what was answered, not DeskOS.
+- Audited as `triage.reply_drafted`: the item's id and the request's. No text.
+- Known limit: nothing stops a reply that still has a gap in square brackets; the owner sees it in Approvals. M5-T05's editor should point at it.
+- AC4: `apps/daemon/src/send-paths.test.ts` tries replies from Ask and from triage before, without, and after an approval, on a scripted GitHub, and fails when the source gets another call to `act`, another `ConnectorRequests`, or another connector write. The third path, pull requests, is covered in `pull-requests.test.ts`.
+- No new dependencies.
