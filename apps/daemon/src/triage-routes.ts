@@ -150,11 +150,14 @@ function suggestionOf(state: SuggestionState | undefined) {
   };
 }
 
-type Hidden = "page" | "links" | "reply" | "also";
+type Hidden = "page" | "links" | "reply" | "found" | "also";
 type TriageView = Omit<TriageItem, Hidden> & { also?: TriageView[] };
 
-/** Without what only the daemon needs: pages to compare, and where a reply goes. */
+/**
+ * Without what only the daemon needs: pages to compare, and where a reply goes.
+ * What packs found is told by `reasons`.
+ */
 function viewOf<T extends TriageItem>(item: T): Omit<T, Hidden> & { also?: TriageView[] } {
-  const { page: _, links: __, reply: ___, also, ...shown } = item;
+  const { page: _, links: __, reply: ___, found: ____, also, ...shown } = item;
   return also === undefined ? shown : { ...shown, also: also.map((i) => viewOf(i)) };
 }

@@ -3,6 +3,7 @@ import { type Clock, systemClock } from "../clock.ts";
 import type { SyncedItemStore } from "../connectors/synced-items.ts";
 import { defineTopic } from "../events/bus.ts";
 import { markTriage } from "./feedback.ts";
+import { addFindings, foundItem, gatherFindings, type TriageSignalProvider } from "./findings.ts";
 import { type TriageHost, type TriageItem, triageItemOf } from "./item.ts";
 import { joinSources } from "./join.ts";
 import type { TriageMarks } from "./marks.ts";
@@ -21,12 +22,15 @@ export interface TriageListOptions {
   marks: TriageMarks;
   /** The owner's time zone, an IANA name. Asked at every read: laptops travel. */
   zone: () => string;
+  /** What packs contribute (`triageSignalPoint`). Asked at every read. */
+  signals?: () => readonly { id: string; provider: TriageSignalProvider }[];
   /**
    * What `read` gave last may no longer hold. Called once until the next
    * `read`, however much changes. Time passing alone does not call it.
    */
   onChange?: () => void;
   clock?: Clock;
+  onError?: (err: unknown) => void;
 }
 
 export interface MarkRequest {
@@ -86,6 +90,11 @@ export class TriageList {
   /** One was added, taken away, or set up differently: what its items give may differ. */
   connectorsChanged(): void {
     for (const known of this.#connectors.values()) known.dirty = "all";
+    this.#changed();
+  }
+
+  /** A pack was turned on or off: `signals` may give others. */
+  signalsChanged(): void {
     this.#changed();
   }
 
@@ -152,13 +161,27 @@ export class TriageList {
     for (const id of this.#connectors.keys()) if (!ids.has(id)) this.#connectors.delete(id);
     for (const id of ids) await this.#catchUp(id, zone);
     const marks = await this.#opts.marks.all();
+    const { signals, onError } = this.#opts;
+    const given = await gatherFindings({
+      providers: signals?.() ?? [],
+      clock: this.#clock,
+      ...(onError ? { onError } : {}),
+    });
     // Asked again: one may have been turned off meanwhile.
     const still = this.#readable();
     const all = [...this.#connectors]
       .filter(([id]) => still.has(id))
       .flatMap(([, known]) => [...known.items.values()]);
     const now = new Date(this.#clock.now());
-    return rankTriage(joinSources(foldThreads(all, { now })), { now, zone, marks });
+    const items = await addFindings(
+      foldThreads(all, { now }),
+      given.filter((f) => still.has(f.connector)),
+      async (f) => {
+        const stored = await this.#opts.items.get(f.connector, f.source_id);
+        return stored ? foundItem(this.#opts.host, f, stored) : null;
+      },
+    );
+    return rankTriage(joinSources(items), { now, zone, marks });
   }
 
   async #catchUp(id: string, zone: string): Promise<void> {

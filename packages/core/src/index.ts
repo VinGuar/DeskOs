@@ -660,6 +660,12 @@ export {
   triageMarkSchema,
 } from "./triage/feedback.ts";
 export {
+  MAX_FOUND_POINTS,
+  type TriageFinding,
+  type TriageSignalProvider,
+  triageSignalPoint,
+} from "./triage/findings.ts";
+export {
   type TriageEvidence,
   type TriageHost,
   type TriageItem,

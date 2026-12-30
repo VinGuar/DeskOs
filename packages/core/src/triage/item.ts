@@ -39,6 +39,12 @@ export interface TriageItem {
   readonly links?: readonly string[];
   /** The items it rests on, this one first. */
   readonly evidence: readonly TriageEvidence[];
+  /** What packs found about it (`addFindings`), the weightiest first. */
+  readonly found?: readonly {
+    readonly provider: string;
+    readonly text: string;
+    readonly points: number;
+  }[];
   /** The same matter in other places, whole, newest first (`joinSources`). */
   readonly also?: readonly TriageItem[];
 }

@@ -30,6 +30,9 @@ const place = (i: RankedTriageItem) => TRIAGE_PRIORITIES.indexOf(i.priority);
 const notBelow = (a: RankedTriageItem, b: RankedTriageItem) =>
   place(a) < place(b) || (place(a) === place(b) && a.score >= b.score);
 
+const found = (...points: number[]) =>
+  points.map((p, n) => ({ provider: "garden.pumps", text: `Pump ${n} stands still`, points: p }));
+
 const signalsArb = fc.uniqueArray(fc.constantFrom(...TRIAGE_SIGNALS));
 const itemArb = fc
   .record({
@@ -246,5 +249,31 @@ describe("rankTriage", () => {
     );
     expect(got.map((i) => i.id)).toEqual(["c", "b", "a"]);
     expect(rankTriage([], when)).toEqual([]);
+  });
+});
+
+describe("what packs found", () => {
+  it("makes an item one that can wait, and says why", () => {
+    const got = rank(item("chat/x", [], { found: found(15) }));
+    expect(got).toMatchObject({ priority: "can_wait", score: 15 });
+    expect(got.reasons).toEqual([
+      { code: "found", points: 15, provider: "garden.pumps", text: "Pump 0 stands still" },
+    ]);
+    // Nobody waits for an answer, however old it is.
+    const old = item("chat/x", [], { at: "2026-10-01T09:00:00Z", found: found(15) });
+    expect(rank(old)).toMatchObject({ priority: "can_wait", score: 15 });
+  });
+
+  it("only adds its points to what asks more already", () => {
+    fc.assert(
+      fc.property(itemArb, fc.integer({ min: 0, max: 20 }), (i, points) => {
+        const before = rank(i);
+        const after = rank({ ...i, found: found(points) });
+        const asks = place(before) <= TRIAGE_PRIORITIES.indexOf("can_wait");
+        expect(after.priority).toBe(asks ? before.priority : "can_wait");
+        expect(after.score).toBe(before.score + points);
+        expect(after.reasons.reduce((sum, r) => sum + r.points, 0)).toBe(after.score);
+      }),
+    );
   });
 });

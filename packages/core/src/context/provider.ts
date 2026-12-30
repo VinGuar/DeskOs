@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { type Clock, systemClock } from "../clock.ts";
+import type { Clock } from "../clock.ts";
 import type { ContextFact, WorkItem } from "../entities/notes.ts";
 import { defineExtensionPoint } from "../packs/extension-points.ts";
 import { redactSecrets } from "../redact/secrets.ts";
+import { answerInTime } from "../util/answer-in-time.ts";
 import { cutText, oneLine, tidyText } from "../util/text.ts";
 import { noteTimestampSchema } from "../vault/schema.ts";
 
@@ -136,7 +137,12 @@ export async function gatherContext(opts: GatherOptions): Promise<GatheredContex
   const answers = await Promise.all(
     providers.map(async ({ id, provider }) => {
       try {
-        const given = await ask(provider, subject, signal, opts);
+        const given = await answerInTime((s) => provider.collect(subject, s), {
+          label: provider.label,
+          timeoutMs: opts.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS,
+          signal,
+          ...(opts.clock ? { clock: opts.clock } : {}),
+        });
         return { id, facts: checked(id, given, report) };
       } catch (err) {
         if (!signal.aborted) report(err);
@@ -149,34 +155,6 @@ export async function gatherContext(opts: GatherOptions): Promise<GatheredContex
     facts: answers.flatMap((a) => a.facts ?? []),
     failed: answers.filter((a) => a.facts === null).map((a) => a.id),
   };
-}
-
-async function ask(
-  provider: ContextProvider,
-  subject: ContextSubject,
-  outer: AbortSignal,
-  opts: { clock?: Clock; timeoutMs?: number },
-): Promise<readonly ProvidedFact[]> {
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  outer.addEventListener("abort", stop, { once: true });
-  const timer = (opts.clock ?? systemClock).setTimeout(
-    stop,
-    opts.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS,
-  );
-  try {
-    const late = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener(
-        "abort",
-        () => reject(new Error(`${provider.label}: no answer in time`)),
-        { once: true },
-      );
-    });
-    return await Promise.race([provider.collect(subject, controller.signal), late]);
-  } finally {
-    timer.cancel();
-    outer.removeEventListener("abort", stop);
-  }
 }
 
 function checked(id: string, given: unknown, report: (err: unknown) => void): ContextFact[] {

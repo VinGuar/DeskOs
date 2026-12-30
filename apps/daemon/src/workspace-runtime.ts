@@ -78,6 +78,7 @@ import {
   type TriageReplyRequest,
   TriageSuggester,
   triageChangedTopic,
+  triageSignalPoint,
   UnsentStore,
   Vault,
   VaultWatcher,
@@ -653,7 +654,10 @@ export class WorkspaceRuntime {
       host: connectors,
       marks: new TriageMarks({ internalDir, onError, ...withClock }),
       zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+      signals: () =>
+        packs.contributions(triageSignalPoint).map((c) => ({ id: c.id, provider: c.value })),
       onChange: triageChanged,
+      onError,
       ...withClock,
     });
     const withinSeconds = config.context.update_within_seconds ?? DEFAULT_UPDATE_WITHIN_SECONDS;
@@ -678,7 +682,11 @@ export class WorkspaceRuntime {
       ...withClock,
     });
     const packChanges = [packEnabledTopic, packDisabledTopic, packFeaturesChangedTopic].map(
-      (topic) => bus.subscribe(topic, () => snapshots.refresh()),
+      (topic) =>
+        bus.subscribe(topic, () => {
+          snapshots.refresh();
+          triage.signalsChanged();
+        }),
     );
     // What accepted Ask proposals may do: vault drafts, and reply drafts into the inbox.
     // Jobs started from the assistant (Start on a job card): queued like any

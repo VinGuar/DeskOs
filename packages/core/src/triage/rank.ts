@@ -42,7 +42,8 @@ export const TRIAGE_WEIGHTS = {
   elsewhere: 5,
   nothing_asked: 0,
 } as const satisfies Record<TriageSignal, number> & Record<string, number>;
-export type TriageReasonCode = keyof typeof TRIAGE_WEIGHTS | FeedbackCode;
+/** `found`: a pack says so, with points of its own (`MAX_FOUND_POINTS`). */
+export type TriageReasonCode = keyof typeof TRIAGE_WEIGHTS | FeedbackCode | "found";
 
 export interface TriageReason {
   readonly code: TriageReasonCode;
@@ -51,6 +52,9 @@ export interface TriageReason {
   readonly item?: string;
   /** With `marked_signal`: which one. */
   readonly signal?: TriageSignal;
+  /** With `found`: which pack's contribution, and what it says, to be shown as it is. */
+  readonly provider?: string;
+  readonly text?: string;
 }
 
 export interface RankedTriageItem extends TriageItem {
@@ -120,6 +124,8 @@ type Learned = (item: TriageItem) => readonly TriageReason[];
  * direct conversation, with a question, does it make one pressing. What is joined under an item
  * lifts it to where that would stand by itself and a few points further, so a
  * link to an item gains its sender next to nothing.
+ * What a pack found makes an item one that can wait, at least, and adds a few
+ * points; it never makes one pressing.
  * `marks` are the owner's "wrong priority": one decides where its own item
  * stands, all of them together move others a few points (`TriageFeedback`).
  * `zone` is the owner's time zone (an IANA name): a whole day ends with theirs.
@@ -186,15 +192,21 @@ function rankOne(item: TriageItem, { now, today }: When, learned: Learned): Rank
     item.at === undefined ? 0 : Math.max(0, Math.floor((now - Date.parse(item.at)) / DAY_MS));
   const old =
     age >= OLD_DAYS && due === undefined && !has(["review_asked", "assigned", ...OPEN_ASK]);
-  const priority = priorityOf(has, due, old);
+  const asked = priorityOf(has, due, old);
+  const found = item.found ?? [];
+  const lifted = found.length > 0 && comparePriority("can_wait", asked) < 0;
+  const priority = lifted ? "can_wait" : asked;
 
   const reasons: TriageReason[] = [...new Set(item.signals)].map((code) => ({
     code,
     points: TRIAGE_WEIGHTS[code],
   }));
+  for (const { provider, text, points } of found) {
+    reasons.push({ code: "found", points, provider, text });
+  }
   if (due !== undefined) reasons.push({ code: due, points: TRIAGE_WEIGHTS[due] });
   // Nobody waits for an answer to what asks nothing.
-  if (priority !== "fyi" && priority !== "noise") {
+  if (asked !== "fyi" && asked !== "noise") {
     if (old) reasons.push({ code: "old", points: TRIAGE_WEIGHTS.old });
     else if (age > 0) {
       const points = Math.min(age, MAX_WAITING_DAYS) * TRIAGE_WEIGHTS.waiting;
@@ -213,7 +225,7 @@ function rankOne(item: TriageItem, { now, today }: When, learned: Learned): Rank
   };
 }
 
-const keyOf = (r: TriageReason): string => `${r.code} ${r.signal ?? ""}`;
+const keyOf = (r: TriageReason): string => `${r.code} ${r.signal ?? r.text ?? ""}`;
 
 type Due = "overdue" | "due_today" | "due_soon" | "due_later";
 

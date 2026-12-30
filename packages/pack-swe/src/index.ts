@@ -1,15 +1,22 @@
 /**
  * Software engineering pack (SPEC 3.4): vocabulary, the git worktree sandbox
- * provider, and what the repository, its pull requests, and the terminal say
- * about a work item.
+ * provider, what the repository, its pull requests, and the terminal say about
+ * a work item, and failing checks for the triage list.
  */
-import { contextProviderPoint, definePack, sandboxProviderPoint } from "@deskos/core";
+import {
+  contextProviderPoint,
+  definePack,
+  sandboxProviderPoint,
+  triageSignalPoint,
+} from "@deskos/core";
+import { CheckSignals } from "./check-signals.ts";
 import type { GitOptions } from "./git.ts";
 import { GitContextProvider } from "./git-context.ts";
 import { PullRequestContextProvider } from "./pull-context.ts";
 import { TerminalContextProvider } from "./terminal-context.ts";
 import { WorktreeSandboxProvider } from "./worktree-provider.ts";
 
+export { CheckSignals } from "./check-signals.ts";
 export { GitError, type GitOptions } from "./git.ts";
 export { checkedOutBranch, type GitContextOptions, GitContextProvider } from "./git-context.ts";
 export { PullRequestContextProvider } from "./pull-context.ts";
@@ -67,6 +74,13 @@ export function createSwePack(opts: GitOptions = {}) {
             );
           if (terminal !== null)
             ctx.contribute(contextProviderPoint, "terminal", new TerminalContextProvider(terminal));
+        },
+      },
+      {
+        id: "triage",
+        register(ctx) {
+          const { items } = ctx;
+          if (items !== null) ctx.contribute(triageSignalPoint, "checks", new CheckSignals(items));
         },
       },
     ],

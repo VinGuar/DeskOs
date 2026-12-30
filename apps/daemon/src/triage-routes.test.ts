@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { HttpFetch } from "@deskos/connector-github";
 import { PackCatalog, triageChangedTopic } from "@deskos/core";
+import { swePack } from "@deskos/pack-swe";
 import { FakeChatModel, FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { builtInConnectors } from "./connectors.ts";
@@ -44,9 +45,16 @@ const answers: Record<string, unknown> = {
   ],
   "/graphql": { data: { repository: { open: { nodes: [] }, closed: { nodes: [] } } } },
 };
-const github: HttpFetch = async (href) => Response.json(answers[new URL(href).pathname] ?? []);
+const scripted =
+  (all: Record<string, unknown>): HttpFetch =>
+  async (href) =>
+    Response.json(all[new URL(href).pathname] ?? []);
 
-async function setup(model = new FakeChatModel(() => ""), ai: object = {}) {
+async function setup(
+  model = new FakeChatModel(() => ""),
+  ai: object = {},
+  github = scripted(answers),
+) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const keychain = new FakeKeychain();
@@ -67,7 +75,7 @@ async function setup(model = new FakeChatModel(() => ""), ai: object = {}) {
     Daemon.start({
       configDir,
       keychain,
-      catalog: new PackCatalog([]),
+      catalog: new PackCatalog([swePack]),
       port: 0,
       chatModel: model,
       connectorProviders: builtInConnectors({ fetch: github }),
@@ -399,5 +407,79 @@ describe("replies", () => {
     const ask = { thread: item.thread, item: item.id, text: "Yes." };
     const got = await s.call("POST", REPLY, ask);
     expect(got).toMatchObject({ status: 409, json: { error: "reply_not_possible" } });
+  });
+});
+
+describe("failing checks, from the software pack", () => {
+  const RUNS = "/repos/octo/garden/actions/runs";
+  const sha = "a".repeat(40);
+  const run = (id: number, conclusion: string) => ({
+    id,
+    name: "test",
+    display_title: "Pond filter",
+    run_number: id,
+    event: "push",
+    status: "completed",
+    conclusion,
+    head_sha: sha,
+    head_branch: "topic",
+    html_url: `https://github.com/octo/garden/actions/runs/${id}`,
+    created_at: NOW,
+    updated_at: NOW,
+  });
+  async function own(packs: string[]) {
+    const [pull] = answers["/repos/octo/garden/pulls"] as object[];
+    const all = {
+      ...answers,
+      "/repos/octo/garden/pulls": [{ ...pull, user: person("octo", 1), requested_reviewers: [] }],
+      [RUNS]: { total_count: 1, workflow_runs: [run(1, "failure")] },
+    };
+    const s = await setup(undefined, { packs }, scripted(all));
+    await s.a.setConnectorToken("gh", ["fake", "one", "value"].join("-"), OWNER);
+    expect(await s.a.sync.sync("gh")).toMatchObject({ outcome: "ok" });
+    return s;
+  }
+
+  it("lists the owner's pull request with the reason, and what is said about it", async () => {
+    const s = await own(["swe"]);
+    const { items, total } = await s.list("a");
+    expect(total).toBe(1);
+    expect(items[0]).toMatchObject({
+      title: "Pull request #12: Pond filter",
+      priority: "can_wait",
+      score: 15,
+      reasons: [
+        {
+          code: "found",
+          points: 15,
+          provider: "swe.checks",
+          text: "Checks failed on your pull request: test",
+        },
+      ],
+      evidence: [{ provider: "github", link: PULL }],
+    });
+    expect(items[0]).not.toHaveProperty("found");
+    await s.paste("a", `Can you look at ${PULL} today?`);
+    expect((await s.list("a")).items).toMatchObject([
+      { id: items[0].id, priority: "needs_reply", also: [{ sender: { name: "Kim" } }] },
+    ]);
+
+    // The owner can put it elsewhere, like any other.
+    const ask = { thread: items[0].thread, item: items[0].id, priority: "noise" };
+    expect((await s.call("PUT", "/workspaces/a/triage/priority", ask)).status).toBe(200);
+    expect((await s.list("a")).items).toMatchObject([{ priority: "noise" }]);
+  });
+
+  it("goes with the pack, and is not there without it", async () => {
+    const s = await own(["swe"]);
+    expect((await s.list("a")).total).toBe(1);
+    const told: string[] = [];
+    s.daemon.bus.subscribe(triageChangedTopic, (e) => void told.push(e.workspace_id));
+    await s.a.packs.disable("swe");
+    await expect.poll(() => told, { timeout: 5000 }).toEqual(["a"]);
+    expect(await s.list("a")).toEqual({ items: [], total: 0 });
+
+    const without = await own([]);
+    expect(await without.list("a")).toEqual({ items: [], total: 0 });
   });
 });

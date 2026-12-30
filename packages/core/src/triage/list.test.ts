@@ -6,6 +6,7 @@ import type { RawItem } from "../connectors/connector.ts";
 import { ConnectorHost } from "../connectors/connector-host.ts";
 import { describeCalendarEvent, describeChatMessage } from "../connectors/describe.ts";
 import { SyncedItemStore } from "../connectors/synced-items.ts";
+import type { TriageFinding, TriageSignalProvider } from "./findings.ts";
 import { TriageList } from "./list.ts";
 import { TriageMarks } from "./marks.ts";
 import { triageCalendarEvent, triageChatMessage } from "./notes.ts";
@@ -51,13 +52,20 @@ async function setup() {
     clock,
   });
   const items = new SyncedItemStore({ internalDir, workspaceId: "ws", clock });
-  const state = { zone: "America/New_York", told: 0 };
+  const state = {
+    zone: "America/New_York",
+    told: 0,
+    signals: [] as { id: string; provider: TriageSignalProvider }[],
+    errors: [] as unknown[],
+  };
   const list: TriageList = new TriageList({
     items,
     host,
     marks: new TriageMarks({ internalDir, clock }),
     zone: () => state.zone,
+    signals: () => state.signals,
     onChange: () => state.told++,
+    onError: (err) => state.errors.push(err),
     clock,
   });
   cleanups.push(() => list.close());
@@ -280,5 +288,73 @@ describe("TriageList", () => {
       expect(state.told).toBe(1);
       expect(await shown()).toEqual(["needs_reply", undefined]);
     });
+  });
+});
+
+describe("what packs found", () => {
+  const signal = (find: () => Promise<unknown>) => ({
+    id: "garden.pumps",
+    provider: { label: "Pumps", find: find as () => Promise<TriageFinding[]> },
+  });
+  const about = (source_id: string, connector = "one"): TriageFinding => ({
+    connector,
+    source_id,
+    text: "The pump stands still",
+    points: 15,
+  });
+
+  it("makes an item of what nobody asks about, for as long as the pack says so", async () => {
+    const { items, list, state } = await setup();
+    // The owner's own message waits on nobody.
+    await items.store("one", [message("a", "Filled the pond", { from_me: true })]);
+    await list.read();
+    state.told = 0;
+    state.signals = [signal(async () => [about("message:a")])];
+    list.signalsChanged();
+    expect(state.told).toBe(1);
+    expect(await list.read()).toMatchObject([
+      {
+        id: "one/message:a",
+        thread: "one/message:a",
+        priority: "can_wait",
+        signals: [],
+        reasons: [{ code: "found", text: "The pump stands still", provider: "garden.pumps" }],
+        evidence: [{ id: "one/message:a", provider: "Chat" }],
+      },
+    ]);
+    state.signals = [];
+    expect((await list.read()).filter((i) => i.found !== undefined)).toEqual([]);
+  });
+
+  it("names only what is there and may be read", async () => {
+    const { host, items, list, state } = await setup();
+    await items.store("one", [message("a", "Filled the pond")]);
+    state.signals = [
+      signal(async () => [about("message:a"), about("message:gone"), about("message:a", "three")]),
+    ];
+    expect((await list.read()).map((i) => i.id)).toEqual(["one/message:a"]);
+    await host.configure("one", { enabled: false });
+    expect(await list.read()).toEqual([]);
+    expect(state.errors).toEqual([]);
+  });
+
+  it("is there without a pack that fails or gives nonsense", async () => {
+    const { items, list, state } = await setup();
+    await items.store("one", [message("a", "Is it done?")]);
+    state.signals = [
+      signal(async () => {
+        throw new Error("no luck");
+      }),
+      signal(async () => "nonsense"),
+      signal(async () => [{ ...about("message:a"), points: 1000 }]),
+    ];
+    const got = await list.read();
+    expect(got.map((i) => i.id)).toEqual(["one/message:a"]);
+    expect(got[0]).not.toHaveProperty("found");
+    expect(state.errors.map((e) => (e as Error).message)).toEqual([
+      "no luck",
+      "triage signal garden.pumps did not give a list",
+      "triage signal garden.pumps gave 1 malformed findings",
+    ]);
   });
 });
