@@ -68,7 +68,7 @@ Exit: F2 AC met. Mode switching works on a real mac and a real Windows machine (
 Exit: connectors sync into a workspace, health visible, no writes possible without approval.
 
 ## M5: Context restore (F3), triage (F4), meeting to agents (F5)
-- [ ] M5-T01 Context providers in `pack-swe` and generic providers in core. Part 1 done: the provider contract, and core's conversations and events. Part 2a done: jobs (core) and the repository (`pack-swe`). Part 2b-1 done: the linked pull request, its reviews and checks. Part 2b-2 done: its unresolved review comments. Part 3a done: terminal history (opt-in store, redaction, facts). Part 3b-1 done: the recorder, and a wrapper that runs one command and keeps it. Left: part 3b-2, lines for shell profiles that record commands by themselves.
+- [x] M5-T01 Context providers in `pack-swe` and generic providers in core. Part 1 done: the provider contract, and core's conversations and events. Part 2a done: jobs (core) and the repository (`pack-swe`). Part 2b-1 done: the linked pull request, its reviews and checks. Part 2b-2 done: its unresolved review comments. Part 3a done: terminal history (opt-in store, redaction, facts). Part 3b-1 done: the recorder, and a wrapper that runs one command and keeps it. Part 3b-2 done: lines for shell profiles that record commands by themselves.
 - [ ] M5-T02 Snapshot engine and brief UI, AI-off fallback, citation checker.
 - [ ] M5-T03 Triage ingestion, normalization, dedupe.
 - [ ] M5-T04 Deterministic ranking and reasons, feedback weights, AI ask-extraction and draft replies.
