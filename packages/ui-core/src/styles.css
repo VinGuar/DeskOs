@@ -3855,3 +3855,91 @@ select.dk-input {
   font-size: 15px;
   font-weight: 600;
 }
+
+/* Triage: what waits on the owner */
+.dk-triage-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 12px 16px;
+}
+
+.dk-triage-item + .dk-triage-item {
+  border-top: 1px solid var(--dk-border);
+}
+
+.dk-triage-title {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dk-triage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--dk-text-3);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.dk-triage-due {
+  color: var(--dk-text-2);
+  font-weight: 500;
+}
+
+.dk-triage-ask {
+  padding-left: 10px;
+  border-left: 2px solid var(--dk-border-strong);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.dk-triage-why {
+  color: var(--dk-text-3);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.dk-triage-why ul {
+  display: inline;
+  margin: 0;
+  padding: 0 0 0 4px;
+  list-style: none;
+}
+
+.dk-triage-why li {
+  display: inline;
+}
+
+.dk-triage-why li + li::before {
+  content: "; ";
+}
+
+.dk-triage-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+
+.dk-triage-sources > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dk-triage-sources .dk-tag,
+.dk-triage-sources a {
+  flex: none;
+}
+
+.dk-triage-sources button {
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}

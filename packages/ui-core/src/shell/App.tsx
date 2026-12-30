@@ -51,6 +51,7 @@ import {
 } from "./modes.tsx";
 import { type PastesState, PastesView, usePastes } from "./pastes.tsx";
 import { type NavItem, type NavView, Sidebar, type Theme } from "./sidebar.tsx";
+import { pressing, type TriageState, TriageView, useTriage } from "./triage.tsx";
 import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
 import {
@@ -119,6 +120,7 @@ export interface AppProps {
     pastes: Partial<PastesState>;
     connectors: Partial<ConnectorsState>;
     work: Partial<WorkState>;
+    triage: Partial<TriageState>;
   }>;
 }
 
@@ -207,6 +209,14 @@ export function App(props: AppProps): ReactNode {
     workspaceId: current,
     onUnauthorized: fail,
     ...(init.work ? { initial: init.work } : {}),
+  });
+
+  const triage = useTriage({
+    client,
+    stream,
+    workspaceId: current,
+    onUnauthorized: fail,
+    ...(init.triage ? { initial: init.triage } : {}),
   });
 
   const loadPending = useCallback(
@@ -301,6 +311,8 @@ export function App(props: AppProps): ReactNode {
   const goTo = useCallback(
     (v: NavView) => {
       if (v === "jobs") openReview(null);
+      // Time alone moves things too: a date comes near and nothing tells.
+      if (v === "triage") triage.refresh();
       if (v === "work") {
         work.open(null);
         work.refresh();
@@ -311,7 +323,16 @@ export function App(props: AppProps): ReactNode {
       if (v === "approvals" && current !== null) void loadPending(current);
       setView(v);
     },
-    [openReview, work.open, work.refresh, pastes.refresh, connectors.refresh, current, loadPending],
+    [
+      openReview,
+      triage.refresh,
+      work.open,
+      work.refresh,
+      pastes.refresh,
+      connectors.refresh,
+      current,
+      loadPending,
+    ],
   );
 
   const openJobPage = useCallback(
@@ -568,6 +589,13 @@ export function App(props: AppProps): ReactNode {
     view === "pastes" || (pastes.state.places ?? []).length > 0 || pastes.state.problems.length > 0;
   const nav: NavItem[] = [
     { id: "home", label: "Home", icon: "home" },
+    {
+      id: "triage",
+      label: "Triage",
+      icon: "list",
+      count: pressing(triage.state.items),
+      countLabel: "waiting for you",
+    },
     { id: "work", label: itemLabels.plural, icon: "task" },
     {
       id: "jobs",
@@ -600,6 +628,7 @@ export function App(props: AppProps): ReactNode {
   const commands = useMemo<PaletteCommand[]>(() => {
     const views: [NavView, string][] = [
       ["home", "Home"],
+      ["triage", "Triage"],
       ["work", itemsWord],
       ["jobs", jobsWord],
       ["approvals", "Approvals"],
@@ -804,6 +833,10 @@ export function App(props: AppProps): ReactNode {
       ) : (
         <JobsView jobs={jobs} labels={labels} onOpen={openJobPage} onHome={() => openChat(null)} />
       );
+  } else if (view === "triage") {
+    content = (
+      <TriageView state={triage.state} onOpen={(id) => void openTarget({ view: "item", id })} />
+    );
   } else if (view === "work") {
     content =
       work.state.openId !== null ? (

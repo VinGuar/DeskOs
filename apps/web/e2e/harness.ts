@@ -151,6 +151,14 @@ writeFileSync(
           },
         ],
       },
+      {
+        // What waits on the owner (F4), pasted below. No other spec uses it.
+        id: "desk",
+        name: "Front desk",
+        type: "side-project",
+        path: path.join(root, "desk"),
+        connectors: [{ id: "notes", kind: "chat", provider: "paste", capabilities: ["read"] }],
+      },
     ],
   }),
 );
@@ -476,6 +484,15 @@ const daemon = await Daemon.start({
 });
 
 await daemon.workspace("home")?.setConnectorToken("gh", "token", OWNER);
+
+for (const text of [
+  "The bench is painted.",
+  "The <b>hose</b> leaks. Can you fix it by tomorrow?",
+]) {
+  // "Tomorrow" is a date only when the message has one.
+  const paste = { text, from: "Kim", channel: "yard", at: new Date().toISOString() };
+  await daemon.workspace("desk")?.addPaste("notes", paste, OWNER);
+}
 
 const control = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://control");

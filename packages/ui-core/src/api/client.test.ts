@@ -329,6 +329,25 @@ describe("DaemonClient", () => {
     ]);
   });
 
+  it("reads what waits on the owner, and refuses an item without reasons", async () => {
+    const item = {
+      id: "talk/m1",
+      thread: "talk/t1",
+      title: "Pond",
+      priority: "needs_reply",
+      reasons: [{ code: "question", points: 20 }],
+      evidence: [{ id: "talk/m1", provider: "paste", title: "Pond" }],
+      can_reply: false,
+    };
+    let items: object[] = [item];
+    const { fetchImpl, seen } = fakeFetch(() => ({ status: 200, body: { items, total: 7 } }));
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    expect(await client.triage("w/1")).toEqual({ items: [item], total: 7 });
+    expect(seen[0]?.url).toBe("/api/workspaces/w%2F1/triage");
+    items = [{ ...item, reasons: undefined }];
+    await expect(client.triage("w")).rejects.toMatchObject({ code: "malformed" });
+  });
+
   it("asks for a summary and stops it, with the id in the body", async () => {
     const { fetchImpl, seen } = fakeFetch((url) =>
       url.endsWith("/cancel")

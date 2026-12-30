@@ -1068,7 +1068,7 @@ export function bodyWithoutTitle(body: string, title: string): string {
 }
 
 /** Only https addresses open from DeskOS; the daemon checks the same. */
-function safeLink(link: string | undefined): string | null {
+export function safeLink(link: string | undefined): string | null {
   if (link === undefined) return null;
   try {
     return new URL(link).protocol === "https:" ? link : null;

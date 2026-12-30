@@ -381,7 +381,7 @@ export function WorkView(props: {
 
 const priorityLabel = (p: string): string => p.charAt(0).toUpperCase() + p.slice(1);
 
-function Failure(props: { text: string }): ReactNode {
+export function Failure(props: { text: string }): ReactNode {
   return (
     <p className="dk-callout" data-tone="danger" role="alert">
       <Icon name="alert" />

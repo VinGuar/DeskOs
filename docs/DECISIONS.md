@@ -1503,3 +1503,12 @@
 - `PullItems` (`pull-items.ts` in pack-swe) reads the pull requests and what belongs to them, for this and for the context provider. Each keeps its own copy: features load and unload by themselves. `answerInTime` (`util/answer-in-time.ts`) is the time limit context providers had, now shared.
 - Known limits: a check that failed long ago stays listed until the pull request is closed, or the owner marks it. Pull requests stored before the `author` mark existed say nothing until they are read again. Not tried on the real GitHub.
 - No new dependencies.
+
+## 2026-12-30: The triage list in the app (M5-T05, part 1)
+- `packages/ui-core/src/shell/triage.tsx`: `useTriage` lives in the shell, so the sidebar counts whatever view is open. It reads the list again on `triage.changed`, when the connection comes back, and each time the owner goes to the view (a date comes near without an event). `TriageView` only groups and words what the daemon ranked: it never sorts.
+- The count is what somebody waits for: `blocking_someone` and `needs_reply`. The rest is in the list, uncounted.
+- When a joined message decided where an item stands, its ask and its date are shown, with its sender's name, because the reasons speak of them. Its reasons stand under its title ("Because of ...").
+- Reasons are worded in the UI, by code. A code or a priority the UI does not know is still shown (the code with spaces, the group "Other"). Points are not shown: they compare within one priority only. `found` shows the pack's text as it is.
+- Sources: one of each place is always in sight (F4 AC5), the rest of a long thread folded. A source opens DeskOS's item view, and the globe next to it opens the page at the source, https only.
+- Everything written by others is plain text, never markdown.
+- The e2e harness has a workspace of its own for this ("Front desk", pasted chat). No new dependencies.

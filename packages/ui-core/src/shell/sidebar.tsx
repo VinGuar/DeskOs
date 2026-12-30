@@ -12,6 +12,7 @@ import { Icon, type IconName, Logo } from "./icons.tsx";
 
 export type NavView =
   | "home"
+  | "triage"
   | "work"
   | "jobs"
   | "approvals"

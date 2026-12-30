@@ -291,6 +291,52 @@ export const syncedItemViewSchema = z.looseObject({
 });
 export type SyncedItemView = z.output<typeof syncedItemViewSchema>;
 
+/** A synced item something in triage rests on. Opens like a citation of an item. */
+export const triageEvidenceSchema = z.looseObject({
+  id: z.string(),
+  provider: z.string(),
+  title: z.string(),
+  link: z.string().optional(),
+});
+export type TriageEvidenceView = z.output<typeof triageEvidenceSchema>;
+
+/** One matter in one place. All that is written in it came from outside. */
+const triageMatterSchema = z.looseObject({
+  id: z.string(),
+  /** Stays the same while a conversation goes on; `id` does not. */
+  thread: z.string(),
+  title: z.string(),
+  sender: z.looseObject({ name: z.string() }).optional(),
+  at: z.string().optional(),
+  ask: z.string().optional(),
+  /** A date or a moment, and the sender's words it was read from. */
+  deadline: z.string().optional(),
+  due: z.string().optional(),
+  evidence: z.array(triageEvidenceSchema),
+});
+export type TriageMatterView = z.output<typeof triageMatterSchema>;
+
+export const triageReasonSchema = z.looseObject({
+  code: z.string(),
+  points: z.number(),
+  /** Id of the one in `also` it speaks of. Without it: the item itself. */
+  item: z.string().optional(),
+  signal: z.string().optional(),
+  text: z.string().optional(),
+});
+export type TriageReasonView = z.output<typeof triageReasonSchema>;
+
+/** Something that waits on the owner (F4), ranked by the daemon. */
+export const triageItemSchema = triageMatterSchema.extend({
+  priority: z.string(),
+  /** Where the rules have it, when the owner put it where it is. */
+  by_rules: z.string().optional(),
+  reasons: z.array(triageReasonSchema),
+  /** The same matter in other places. */
+  also: z.array(triageMatterSchema).optional(),
+});
+export type TriageItemView = z.output<typeof triageItemSchema>;
+
 export const workItemViewSchema = z.looseObject({
   id: z.string(),
   title: z.string(),
@@ -941,6 +987,15 @@ export class DaemonClient {
       z.object({ note: noteViewSchema }),
     );
     return r.note;
+  }
+
+  /** What waits on the owner, the most pressing first. `total` can be more than what came. */
+  async triage(workspaceId: string): Promise<{ items: TriageItemView[]; total: number }> {
+    return this.#call(
+      "GET",
+      `${ws(workspaceId)}/triage`,
+      z.object({ items: z.array(triageItemSchema), total: z.number() }),
+    );
   }
 
   /** Work items, unfinished first. `total` can be more than what came. */
