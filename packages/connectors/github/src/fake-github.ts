@@ -9,6 +9,13 @@ interface Pull {
   state: string;
   sha: string;
   reviews: { id: number; at: number | null }[];
+  threads?: Thread[];
+}
+interface Thread {
+  resolved?: boolean;
+  outdated?: boolean;
+  path: string;
+  says: { by: string | null; text: string; at: number; pending?: boolean }[];
 }
 interface Run {
   id: number;
@@ -41,10 +48,12 @@ export class FakeGitHub {
 
   static sha = shaOf;
 
-  readonly fetch: HttpFetch = async (href) => {
+  readonly fetch: HttpFetch = async (href, init) => {
     const url = new URL(href);
     this.before(url.pathname);
     for (const [end, answer] of this.refuse) if (url.pathname.endsWith(end)) return answer();
+    if (url.pathname === "/graphql") return this.#query(init);
+    if ((init.method ?? "GET") !== "GET") return new Response("{}", { status: 404 });
     const body = this.#answer(url);
     if (body === null) return new Response("{}", { status: 404 });
     if (!Array.isArray(body)) return Response.json(body);
@@ -54,6 +63,44 @@ export class FakeGitHub {
       headers: next === null ? {} : { link: `<${next}>; rel="next"` },
     });
   };
+
+  /** Takes the two queries the connector has, by their variables. Cursors are positions. */
+  #query(init: RequestInit): Response {
+    const { query, variables: v } = JSON.parse(String(init.body)) as {
+      query: string;
+      variables: { owner?: string; name?: string; number?: number; after?: string };
+    };
+    if (init.method !== "POST" || !v.owner || !v.name) return new Response("{}", { status: 400 });
+    const threads = (p: Pull, from: number, size: number) => {
+      const all = p.threads ?? [];
+      const to = from + Math.min(size, this.pageSize);
+      return {
+        pageInfo: { hasNextPage: to < all.length, endCursor: String(to) },
+        nodes: all.slice(from, to).map(threadJson),
+      };
+    };
+    if (v.number !== undefined) {
+      const pull = this.pulls.find((p) => p.id === v.number);
+      const pullRequest = pull && { reviewThreads: threads(pull, Number(v.after), 100) };
+      return Response.json({ data: { repository: { pullRequest: pullRequest ?? null } } });
+    }
+    const newest = [...this.pulls].sort((a, b) => b.updated - a.updated);
+    const by = (alias: string, open: boolean) => {
+      const first = Number(
+        new RegExp(`${alias}: pullRequests\\([^)]*first: (\\d+)`).exec(query)?.[1],
+      );
+      return newest.filter((p) => (p.state === "open") === open).slice(0, first);
+    };
+    const open = by("open", true).map((p) => ({
+      number: p.id,
+      url,
+      reviewThreads: threads(p, 0, 50),
+    }));
+    const closed = by("closed", false).map((p) => ({ number: p.id }));
+    return Response.json({
+      data: { repository: { open: { nodes: open }, closed: { nodes: closed } } },
+    });
+  }
 
   #page(url: URL, all: unknown[]): { page: unknown[]; next: string | null } {
     const size = Math.min(this.pageSize, Number(url.searchParams.get("per_page")));
@@ -119,6 +166,25 @@ function pullJson(p: Pull) {
     merged_at: null,
     head: end,
     base: end,
+  };
+}
+
+function threadJson(t: Thread) {
+  return {
+    isResolved: t.resolved ?? false,
+    isOutdated: t.outdated ?? false,
+    path: t.path,
+    line: t.outdated ? null : 14,
+    comments: {
+      totalCount: t.says.length,
+      nodes: t.says.slice(0, 10).map((c) => ({
+        author: c.by === null ? null : { login: c.by },
+        body: c.text,
+        state: c.pending ? "PENDING" : "SUBMITTED",
+        url: `${url}c`,
+        createdAt: iso(c.at),
+      })),
+    },
   };
 }
 

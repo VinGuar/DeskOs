@@ -1,6 +1,6 @@
 import path from "node:path";
 import { connectorContract, FaultyFetch } from "@deskos/connector-contract";
-import { FakeClock, makeTempDir } from "@deskos/testkit";
+import { FAKE_CLOCK_EPOCH, FakeClock, makeTempDir } from "@deskos/testkit";
 import { GitHubClient } from "./client.ts";
 import { GitHubConnector } from "./connector.ts";
 import { FakeGitHub } from "./fake-github.ts";
@@ -24,6 +24,18 @@ connectorContract("GitHub", async () => {
     internalDir: path.join(t.dir, ".deskos"),
     // Each one changed a second after the last.
     add: () => {
+      const at = Math.floor(clock.now() / 1000) - 600 + n;
+      const says = [{ by: "kim", text: "Is this meant to run twice?", at }];
+      hub.pulls = [
+        {
+          id: 1000,
+          updated: Math.floor(FAKE_CLOCK_EPOCH / 1000) - 600,
+          state: "open",
+          sha: FakeGitHub.sha(1),
+          reviews: [],
+          threads: [{ path: "src/a.ts", says }],
+        },
+      ];
       hub.issues.push({ id: n, updated: Math.floor(clock.now() / 1000) - 600 + n });
       n++;
     },

@@ -50,7 +50,16 @@ interface Checks {
   checks: readonly { key: string; name: string; result: CheckResult; order: number }[];
   at: string | undefined;
 }
-type Known = Pull | Review | Checks;
+interface Threads {
+  type: "threads";
+  repository: string;
+  number: number;
+  /** False when there may be more. */
+  complete: boolean;
+  threads: readonly { by: string; path: string; outdated: boolean }[];
+  at: string | undefined;
+}
+type Known = Pull | Review | Checks | Threads;
 
 /** In the order they are told. */
 const CHECK_RESULTS = ["failed", "needs action", "cancelled", "running", "passed"] as const;
@@ -64,9 +73,10 @@ interface Entry {
 
 /**
  * Pull requests about the work item, from the workspace's code hosts: how each
- * stands, and for an open one what reviewers said and how its checks are.
- * Whether a review comment was dealt with is not known here, so nothing claims
- * it. Design: DECISIONS.md "Pull request facts (M5-T01, part 2b)".
+ * stands, and for an open one the reviewers' verdicts, which of their comments
+ * nobody resolved, and how its checks are. Never what a comment says: that has
+ * a retention period. Design: DECISIONS.md "Connected items for packs (M5-T01,
+ * part 2b)" and "Unresolved review comments (M5-T01, part 2b-2)".
  */
 export class PullRequestContextProvider implements ContextProvider {
   readonly label = "Pull requests";
@@ -134,7 +144,11 @@ export class PullRequestContextProvider implements ContextProvider {
       if (!open(pull)) continue;
       const all = known.get(connector) as ReadonlyMap<string, Known>;
       const ref = (sourceId: string) => factRef("item", `${connector}/${sourceId}`);
-      facts.push(...reviewFact(pull, all, ref), ...checksFact(pull, all, ref));
+      facts.push(
+        ...reviewFact(pull, all, ref),
+        ...threadsFact(pull, all, ref),
+        ...checksFact(pull, all, ref),
+      );
     }
     return facts;
   }
@@ -254,6 +268,34 @@ function reviewFact(
   ];
 }
 
+/** Nothing when the source says nothing: it may also have refused to tell. */
+function threadsFact(
+  pull: Pull,
+  all: ReadonlyMap<string, Known>,
+  ref: (sourceId: string) => string,
+): ProvidedFact[] {
+  for (const [id, item] of all) {
+    if (item.type !== "threads" || item.number !== pull.number || !same(item, pull)) continue;
+    const { threads, complete, at } = item;
+    if (threads.length === 0) continue;
+    // What still stands on the current code first.
+    const ordered = [...threads].sort((a, b) => Number(a.outdated) - Number(b.outdated));
+    const places = [...new Set(ordered.map((t) => `${t.by} on ${t.path}`))];
+    const outdated = threads.filter((t) => t.outdated).length;
+    return [
+      {
+        label: `Unresolved comments of #${pull.number}`,
+        value: `${complete ? "" : "at least "}${threads.length} (${listed(places)})${
+          outdated > 0 ? `, ${outdated} on code that changed since` : ""
+        }`,
+        source_ref: ref(id),
+        ...(at === undefined ? {} : { observed_at: at }),
+      },
+    ];
+  }
+  return [];
+}
+
 /** Checks of the newest commit only: older ones say nothing about what would be merged. */
 function checksFact(
   pull: Pull,
@@ -364,6 +406,24 @@ function readItem(item: RawItem): Known | null {
       if (number === undefined || verdict === undefined || at === undefined) return null;
       const by = text(record(data.user).login) ?? "someone";
       return { type: "review", repository, number, by, verdict, at };
+    }
+    case "review.threads": {
+      const number = count(data.pull_number);
+      if (number === undefined) return null;
+      const threads = list(data.threads).flatMap((t) => {
+        const { path, by, outdated } = record(t);
+        const where = text(path);
+        if (where === undefined) return [];
+        return [{ by: text(by) ?? "someone", path: where, outdated: outdated === true }];
+      });
+      return {
+        type: "threads",
+        repository,
+        number,
+        complete: data.complete !== false,
+        threads,
+        at,
+      };
     }
     case "check.run": {
       const sha = text(data.head_sha);

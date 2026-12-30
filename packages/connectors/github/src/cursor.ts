@@ -2,11 +2,19 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 /** What is read per repository, in this order. */
-export const RESOURCES = ["pulls", "issues", "commits", "runs", "statuses", "deployments"] as const;
+export const RESOURCES = [
+  "pulls",
+  "issues",
+  "commits",
+  "runs",
+  "statuses",
+  "deployments",
+  "threads",
+] as const;
 export type Resource = (typeof RESOURCES)[number];
 
 /** The host allows 4096 characters. The rest goes to `MAX_REPOSITORIES` repositories. */
-export const MAX_PAGE_LINK = 900;
+export const MAX_PAGE_LINK = 600;
 export const MAX_REPOSITORIES = 20;
 
 const KEYS: Readonly<Record<Resource, string>> = {
@@ -16,6 +24,7 @@ const KEYS: Readonly<Record<Resource, string>> = {
   runs: "r",
   statuses: "s",
   deployments: "d",
+  threads: "t",
 };
 const HASH = /^[\w-]{8}$/;
 const SEEN = /^([0-9a-z]{1,7})?(?:\.([\w-]{8}))?$/;

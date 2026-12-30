@@ -107,6 +107,36 @@ export function describeGitHub(item: RawItem & { purged_at?: string }): ItemDesc
         { link: data.html_url, ...comment(n) },
       );
     }
+    case "review.threads": {
+      const n = num(data.pull_number);
+      const threads = Array.isArray(data.threads) ? data.threads.map(record) : [];
+      const comments = Array.isArray(data.comments) ? data.comments.map(record) : [];
+      const count = `${data.complete === false ? "at least " : ""}${threads.length}`;
+      const each = threads.map((t, i) => {
+        const line = num(t?.line);
+        const place = `${text(t?.path) ?? "?"}${line === undefined ? "" : `, line ${line}`}`;
+        const about = `${place}${t?.outdated === true ? " (the code changed since)" : ""}, by ${text(t?.by) ?? "someone"}`;
+        const said = comments
+          .filter((c) => c?.thread === i)
+          .map((c) => `${text(c?.by) ?? "someone"}: ${text(c?.text) ?? "(empty)"}`);
+        const more = said.length > 0 ? (num(t?.count) ?? 0) - said.length : 0;
+        return [about, ...said, ...(more > 0 ? [`(${more} more)`] : [])].join("\n");
+      });
+      const lines = fieldLines([
+        where,
+        ["Pull request", n === undefined ? undefined : `#${n}`],
+        ["Not resolved", count],
+        ["Latest", item.occurred_at],
+      ]);
+      const note = purgedNote(item);
+      return described(
+        "item",
+        `Unresolved review comments on pull request #${n ?? "?"}: ${count}`,
+        lines,
+        [...each, ...(note === undefined ? [] : [note])].join("\n\n"),
+        { link: data.html_url, ...comment(n) },
+      );
+    }
     case "commit": {
       const inner = record(data.commit);
       const message = text(inner?.message);

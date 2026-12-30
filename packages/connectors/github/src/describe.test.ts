@@ -79,6 +79,47 @@ describe("GitHub items for Ask", () => {
     ).toContain("State: merged");
   });
 
+  it("unresolved review comments: where, who, what, and how many were left out", () => {
+    const item = of("review.threads", {
+      pull_number: 12,
+      html_url: "https://github.com/acme/app/pull/12",
+      complete: false,
+      threads: [
+        { path: "src/a.ts", line: 14, outdated: false, by: "kim", count: 3 },
+        { path: "src/b.ts", line: null, outdated: true, by: null, count: 1 },
+      ],
+      comments: [
+        { thread: 0, by: "kim", text: "Why twice?" },
+        { thread: 0, by: "sam", text: "It retries" },
+        { thread: 1, by: null, text: "Rename" },
+      ],
+    });
+    expect(describeGitHub(item)).toEqual({
+      kind: "item",
+      title: "Unresolved review comments on pull request #12: at least 2",
+      text: [
+        "Repository: acme/app (GitHub)",
+        "Pull request: #12",
+        "Not resolved: at least 2",
+        `Latest: ${at}`,
+        "",
+        "src/a.ts, line 14, by kim",
+        "kim: Why twice?",
+        "sam: It retries",
+        "(1 more)",
+        "",
+        "src/b.ts (the code changed since), by someone",
+        "someone: Rename",
+      ].join("\n"),
+      link: "https://github.com/acme/app/pull/12",
+      reply: { type: "comment", target: "acme/app#12" },
+    });
+    const { comments: _, ...data } = item.data as unknown as Record<string, unknown>;
+    const purged = describeGitHub({ ...item, data, purged_at: at })?.text;
+    expect(purged).toContain("src/a.ts, line 14, by kim\n\nsrc/b.ts");
+    expect(purged).toMatch(/deleted after the retention period/);
+  });
+
   it("commits, checks, and deployments take no reply", () => {
     const commit = describeGitHub(
       of("commit", {

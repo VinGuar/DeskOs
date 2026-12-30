@@ -63,6 +63,20 @@ const run = (id: number, sha: string, name: string, result: string, event = "pus
   },
 });
 
+const threads = (number: number, of: unknown, fields = {}): RawItem => ({
+  source_id: `threads:${REPO}#${number}`,
+  kind: "review.threads",
+  occurred_at: at(40),
+  data: {
+    repository: REPO,
+    pull_number: number,
+    complete: true,
+    threads: of,
+    comments: [{ thread: 0, by: "kim", text: "Leaks at night" }],
+    ...fields,
+  },
+});
+
 function subject(title: string, fields: Record<string, unknown> = {}, body = ""): ContextSubject {
   const item = workItemSchema.parse({
     id: "w1",
@@ -235,11 +249,40 @@ describe("reviews and checks", () => {
     expect(facts[1]?.source_ref).toMatch(/^item:gh\/(run:22|status:1)$/);
   });
 
-  it("says neither of one that is no longer open", async () => {
+  it("gives the comments nobody resolved: how many, whose, and where, not what they say", async () => {
+    const s = await setup([
+      pull(1),
+      threads(1, [
+        { path: "old.ts", by: "ana", outdated: true },
+        { path: "pump.ts", by: "kim", outdated: false },
+        { path: "pump.ts", by: "kim", outdated: false },
+        { path: "pipe.ts", by: null },
+        { by: "nowhere" },
+      ]),
+      threads(2, [{ path: "other.ts", by: "zoe" }]),
+    ]);
+    expect((await s.facts(item)).slice(1)).toEqual([
+      {
+        label: "Unresolved comments of #1",
+        value:
+          "4 (kim on pump.ts, someone on pipe.ts, ana on old.ts), 1 on code that changed since",
+        source_ref: `item:gh/threads:${REPO}#1`,
+        observed_at: at(40),
+      },
+    ]);
+    await s.store.store("gh", [threads(1, [{ path: "pump.ts", by: "kim" }], { complete: false })]);
+    expect((await s.facts(item))[1]?.value).toBe("at least 1 (kim on pump.ts)");
+    // All resolved: the connector takes the item back.
+    await s.store.store("gh", [threads(1, [], { status: "deleted" })]);
+    expect(await s.facts(item)).toHaveLength(1);
+  });
+
+  it("says none of this about one that is no longer open", async () => {
     const s = await setup([
       pull(1, { state: "closed" }),
       review(10, 1, "kim", "APPROVED"),
       run(20, "sha1", "Build", "failure"),
+      threads(1, [{ path: "pump.ts", by: "kim" }]),
     ]);
     expect(await s.facts(item)).toHaveLength(1);
   });
@@ -278,6 +321,7 @@ describe("following the items", () => {
       pull(1),
       pull(2, { head: null }),
       { source_id: "x", kind: "pull_request", data: null },
+      threads(1, "all of them"),
       { source_id: "y", kind: "review", data: { repository: REPO, state: 4 } },
       {
         source_id: "z",

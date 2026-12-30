@@ -55,8 +55,17 @@ function fakeGitHub() {
     const url = new URL(href);
     const header = new Headers(init.headers).get("authorization") ?? "";
     const token = header.replace("Bearer ", "");
-    calls.push({ path: url.pathname, token });
+    const query = url.pathname === "/graphql" ? JSON.parse(String(init.body)).variables : null;
+    // A query names its repository in its variables: noted as REST would have it.
+    calls.push({
+      path: query ? `/repos/${query.owner}/${query.name}/graphql` : url.pathname,
+      token,
+    });
     if (!GOOD.includes(token)) return new Response("{}", { status: 401 });
+    if (query) {
+      const none = { nodes: [] };
+      return Response.json({ data: { repository: { open: none, closed: none } } });
+    }
     if (url.pathname === "/user") return Response.json({ login: "octo", id: 1 });
     return Response.json(url.pathname.endsWith("/actions/runs") ? { workflow_runs: [] } : []);
   };

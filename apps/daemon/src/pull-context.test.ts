@@ -91,6 +91,39 @@ const answers: Record<string, unknown> = {
     ],
   },
 };
+const comment = (login: string, body: string) => ({
+  author: { login },
+  body,
+  state: "SUBMITTED",
+  url: `${SITE}/pull/12#d1`,
+  createdAt: NOW,
+});
+const thread = (path: string, isResolved: boolean) => ({
+  isResolved,
+  isOutdated: false,
+  path,
+  line: 3,
+  comments: { totalCount: 1, nodes: [comment("kim", "The pump runs dry")] },
+});
+answers["/graphql"] = {
+  data: {
+    repository: {
+      open: {
+        nodes: [
+          {
+            number: 12,
+            url: `${SITE}/pull/12`,
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [thread("src/pump.ts", false), thread("src/pipe.ts", true)],
+            },
+          },
+        ],
+      },
+      closed: { nodes: [] },
+    },
+  },
+};
 const github: HttpFetch = async (href) => Response.json(answers[new URL(href).pathname] ?? []);
 
 function subject(): ContextSubject {
@@ -150,6 +183,7 @@ it("tells of a pull request the GitHub connector brought in, in its own workspac
   expect(facts.map((f) => `${f.label}: ${f.value}`)).toEqual([
     "Linked pull request: #12 Pond filter: open",
     "Reviews of #12: changes requested by kim; waiting for ana",
+    "Unresolved comments of #12: 1 (kim on src/pump.ts)",
     "Checks of #12: 1 failed (Build), 1 passed",
   ]);
   // Each leads to an item the app can open.

@@ -1,7 +1,7 @@
 import type { RawItem } from "@deskos/core";
 import { fingerprint, type Resource, type Seen, type Walk } from "./cursor.ts";
-import { type Endpoint, endpoints } from "./endpoints.ts";
-import type { Review } from "./schemas.ts";
+import { type Endpoint, endpoints, type Query, queries } from "./endpoints.ts";
+import type { Review, ReviewThread } from "./schemas.ts";
 
 const DAY = 86_400;
 /** How far back a first sync looks. Runs and deployments go stale much sooner. */
@@ -16,6 +16,8 @@ const MAX_HOLD = 3 * DAY;
 /** Page size where every item costs a request of its own. */
 const SMALL_PAGE = 20;
 const MAX_REVIEW_PAGES = 10;
+/** Per round, for pull requests with more review threads than the first answer holds. */
+const MAX_THREAD_PAGES = 10;
 const FINAL_DEPLOYMENT_STATES = new Set(["success", "failure", "error", "inactive"]);
 
 export interface ReadInput {
@@ -26,6 +28,7 @@ export interface ReadInput {
   /** Seconds. */
   now: number;
   get<T>(endpoint: Endpoint<T>, page?: string): Promise<{ data: T; next: string | null }>;
+  query<T>(query: Query<T>): Promise<T>;
 }
 
 export interface ReadResult {
@@ -178,7 +181,70 @@ export const readers: Readonly<Record<Resource, (input: ReadInput) => Promise<Re
     const next = fresh.length < page.data.length ? null : page.next;
     return { items, ...finish(input, holdBack(top, open, input.now), next) };
   },
+
+  /**
+   * Review comments nobody marked as resolved, one item per open pull request.
+   * Resolving one may not touch its pull request, so the newest open ones are
+   * asked every round, like `statuses`. One with none left, or closed, gives a
+   * removal: DeskOS must not go on saying that comments wait.
+   */
+  async threads(input) {
+    const { repo } = input;
+    const { open, closed } = (await input.query(queries.openReviewThreads(repo))).repository;
+    const idOf = (n: number) => `threads:${repo.toLowerCase()}#${n}`;
+    const items: RawItem[] = [];
+    let pages = 0;
+    for (const pull of open.nodes) {
+      let { nodes, pageInfo } = pull.reviewThreads;
+      const threads = unresolved(nodes);
+      while (pageInfo.hasNextPage && pageInfo.endCursor !== null && pages < MAX_THREAD_PAGES) {
+        pages++;
+        const more = await input.query(
+          queries.moreReviewThreads(repo, pull.number, pageInfo.endCursor),
+        );
+        ({ nodes, pageInfo } = more.repository.pullRequest.reviewThreads);
+        threads.push(...unresolved(nodes));
+      }
+      if (threads.length === 0 && !pageInfo.hasNextPage) {
+        items.push(gone(idOf(pull.number)));
+        continue;
+      }
+      const said = threads.flatMap(({ said }, thread) => said.map((s) => ({ thread, ...s })));
+      const at = newest(said.map((s) => time(s.at)));
+      const data = {
+        pull_number: pull.number,
+        html_url: pull.url,
+        /** False when there are more threads than were read. */
+        complete: !pageInfo.hasNextPage,
+        threads: threads.map(({ said: _, ...thread }) => thread),
+        comments: said,
+      };
+      const iso = at === undefined ? undefined : new Date(at * 1000).toISOString();
+      items.push(item(repo, "review.threads", idOf(pull.number), iso, data));
+    }
+    items.push(...closed.nodes.map((pull) => gone(idOf(pull.number))));
+    return { items, mark: undefined, walk: null };
+  },
 };
+
+const gone = (id: string): RawItem => ({
+  source_id: id,
+  kind: "review.threads",
+  data: { status: "deleted" },
+});
+
+/** Without drafts, which their author has not sent. */
+function unresolved(threads: ReviewThread[]) {
+  return threads.flatMap(({ isResolved, isOutdated, path, line, comments }) => {
+    const said = comments.nodes
+      .filter((c) => c.state !== "PENDING")
+      .map((c) => ({ by: c.author?.login ?? null, at: c.createdAt, text: c.body, url: c.url }));
+    const first = said[0];
+    if (isResolved || first === undefined) return [];
+    const { by, at, url } = first;
+    return [{ path, line, outdated: isOutdated, by, at, url, count: comments.totalCount, said }];
+  });
+}
 
 async function reviewsOf(input: ReadInput, pull: number): Promise<Review[]> {
   const reviews: Review[] = [];
@@ -192,8 +258,13 @@ async function reviewsOf(input: ReadInput, pull: number): Promise<Review[]> {
   return reviews;
 }
 
-/** Kinds whose `body` somebody wrote. */
-const WRITTEN = new Set(["pull_request", "issue", "review"]);
+/** What somebody wrote, by kind. */
+const WRITTEN: Readonly<Record<string, string>> = {
+  pull_request: "body",
+  issue: "body",
+  review: "body",
+  "review.threads": "comments",
+};
 
 function item(
   repo: string,
@@ -202,13 +273,14 @@ function item(
   at: string | undefined,
   data: object,
 ): RawItem {
+  const written = WRITTEN[kind];
   return {
     source_id: id,
     kind,
     ...(at === undefined ? {} : { occurred_at: at }),
     data: { repository: repo, ...data },
     // What somebody wrote, deleted after the retention period (SPEC 9.8).
-    ...(WRITTEN.has(kind) ? { raw: ["body"] } : {}),
+    ...(written === undefined ? {} : { raw: [written] }),
   };
 }
 

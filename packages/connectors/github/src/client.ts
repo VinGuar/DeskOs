@@ -1,6 +1,6 @@
 import { type Clock, ConnectorFailure, systemClock } from "@deskos/core";
 import type { z } from "zod";
-import type { Endpoint, Write } from "./endpoints.ts";
+import type { Endpoint, Query, Write } from "./endpoints.ts";
 
 export const GITHUB_API = "https://api.github.com";
 export const GITHUB_API_VERSION = "2026-03-10";
@@ -62,7 +62,8 @@ export class GitHubFailure extends ConnectorFailure {
 }
 
 /**
- * GitHub REST client. It can only send GET, unless it was made with `writes`.
+ * GitHub client: REST, and GraphQL queries for what REST does not say. It can
+ * only read, unless it was made with `writes`.
  * The token goes to the configured origin and nowhere else, whatever a
  * redirect or a page link says. It never retries: failures say how long to
  * wait and the sync engine decides.
@@ -75,6 +76,8 @@ export class GitHubClient {
   readonly #writes: boolean;
   /** Asking again while limited can get the owner's account blocked, so we do not. */
   #limitedUntil = 0;
+  /** GraphQL has an hourly limit of its own: REST goes on when it is used up. */
+  #queriesLimitedUntil = 0;
 
   constructor(opts: GitHubClientOptions) {
     this.#token = opts.token;
@@ -106,6 +109,72 @@ export class GitHubClient {
       etag: res.headers.get("etag"),
       next: this.#nextPage(res.headers.get("link")),
     };
+  }
+
+  /**
+   * Asks GraphQL. GitHub reports errors inside a 200 answer, and any error
+   * fails the query: half an answer would look like fewer things. A used up
+   * GraphQL limit is an "error", not "rate_limited", which would also stop
+   * everything read by REST.
+   */
+  async query<T>(query: Query<T>, opts: { signal: AbortSignal }): Promise<T> {
+    // GraphQL takes changes at the same address, so the document itself must be a query.
+    if (!/^query\b/.test(query.document) || /\b(?:mutation|subscription)\b/.test(query.document)) {
+      throw new GitHubFailure("error", "refused to send GitHub a query that is not one");
+    }
+    this.#ready(opts.signal);
+    if (this.#queriesLimitedUntil > this.#clock.now()) throw queriesLimited(query);
+    const headers = { ...(await this.#headers()), "content-type": "application/json" };
+    let res: Response;
+    try {
+      res = await this.#fetch(this.#queryUrl().href, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ query: query.document, variables: query.variables }),
+        signal: opts.signal,
+        redirect: "manual",
+      });
+    } catch (err) {
+      throw networkFailure(err, opts.signal);
+    }
+    const usedUp =
+      res.headers.get("x-ratelimit-remaining") === "0" && res.headers.get("retry-after") === null;
+    if (res.status !== 200) {
+      if (!usedUp || (res.status !== 403 && res.status !== 429)) {
+        throw await this.#failure(res, query.label, opts.signal);
+      }
+      await discard(res);
+      throw this.#stopQueries(query, res);
+    }
+    const json = parseJson(query.label, await readText(res, MAX_BODY_BYTES, opts.signal, 200));
+    const errors = (json as { errors?: unknown } | null)?.errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      const all = errors.map((e) => (e ?? {}) as { type?: unknown; message?: unknown });
+      const says = all.map((e) => (typeof e.message === "string" ? e.message : "")).join("\n");
+      // The limits against bursts are shared with REST.
+      if (res.headers.get("retry-after") !== null || /secondary rate limit/i.test(says)) {
+        const retryAfterMs = this.#retryAfter(res, says) ?? DEFAULT_RETRY_MS;
+        this.#limitedUntil = this.#clock.now() + retryAfterMs;
+        throw new GitHubFailure("rate_limited", "GitHub rate limit reached", {
+          httpStatus: 200,
+          retryAfterMs,
+        });
+      }
+      const types = all.map((e) => String(e.type)).filter((t) => /^[A-Z_]{1,40}$/.test(t));
+      if (usedUp || types.some((t) => t.startsWith("RATE_LIMIT"))) {
+        throw this.#stopQueries(query, res);
+      }
+      const why = types[0] === undefined ? "" : ` (${types[0]})`;
+      throw new GitHubFailure("error", `GitHub refused to tell ${query.label}${why}`, {
+        httpStatus: 200,
+      });
+    }
+    return parseShape(query.label, query.schema, (json as { data?: unknown } | null)?.data);
+  }
+
+  #stopQueries(query: Query<unknown>, res: Response): GitHubFailure {
+    this.#queriesLimitedUntil = this.#clock.now() + (this.#retryAfter(res, "") ?? DEFAULT_RETRY_MS);
+    return queriesLimited(query);
   }
 
   /**
@@ -212,6 +281,13 @@ export class GitHubClient {
     return url;
   }
 
+  /** GitHub Enterprise Server has REST at `/api/v3` and GraphQL at `/api/graphql`. */
+  #queryUrl(): URL {
+    const url = this.#url("/graphql");
+    url.pathname = url.pathname.replace(/\/v3\/graphql$/, "/graphql");
+    return url;
+  }
+
   #sameOrigin(href: string, relativeTo: URL = this.#base): URL {
     const url = URL.canParse(href, relativeTo.href) ? new URL(href, relativeTo) : null;
     if (url?.origin !== this.#base.origin || url.username !== "" || url.password !== "") {
@@ -306,19 +382,31 @@ function parseBase(value: string): URL {
 }
 
 function parseBody<T>(endpoint: Endpoint<T>, text: string): T {
-  let json: unknown;
+  return parseShape(endpoint.path, endpoint.schema, parseJson(endpoint.path, text));
+}
+
+function parseJson(what: string, text: string): unknown {
   try {
-    json = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
-    throw new GitHubFailure("error", `GitHub sent something other than JSON for ${endpoint.path}`, {
+    throw new GitHubFailure("error", `GitHub sent something other than JSON for ${what}`, {
       httpStatus: 200,
     });
   }
-  const parsed = endpoint.schema.safeParse(json);
+}
+
+function parseShape<T>(what: string, schema: z.ZodType<T>, json: unknown): T {
+  const parsed = schema.safeParse(json);
   if (parsed.success) return parsed.data;
-  throw new GitHubFailure(
+  throw new GitHubFailure("error", `GitHub changed the shape of ${what}: ${where(parsed.error)}`, {
+    httpStatus: 200,
+  });
+}
+
+function queriesLimited(query: Query<unknown>): GitHubFailure {
+  return new GitHubFailure(
     "error",
-    `GitHub changed the shape of ${endpoint.path}: ${where(parsed.error)}`,
+    `GitHub's hourly limit for queries is used up, so ${query.label} have to wait`,
     { httpStatus: 200 },
   );
 }
@@ -346,7 +434,13 @@ function where(error: z.ZodError): string {
   return [...new Set(paths)].slice(0, 3).join(", ");
 }
 
-async function readText(res: Response, maxBytes: number, signal: AbortSignal): Promise<string> {
+/** With `httpStatus`, an answer that is too large says so with that status. */
+async function readText(
+  res: Response,
+  maxBytes: number,
+  signal: AbortSignal,
+  httpStatus?: number,
+): Promise<string> {
   if (!res.body) return "";
   const decoder = new TextDecoder();
   let size = 0;
@@ -355,7 +449,13 @@ async function readText(res: Response, maxBytes: number, signal: AbortSignal): P
     for await (const chunk of res.body) {
       size += chunk.byteLength;
       // Leaving the loop cancels the rest of the download.
-      if (size > maxBytes) throw new GitHubFailure("error", "GitHub sent a far too large answer");
+      if (size > maxBytes) {
+        throw new GitHubFailure(
+          "error",
+          "GitHub sent a far too large answer",
+          httpStatus === undefined ? {} : { httpStatus },
+        );
+      }
       text += decoder.decode(chunk, { stream: true });
     }
   } catch (err) {

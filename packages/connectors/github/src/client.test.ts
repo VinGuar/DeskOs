@@ -4,7 +4,7 @@ import { ConnectorFailure } from "@deskos/core";
 import { FAKE_CLOCK_EPOCH, FakeClock } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { GITHUB_API_VERSION, GitHubClient, GitHubFailure } from "./client.ts";
-import { endpoints } from "./endpoints.ts";
+import { endpoints, queries } from "./endpoints.ts";
 
 // Built at runtime so secret scanners never see a token-shaped literal.
 const TOKEN = ["github", "pat", "x".repeat(12)].join("_");
@@ -336,5 +336,99 @@ describe("GitHubClient over real HTTP", () => {
     abort.abort(reason);
     expect(await settled).toBe(reason);
     await expect(client.get(endpoints.viewer(), { signal: abort.signal })).rejects.toBe(reason);
+  });
+});
+
+describe("GraphQL queries", () => {
+  const query = queries.openReviewThreads("octo/app");
+  const empty = { repository: { open: { nodes: [] }, closed: { nodes: null } } };
+  const ask = (client: GitHubClient) => client.query(query, go());
+
+  it("go by POST with the values as variables, also from a client that may not write", async () => {
+    const { client, sent } = setup([json({ data: empty })]);
+    expect(await ask(client)).toEqual({
+      repository: { open: { nodes: [] }, closed: { nodes: [] } },
+    });
+    expect(sent).toMatchObject([{ url: `${API}/graphql`, method: "POST" }]);
+    expect(sent[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(query.variables).toEqual({ owner: "octo", name: "app" });
+    expect(query.document).not.toContain("octo");
+    expect(() => queries.openReviewThreads("octo/app/x")).toThrow(/owner\/name/);
+  });
+
+  it("find GraphQL on GitHub Enterprise Server", async () => {
+    const { client, sent } = setup([json({ data: empty })], {
+      baseUrl: "https://git.example.test/api/v3",
+    });
+    await ask(client);
+    expect(sent[0]?.url).toBe("https://git.example.test/api/graphql");
+  });
+
+  it.each(["mutation { x }", "query A { a } mutation B { b }", "{ a }", " subscription { a }"])(
+    "never send anything else: %s",
+    async (document) => {
+      const { client, sent } = setup([json({ data: empty })]);
+      const err = await failure(client.query({ ...query, document }, go()));
+      expect(err.message).toMatch(/refused to send/);
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it("fail on errors inside a 200 answer, without quoting them", async () => {
+    const errors = [{ type: "FORBIDDEN", message: `Secret words ${TOKEN}` }];
+    const { client } = setup([
+      json({ data: empty, errors }),
+      json({ errors: [{ type: "<b>x</b>" }] }),
+      json({ data: { repository: null } }),
+      json([]),
+      new Response("<html>"),
+    ]);
+    const err = await failure(ask(client));
+    expect(err).toMatchObject({ status: "error", httpStatus: 200 });
+    expect(err.message).toBe("GitHub refused to tell the review comments of octo/app (FORBIDDEN)");
+    expect((await failure(ask(client))).message).not.toContain("<b>");
+    expect((await failure(ask(client))).message).toMatch(/changed the shape .*: repository$/);
+    expect((await failure(ask(client))).message).toMatch(/changed the shape/);
+    expect((await failure(ask(client))).message).toMatch(/other than JSON/);
+  });
+
+  it.each([
+    ["in the answer", 200, { errors: [{ type: "RATE_LIMITED" }] }],
+    ["by status", 403, {}],
+  ])("have an hourly limit of their own, which leaves REST alone: %s", async (_, code, body) => {
+    const reset = String(FAKE_CLOCK_EPOCH / 1000 + 600);
+    const used = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset };
+    const { client, sent, clock } = setup([
+      json(body, used, code),
+      json(viewer),
+      json({ data: empty }),
+    ]);
+    expect(await failure(ask(client))).toMatchObject({ status: "error", httpStatus: 200 });
+    expect(await failure(ask(client))).toMatchObject({ status: "error" });
+    expect(sent).toHaveLength(1);
+    expect(await client.get(endpoints.viewer(), go())).toMatchObject({ changed: true });
+    await clock.tick(600_000);
+    expect(await ask(client)).toHaveProperty("repository");
+  });
+
+  it("share the limits against bursts with REST", async () => {
+    const errors = [{ message: "You have exceeded a secondary rate limit" }];
+    const { client, sent } = setup([json({ errors })]);
+    const limited = { status: "rate_limited", retryAfterMs: 60_000 };
+    expect(await failure(ask(client))).toMatchObject(limited);
+    expect(await failure(client.get(endpoints.viewer(), go()))).toMatchObject(limited);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("take a comment that talks about rate limits for what it is", async () => {
+    const body = { data: { ...empty, note: "secondary rate limit" } };
+    const { client } = setup([json(body, { "x-ratelimit-remaining": "0" })]);
+    expect(await ask(client)).toHaveProperty("repository");
+  });
+
+  it("pass on a refused token and a lost connection", async () => {
+    const { client } = setup([json({}, {}, 401), new Error("socket")]);
+    expect(await failure(ask(client))).toMatchObject({ status: "unauthorized" });
+    expect(await failure(ask(client))).toMatchObject({ status: "error", httpStatus: null });
   });
 });

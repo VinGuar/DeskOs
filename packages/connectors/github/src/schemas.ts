@@ -134,6 +134,59 @@ export type CreatedComment = z.output<typeof createdCommentSchema>;
 export const createdPullSchema = z.object({ number: id, html_url: z.string() });
 export type CreatedPull = z.output<typeof createdPullSchema>;
 
+/** GraphQL allows null in any list. */
+const nodes = <T extends z.ZodType>(node: T) =>
+  z
+    .array(node.nullable())
+    .nullable()
+    .transform((all) => (all ?? []).filter((n) => n !== null));
+
+const reviewThreadSchema = z.object({
+  isResolved: z.boolean(),
+  /** The code under it changed since. */
+  isOutdated: z.boolean(),
+  path: z.string(),
+  /** Null when outdated, or when the comment is on the whole file. */
+  line: z.number().int().nullable(),
+  comments: z.object({
+    totalCount: z.number().int(),
+    nodes: nodes(
+      z.object({
+        /** Null for a deleted account. */
+        author: z.object({ login: z.string().min(1) }).nullable(),
+        body: z.string(),
+        /** `PENDING` for a draft only its author sees. */
+        state: z.string(),
+        url: z.string(),
+        createdAt: instant,
+      }),
+    ),
+  }),
+});
+export type ReviewThread = z.output<typeof reviewThreadSchema>;
+
+const reviewThreadsSchema = z.object({
+  pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+  nodes: nodes(reviewThreadSchema),
+});
+export type ReviewThreads = z.output<typeof reviewThreadsSchema>;
+
+/** Null data comes with errors, which the client looks at first. */
+export const openReviewThreadsSchema = z.object({
+  repository: z.object({
+    open: z.object({
+      nodes: nodes(z.object({ number: id, url: z.string(), reviewThreads: reviewThreadsSchema })),
+    }),
+    closed: z.object({ nodes: nodes(z.object({ number: id })) }),
+  }),
+});
+export type OpenReviewThreads = z.output<typeof openReviewThreadsSchema>;
+
+export const moreReviewThreadsSchema = z.object({
+  repository: z.object({ pullRequest: z.object({ reviewThreads: reviewThreadsSchema }) }),
+});
+export type MoreReviewThreads = z.output<typeof moreReviewThreadsSchema>;
+
 /** What a branch points at. */
 export const branchHeadSchema = z.object({ object: z.object({ sha: z.string() }) });
 export type BranchHead = z.output<typeof branchHeadSchema>;

@@ -246,6 +246,10 @@ const github = async (href: string, init: RequestInit) => {
   if (new Headers(init.headers).get("authorization")?.endsWith("-refused")) {
     return Response.json({ message: "Bad credentials" }, { status: 401 });
   }
+  if (new URL(href).pathname === "/graphql") {
+    const none = { nodes: [] };
+    return Response.json({ data: { repository: { open: none, closed: none } } });
+  }
   if (init.method === "POST") {
     const made = { number: 7, html_url: "https://github.com/acme/garden/pull/7" };
     return Response.json(made, { status: 201 });

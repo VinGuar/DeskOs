@@ -10,7 +10,7 @@ export {
 } from "./client.ts";
 export { GITHUB_ACT_TYPES, GitHubConnector, type GitHubConnectorOptions } from "./connector.ts";
 export { MAX_REPOSITORIES } from "./cursor.ts";
-export { type Endpoint, endpoints, type Write, writes } from "./endpoints.ts";
+export { type Endpoint, endpoints, type Query, queries, type Write, writes } from "./endpoints.ts";
 export { MAX_TITLE_CHARS, OPEN_PULL } from "./pull-request.ts";
 export { MAX_TEXT_CHARS } from "./request.ts";
 export type {

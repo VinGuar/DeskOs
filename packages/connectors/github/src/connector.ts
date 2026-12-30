@@ -28,7 +28,7 @@ import {
   writeSeen,
 } from "./cursor.ts";
 import { describeGitHub } from "./describe.ts";
-import { type Endpoint, endpoints, writes } from "./endpoints.ts";
+import { type Endpoint, endpoints, type Query, writes } from "./endpoints.ts";
 import { OPEN_PULL, type PullToOpen, pullPreview, readPullToOpen } from "./pull-request.ts";
 import { refuse } from "./request.ts";
 import { type ReadResult, readers } from "./resources.ts";
@@ -129,7 +129,7 @@ export class GitHubConnector implements Connector {
         this.#unreadable.delete(stop);
       } catch (err) {
         signal.throwIfAborted();
-        if (!isRefusal(err)) {
+        if (!isRefusal(err, stop.resource)) {
           // Hand over what earlier listings gave. The next call meets the failure first.
           if (at > index) break;
           throw err;
@@ -251,6 +251,10 @@ export class GitHubConnector implements Connector {
         if (!got.changed) throw new GitHubFailure("error", "GitHub sent an answer without content");
         return got;
       },
+      query: <T>(query: Query<T>) => {
+        count.requests++;
+        return this.#client.query(query, { signal });
+      },
     });
     if ((result.walk?.page?.length ?? 0) > MAX_PAGE_LINK) {
       throw new GitHubFailure("error", "GitHub sent a page link too long to keep", {
@@ -278,10 +282,12 @@ function unknownType(type: string) {
 /**
  * GitHub answered, but this one listing cannot be read: no permission, turned
  * off, empty, or a shape we do not know. Anything else (token, rate limit,
- * network, a 5xx) concerns the whole sync and is thrown.
+ * network, a 5xx) concerns the whole sync and is thrown. Except for review
+ * comments: GraphQL answers 5xx to a query that takes too long, which would
+ * hold up everything else at every sync.
  */
-function isRefusal(err: unknown): err is GitHubFailure {
+function isRefusal(err: unknown, resource: Resource): err is GitHubFailure {
   if (!(err instanceof GitHubFailure) || err.status !== "error") return false;
   const status = err.httpStatus;
-  return status !== null && status >= 200 && status < 500;
+  return status !== null && status >= 200 && (status < 500 || resource === "threads");
 }

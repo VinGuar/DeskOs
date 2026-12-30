@@ -1,4 +1,4 @@
-import { fetchPageSchema, type RawItem, validateConnector } from "@deskos/core";
+import { fetchPageSchema, isRemoval, type RawItem, validateConnector } from "@deskos/core";
 import { FAKE_CLOCK_EPOCH, FakeClock } from "@deskos/testkit";
 import { describe, expect, it } from "vitest";
 import { GitHubClient, GitHubFailure } from "./client.ts";
@@ -78,6 +78,8 @@ describe("GitHubConnector", () => {
     hub.runs = [{ id: 8, created: at, updated: at + 60, status: "completed" }];
     hub.statuses.set(sha(1), { state: "success", at });
     hub.deployments = [{ id: 9, created: at, states: ["in_progress", "success"] }];
+    const [reviewed] = hub.pulls;
+    if (reviewed) reviewed.threads = [{ path: "a.ts", says: [{ by: "kim", text: "Why?", at }] }];
 
     const first = await round(null);
     // What somebody wrote goes after the retention period. Runs and deployments are made by machines.
@@ -90,6 +92,8 @@ describe("GitHubConnector", () => {
       null,
       null,
       null,
+      ["comments"],
+      null,
     ]);
     expect(first.items.map((i) => [i.kind, i.source_id])).toEqual([
       ["pull_request", "pull:1"],
@@ -100,6 +104,8 @@ describe("GitHubConnector", () => {
       ["check.run", "run:8"],
       ["check.status", `status:octo/app:${sha(1)}`],
       ["deployment", "deployment:9"],
+      ["review.threads", "threads:octo/app#1"],
+      ["review.threads", "threads:octo/app#2"],
     ]);
     expect(first.items[1]?.data).toMatchObject({ repository: "Octo/App", pull_number: 1, id: 5 });
     expect(first.items[7]?.data).toMatchObject({ status: { state: "success" } });
@@ -132,9 +138,10 @@ describe("GitHubConnector", () => {
     const first = await round(null);
     expect(first.calls).toBeGreaterThan(2);
     const second = await round(first.next);
-    expect(ids([...first.items, ...second.items])).toEqual(ids(range(50).map(asPull)));
+    const pulls = (items: RawItem[]) => items.filter((i) => i.kind === "pull_request");
+    expect(ids(pulls([...first.items, ...second.items]))).toEqual(ids(range(50).map(asPull)));
     expect(second.ids).toContain("pull:50");
-    expect(second.items.length).toBeLessThan(5);
+    expect(pulls(second.items).length).toBeLessThan(5);
   });
 
   it("loses no issue when issues change between pages, nor when many share one second", async () => {
@@ -218,7 +225,106 @@ describe("GitHubConnector", () => {
     hub.pulls = [pull(1, NOW - 89 * DAY), pull(2, NOW - 91 * DAY)];
     hub.issues = [{ id: 1, updated: NOW - 91 * DAY }];
     hub.runs = [{ id: 1, created: NOW - 15 * DAY, updated: NOW - 15 * DAY, status: "completed" }];
-    expect((await round(null)).ids).toEqual(["pull:1"]);
+    const { items } = await round(null);
+    expect(ids(items.filter((i) => !isRemoval(i)))).toEqual(["pull:1"]);
+  });
+});
+
+describe("unresolved review comments", () => {
+  const at = NOW - HOUR;
+  const says = (by: string | null, text: string, more = {}) => ({ by, text, at, ...more });
+  const threadsOf = (items: RawItem[]) => items.filter((i) => i.kind === "review.threads");
+
+  it("are one item per open pull request, without resolved ones and drafts", async () => {
+    const { hub, round } = setup(["Octo/App"]);
+    hub.pulls = [
+      pull(1, at, {
+        threads: [
+          { path: "a.ts", says: [says("kim", "Why?"), says("octo", "Because", { at: at + 5 })] },
+          { path: "b.ts", resolved: true, says: [says("kim", "Typo")] },
+          { path: "c.ts", outdated: true, says: [says(null, "Hm")] },
+          { path: "d.ts", says: [says("octo", "Not sent", { pending: true })] },
+        ],
+      }),
+    ];
+    const [got] = threadsOf((await round(null)).items);
+    expect(got).toEqual({
+      source_id: "threads:octo/app#1",
+      kind: "review.threads",
+      occurred_at: new Date((at + 5) * 1000).toISOString(),
+      raw: ["comments"],
+      data: {
+        repository: "Octo/App",
+        pull_number: 1,
+        html_url: "https://example.test/",
+        complete: true,
+        threads: [
+          expect.objectContaining({ path: "a.ts", line: 14, outdated: false, by: "kim", count: 2 }),
+          expect.objectContaining({ path: "c.ts", line: null, outdated: true, by: null, count: 1 }),
+        ],
+        comments: [
+          expect.objectContaining({ thread: 0, by: "kim", text: "Why?" }),
+          expect.objectContaining({ thread: 0, by: "octo", text: "Because" }),
+          expect.objectContaining({ thread: 1, by: null, text: "Hm" }),
+        ],
+      },
+    });
+    // Purging `comments` must leave nothing somebody wrote.
+    expect(JSON.stringify((got?.data as { threads?: unknown } | undefined)?.threads)).not.toMatch(
+      /Why|Hm/,
+    );
+  });
+
+  it("notice a thread resolved without its pull request changing, and one closed", async () => {
+    const { hub, round } = setup();
+    const thread = { path: "a.ts", resolved: false, says: [says("kim", "Why?")] };
+    hub.pulls = [pull(1, at, { threads: [thread] })];
+    const first = await round(null);
+    expect(threadsOf(first.items).map(isRemoval)).toEqual([false]);
+    const second = await round(first.next);
+    expect(threadsOf(second.items)).toEqual([]);
+    thread.resolved = true;
+    const third = await round(second.next);
+    expect(threadsOf(third.items).map(isRemoval)).toEqual([true]);
+    thread.resolved = false;
+    const fourth = await round(third.next);
+    expect(threadsOf(fourth.items).map(isRemoval)).toEqual([false]);
+    Object.assign(hub.pulls[0] ?? {}, { state: "closed" });
+    expect(threadsOf((await round(fourth.next)).items).map(isRemoval)).toEqual([true]);
+  });
+
+  it("read on when there are many, and say so when some were left out", async () => {
+    const { hub, round } = setup();
+    hub.pageSize = 2;
+    const threads = (n: number) =>
+      range(n).map((i) => ({ path: `${i}.ts`, says: [says("kim", `No ${i}`)] }));
+    hub.pulls = [pull(1, at, { threads: threads(5) }), pull(2, at - 1, { threads: threads(40) })];
+    const data = threadsOf((await round(null)).items).map(
+      (i) => i.data as { complete: boolean; threads: unknown[]; comments: { text: string }[] },
+    );
+    expect(data.map((d) => [d.complete, d.threads.length])).toEqual([
+      [true, 5],
+      // Ten more answers in a round: two went to the first one.
+      [false, 18],
+    ]);
+    expect(data[0]?.comments.map((c) => c.text)).toEqual(range(5).map((i) => `No ${i}`));
+  });
+
+  it.each([
+    ["no permission", () => Response.json({ data: null, errors: [{ type: "FORBIDDEN" }] })],
+    ["a query that took too long", status(502)],
+    ["its own limit", status(403, { "x-ratelimit-remaining": "0" })],
+  ])("mean no such items, never a failed sync: %s", async (_, answer) => {
+    const { hub, connector, round } = setup();
+    hub.issues = [{ id: 3, updated: at }];
+    hub.refuse.set("/graphql", answer);
+    const first = await round(null);
+    expect(first.ids).toEqual(["issue:3"]);
+    expect(await connector.health(signal)).toMatchObject({
+      status: "degraded",
+      message: expect.stringContaining("1 of 7 listings, first threads of octo/app"),
+    });
+    expect((await round(first.next)).items.length).toBeLessThan(2);
   });
 });
 
@@ -232,7 +338,7 @@ describe("GitHubConnector failures", () => {
     expect(first.ids).toEqual([`commit:octo/app:${sha(7)}`]);
     expect(await connector.health(signal)).toEqual({
       status: "degraded",
-      message: expect.stringMatching(/1 of 6 listings, first issues of octo\/app: .*may not read/),
+      message: expect.stringMatching(/1 of 7 listings, first issues of octo\/app: .*may not read/),
     });
     hub.refuse.clear();
     expect((await round(first.next)).ids).toEqual(["issue:3"]);
@@ -242,7 +348,7 @@ describe("GitHubConnector failures", () => {
   it("fails the read when nothing can be read, and reads again once something can", async () => {
     const { hub, connector, round } = setup();
     hub.issues = [{ id: 3, updated: NOW - HOUR }];
-    for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments"]) {
+    for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments", "/graphql"]) {
       hub.refuse.set(end, status(404));
     }
     // A sync that reads nothing at all is a failure, not an empty success.
@@ -254,7 +360,7 @@ describe("GitHubConnector failures", () => {
 
   it("fails the read when GitHub answers with something that is not its API", async () => {
     const { hub, round } = setup();
-    for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments"]) {
+    for (const end of ["/pulls", "/issues", "/commits", "/runs", "/deployments", "/graphql"]) {
       hub.refuse.set(end, () => new Response("<html>Sign in to the network</html>"));
     }
     await expect(round(null)).rejects.toMatchObject({ status: "error", httpStatus: 200 });
@@ -276,7 +382,10 @@ describe("GitHubConnector failures", () => {
     expect(err).toMatchObject({ status: kind });
     hub.refuse.clear();
     await clock.tick(30_000);
-    expect((await round(page.next)).ids).toEqual([`commit:octo/app:${sha(7)}`]);
+    expect((await round(page.next)).ids).toEqual([
+      `commit:octo/app:${sha(7)}`,
+      "threads:octo/app#1",
+    ]);
   });
 
   it("stops when aborted, without counting it against a listing", async () => {

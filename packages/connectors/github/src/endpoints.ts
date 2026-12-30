@@ -16,6 +16,10 @@ import {
   deploymentStatusSchema,
   type Issue,
   issueSchema,
+  type MoreReviewThreads,
+  moreReviewThreadsSchema,
+  type OpenReviewThreads,
+  openReviewThreadsSchema,
   type PullRequest,
   pullRequestSchema,
   type Repository,
@@ -43,6 +47,18 @@ export interface Write<T> {
   readonly created: number;
   /** Likely reasons when GitHub does not accept the content. */
   readonly refused?: string;
+  readonly schema: z.ZodType<T>;
+}
+
+/**
+ * One GraphQL query, for what REST does not say. It is a POST, but it only
+ * reads: the client takes no other kind of document.
+ */
+export interface Query<T> {
+  /** For messages. */
+  readonly label: string;
+  readonly document: string;
+  readonly variables: Readonly<Record<string, string | number>>;
   readonly schema: z.ZodType<T>;
 }
 
@@ -170,6 +186,57 @@ export const endpoints = {
   },
 };
 
+const THREADS = `{
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    isResolved isOutdated path line
+    comments(first: 10) {
+      totalCount
+      nodes { author { login } body state url createdAt }
+    }
+  }
+}`;
+
+/** Values only ever go in as variables, never into the document. */
+export const queries = {
+  /**
+   * The review threads of the open pull requests updated last, and which were
+   * closed last. Costs about 10 of the 5,000 points an hour: one for every 100
+   * lists asked for (20 of threads, 20 times 50 of comments).
+   */
+  openReviewThreads(repo: string): Query<OpenReviewThreads> {
+    return {
+      label: `the review comments of ${repo}`,
+      document: `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    open: pullRequests(states: [OPEN], first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes { number url reviewThreads(first: 50) ${THREADS} }
+    }
+    closed: pullRequests(states: [CLOSED, MERGED], first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes { number }
+    }
+  }
+}`,
+      variables: ownerAndName(repo),
+      schema: openReviewThreadsSchema,
+    };
+  },
+
+  /** The next ones of one pull request. */
+  moreReviewThreads(repo: string, pull: number, after: string): Query<MoreReviewThreads> {
+    return {
+      label: `the review comments of ${repo}#${positive(pull)}`,
+      document: `query($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { reviewThreads(first: 100, after: $after) ${THREADS} }
+  }
+}`,
+      variables: { ...ownerAndName(repo), number: pull, after },
+      schema: moreReviewThreadsSchema,
+    };
+  },
+};
+
 export const writes = {
   /** A comment in the conversation of an issue or a pull request: GitHub numbers them together. */
   comment(repo: string, number: number, text: string): Write<CreatedComment> {
@@ -206,6 +273,11 @@ export const writes = {
 function repoPath(repo: string): string {
   if (!REPO.test(repo)) throw new Error(`not an owner/name pair: ${JSON.stringify(repo)}`);
   return `/repos/${repo}`;
+}
+
+function ownerAndName(repo: string): { owner: string; name: string } {
+  const [, , owner = "", name = ""] = repoPath(repo).split("/");
+  return { owner, name };
 }
 
 export function isCommitId(value: string): boolean {
