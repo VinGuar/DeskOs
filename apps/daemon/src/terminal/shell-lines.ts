@@ -105,12 +105,25 @@ add-zsh-hook precmd _deskos_ran`;
 
 const fishQuoted = (text: string) => `'${text.replace(/[\\']/g, String.raw`\$&`)}'`;
 
+/**
+ * The recorder must outlive the shell: closing the terminal hangs up every
+ * process in fish's own group. fish gives a job its own group in an event
+ * handler only under full job control, and only when the job starts with a
+ * program, not with a builtin such as `printf`. So `sh` starts it. The text
+ * goes over in the environment, because arguments can be read by other users.
+ */
 function fish(recording: Recording): string {
   return String.raw`
 function _deskos_ran --on-event fish_postexec
   set -l code $status
-  printf '%s\n' $argv[1] | ${words(recording, fishQuoted)} --exit $code >/dev/null 2>&1 &
+  set -l mode full
+  status is-interactive-job-control; and set mode interactive
+  status is-no-job-control; and set mode none
+  set -lx _deskos_text $argv[1]
+  status job-control full
+  sh -c 'printf "%s\n" "$_deskos_text" | "$@"' sh ${words(recording, fishQuoted)} --exit $code >/dev/null 2>&1 &
   disown 2>/dev/null
+  status job-control $mode
 end`;
 }
 

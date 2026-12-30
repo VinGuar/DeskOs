@@ -55,6 +55,9 @@ export function spawnCapture(
       if (timer) clearTimeout(timer);
       resolve({ code, signal, stdout, stderr, timedOut });
     });
+    child.stdin.on("error", () => {
+      // The child may exit before reading its input; that is not our error.
+    });
     child.stdin.end(opts.input ?? "");
   });
 }

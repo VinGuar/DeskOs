@@ -1029,6 +1029,15 @@
 - Contract suite: two new cases every connector answers. It describes everything it reads, also once the `raw` keys are purged, and the purged text is gone from the description. Every reply address it gives is one its own `draft` accepts (this caught mail with no address to answer).
 - F13 tests again with connector data (`apps/daemon/src/chat-connectors.test.ts`, pasted chat and mail): citations open the item (AC1), B's items never reach A even by exact id (AC3), AI off makes no model call (AC4), the whole injection corpus pasted as chat stays inside data sections and nothing is drafted, queued, or approved (AC5). Reply path: `packages/core/src/chat/synced-reply.test.ts`. End to end: the scripted GitHub's issue cited and opened (`apps/web/e2e/chat.spec.ts`).
 
+## 2026-12-30: A closing terminal no longer stops the recorder in fish (M5-T01, part 3b-2)
+- Cause: a job started in a fish event handler stays in fish's own process group, which gets the hangup when the terminal closes. A recorder still starting then was killed, and the last command was lost.
+- Fix in the printed lines: `status job-control full` around the job, then back to the mode it was. That is not enough by itself: fish (3.7 and 4.0, `setup_group` in its source) gives a job a group of its own only when its first process is a program, and `printf` is a builtin. So `sh` starts the job and does the `printf`.
+- The text goes to `sh` in an exported variable that is local to the function. Not as an argument: other users can read those. Linux refuses a variable over 128 KB, so a longer command is not kept.
+- `setsid` was not used: macOS has none.
+- bash and zsh start theirs from a subshell, which has its own group. The test types into a real terminal, on Linux, for all three, with a stand-in recorder that is still waiting when the terminal closes. Not covered: `pwsh` on macOS and Linux, which starts the recorder in its own group and may lose the last command too. Windows has no hangup.
+- Lines printed before this keep the old behavior until they are printed again.
+- `spawnCapture` in the testkit takes a child that ends without reading its input (EPIPE). Every other place that writes to a child already did.
+
 ## 2026-12-30: Context providers (M5-T01)
 - The contract (part 1, `packages/core/src/context/provider.ts`): `ContextProvider` has a `label`, `collect(subject, signal)` which answers with facts about one work item, and an optional `watch(changed)` for changes that are not notes in the vault (the engine of M5-T02 follows the vault itself). Packs contribute through `contextProviderPoint` (`context-provider`). A fact is a label, a short value, a `source_ref`, and a time: `observed_at` (when it was so) or `occurs_at` (when an event takes place; new, optional, in `contextFactSchema`).
 - `source_ref` is `<kind>:<id>` (`factRef`, `parseFactRef`), the kind and id an Ask context source already resolves. So opening a fact and checking a citation need no second way of finding things. Thread and event notes are kind `note`, by path.

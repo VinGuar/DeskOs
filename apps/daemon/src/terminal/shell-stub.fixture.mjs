@@ -2,6 +2,10 @@
 import { renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+// Still at work when the terminal closes, for the test of that.
+const wait = Number(process.env.DESKOS_STUB_WAIT_MS ?? 0);
+if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const text = Buffer.concat(chunks).toString("utf8");

@@ -55,6 +55,16 @@ const programs: Record<Shell, string | null> = {
   powershell: windows ? "powershell.exe" : await found("pwsh", ["-Version"]),
 };
 
+interface TypeOptions {
+  /** In the profile, ahead of our lines. */
+  before?: string;
+  main?: string;
+  /** Type into a terminal that closes when the shell ends (Linux). fish always gets one. */
+  terminal?: boolean;
+  /** How long the stand-in recorder waits before it does anything. */
+  waitMs?: number;
+}
+
 function setup(shell: Shell) {
   const t = makeTempDir();
   // A shell that just ended can hold its folder for a moment on Windows.
@@ -70,8 +80,8 @@ function setup(shell: Shell) {
 
   let printed = "";
 
-  /** Types the lines, with `before` in the profile ahead of ours, and gives what was printed. */
-  async function type(lines: string[], opts: { before?: string; main?: string } = {}) {
+  /** Types the lines and gives what was printed. */
+  async function type(lines: string[], opts: TypeOptions = {}) {
     const ours = shellLines(shell, { node: process.execPath, main: opts.main ?? stub });
     const profile = path.join(dir, shell === "powershell" ? "profile.ps1" : "profile");
     // Twice, as when somebody loads the profile again.
@@ -79,22 +89,26 @@ function setup(shell: Shell) {
     const args: Record<Shell, string[]> = {
       bash: ["--noprofile", "--rcfile", profile, "-i"],
       zsh: ["-f", "-i"],
-      fish: ["-qec", `'${program}' --no-config -i -C 'source "${profile}"'`, "/dev/null"],
+      fish: ["--no-config", "-i", "-C", `source "${profile}"`],
       powershell: ["-NoProfile", "-NoLogo", "-NoExit", "-Command", `. '${profile}'`],
     };
     const first = shell === "zsh" ? [`source '${profile}'`] : [];
     // fish reads its commands only from a terminal: `script` gives it one.
-    const ran = await runProcess(shell === "fish" ? "script" : program, args[shell], {
+    const terminal = opts.terminal || shell === "fish";
+    const line = [program, ...args[shell]].map((word) => `'${word}'`).join(" ");
+    const scripted = ["-qec", line, "/dev/null"];
+    const ran = await runProcess(terminal ? "script" : program, terminal ? scripted : args[shell], {
       cwd: path.join(dir, "work"),
-      input: [...first, ...lines, "exit", ""].join(shell === "fish" ? "\r" : "\n"),
+      input: [...first, ...lines, "exit", ""].join(terminal ? "\r" : "\n"),
       env: {
         ...process.env,
         HOME: dir,
         XDG_CONFIG_HOME: dir,
         XDG_DATA_HOME: dir,
         DESKOS_HOME: dir,
-        TERM: shell === "fish" ? "xterm" : "dumb",
+        TERM: terminal ? "xterm" : "dumb",
         HISTFILE: "",
+        DESKOS_STUB_WAIT_MS: String(opts.waitMs ?? 0),
       },
     });
     printed = ran.stdout + ran.stderr;
@@ -195,6 +209,16 @@ describe.skipIf(!programs.fish)("fish", () => {
       ["sh -c 'exit 3'", "record --exit 3", "work"],
     ]);
   });
+});
+
+describe.skipIf(process.platform !== "linux")("a terminal closed right after a command", () => {
+  for (const shell of ["bash", "zsh", "fish"] as const) {
+    it.skipIf(!programs[shell])(`does not stop the recorder (${shell})`, async () => {
+      const s = setup(shell);
+      await s.type(["echo last"], { terminal: true, waitMs: 1000 });
+      expect(await s.recorded(1)).toEqual([["echo last", "record --exit 0", "work"]]);
+    });
+  }
 });
 
 describe.skipIf(!programs.powershell)("PowerShell", () => {
