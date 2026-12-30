@@ -1,5 +1,6 @@
 import { TRIAGE_SIGNALS, type TriageSignal } from "../connectors/connector.ts";
 import type { TriageEvidence, TriageItem } from "./item.ts";
+import { MAX_LINKS } from "./links.ts";
 
 /** Most items one folded item names. The rest of a long thread is at the source. */
 export const MAX_THREAD_EVIDENCE = 20;
@@ -70,7 +71,10 @@ function fold(open: readonly TriageItem[]): TriageItem {
     open.find((i) => i.signals.length > 0) ??
     (open[0] as TriageItem);
   const series = shown === invited[0];
-  const { deadline: _, due: __, at: ___, reply: ____, ...rest } = shown;
+  const { deadline: _, due: __, at: ___, reply: ____, links: _____, ...rest } = shown;
+  // "Look at this" and then "Can you today?" are often two messages.
+  const links = [...new Set(open.flatMap((i) => i.links ?? []))].slice(0, MAX_LINKS);
+  const page = shown.page ?? open.find((i) => i.page !== undefined)?.page;
   const at = series ? shown.at : open[0]?.at;
   const dated = series ? shown : firstDue(open);
   const reply = shown.reply ?? open.find((i) => i.reply !== undefined)?.reply;
@@ -81,6 +85,8 @@ function fold(open: readonly TriageItem[]): TriageItem {
     ...(dated?.due === undefined ? {} : { due: dated.due }),
     signals: signalsOf(open),
     ...(reply === undefined ? {} : { reply }),
+    ...(page === undefined ? {} : { page }),
+    ...(links.length === 0 ? {} : { links }),
     evidence: evidenceOf([shown, ...(series ? invited : []), ...open]),
   };
 }
@@ -108,7 +114,7 @@ function signalsOf(open: readonly TriageItem[]): TriageSignal[] {
   );
 }
 
-function evidenceOf(items: readonly TriageItem[]): TriageEvidence[] {
+export function evidenceOf(items: readonly Pick<TriageItem, "evidence">[]): TriageEvidence[] {
   const byId = new Map<string, TriageEvidence>();
   for (const e of items.flatMap((i) => i.evidence)) if (!byId.has(e.id)) byId.set(e.id, e);
   return [...byId.values()].slice(0, MAX_THREAD_EVIDENCE);
@@ -127,7 +133,7 @@ function begun(deadline: string | undefined, now: number): boolean {
 }
 
 /** Items without a time last. Ties by id, so that the same items give the same order. */
-function newestFirst(a: TriageItem, b: TriageItem): number {
+export function newestFirst(a: TriageItem, b: TriageItem): number {
   const [x, y] = [a, b].map((i) => (i.at === undefined ? -Infinity : Date.parse(i.at)));
   if (x !== y) return (y as number) - (x as number);
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;

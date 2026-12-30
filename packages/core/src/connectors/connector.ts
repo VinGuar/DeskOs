@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Approval } from "../approvals/approval-gate.ts";
 import { type Capability, capabilitySchema, connectorKindSchema } from "../capabilities.ts";
+import { MAX_LINKS, PAGE_MAX, pageOf } from "../triage/links.ts";
 
 /** Generic kinds core knows about. Packs use their own kinds; any valid kind name is accepted. */
 export const CORE_CONNECTOR_KINDS = ["chat", "email", "calendar", "docs", "storage"] as const;
@@ -9,6 +10,10 @@ export const CORE_CONNECTOR_KINDS = ["chat", "email", "calendar", "docs", "stora
 export const CONNECTOR_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const DOTTED = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$/;
 const isoInstant = z.iso.datetime({ offset: true });
+const page = z
+  .string()
+  .max(PAGE_MAX)
+  .refine((v) => pageOf(v) === v, "not an address as pageOf gives it");
 
 export const HEALTH_STATUSES = [
   "unknown",
@@ -209,6 +214,14 @@ export const triageNoteSchema = z
       .max(100)
       .regex(/^[^\n\r]+$/)
       .optional(),
+    /**
+     * The page the thread is about, from `pageOf`, when it has one of its own
+     * at the source. From the source's own fields, never out of a text: what
+     * points to it, or to a page below it, is taken for the same matter.
+     */
+    page: page.optional(),
+    /** The pages its text points to, from `findLinks`. */
+    links: z.array(page).max(MAX_LINKS).optional(),
   })
   .strict();
 export type TriageNote = z.output<typeof triageNoteSchema>;

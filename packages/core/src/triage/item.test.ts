@@ -135,6 +135,17 @@ describe("triageItemOf", () => {
     expect(itemOf(host, "team-chat", own)).not.toHaveProperty("deadline");
   });
 
+  it("what a message points to, for joining; the owner's own points to nothing", async () => {
+    const { host } = await setup();
+    const text = "Can you look at https://example.com/Item/12?tab=all#note-3?";
+    const links = ["https://example.com/item/12"];
+    expect(itemOf(host, "team-chat", message({ text }))?.links).toEqual(links);
+    expect(itemOf(host, "team-chat", message({ text, text_cut: true }))?.links).toBeUndefined();
+    expect(itemOf(host, "team-chat", message({ text, from_me: true }))?.links).toBeUndefined();
+    // No message says that it is a page.
+    expect(itemOf(host, "team-chat", message({ text }))).not.toHaveProperty("page");
+  });
+
   it("no event that is answered, called off, or without the owner", async () => {
     const { host, errors } = await setup();
     for (const data of [
@@ -206,6 +217,11 @@ describe("ConnectorHost.triage", () => {
       { ...fine, due: "by\nFriday" },
       { ...fine, due: "x".repeat(101) },
       { ...fine, priority: 1 },
+      { ...fine, page: "http://example.com/a" },
+      { ...fine, page: "https://example.com/A" },
+      { ...fine, page: "https://example.com" },
+      { ...fine, links: ["https://example.com/a?b"] },
+      { ...fine, links: Array.from({ length: 21 }, (_, i) => `https://example.com/${i}`) },
       { signals: [] },
       "not an object",
       undefined,

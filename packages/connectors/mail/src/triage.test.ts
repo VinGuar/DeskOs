@@ -53,6 +53,15 @@ describe("mail for triage", () => {
     expect(due({ text: "Fine.\n> Please sign it by Friday." })).toBeUndefined();
   });
 
+  it("what it points to, also below the signature, but not from the snippet", () => {
+    const links = (data: object) => triageMail(mail(data))?.links;
+    const text = "Please look.\n\n-- \nView it: https://example.com/Acme/item/12#note-3";
+    expect(links({ text })).toEqual(["https://example.com/acme/item/12"]);
+    expect(links({ text, text_cut: true })).toBeUndefined();
+    expect(links({ text: "", snippet: "See https://example.com/1 now" })).toBeUndefined();
+    expect(links({ text, labels: ["SENT"] })).toBeUndefined();
+  });
+
   it("the owner's own mail is part of the thread and asks nothing", () => {
     for (const labels of [["SENT"], ["SENT", "INBOX"]]) {
       expect(triageMail(mail({ labels }))).toEqual({ thread: "t1", from_me: true, signals: [] });

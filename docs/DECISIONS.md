@@ -1398,3 +1398,16 @@
 - Signals are those of all open items together, except `bulk`, which needs all of them: one answer by hand makes a mailing's thread a conversation.
 - At most 20 items of evidence, the one shown first. Part 2b must put both sources' links in front of that cut.
 - Known limit: "@login" in the description of a pull request (`names_me` alone) can come back after the owner's own review, because the item's time is that of the last change.
+
+## 2026-12-30: Joining across sources (M5-T03, part 2b)
+- `joinSources(items)` in `packages/core/src/triage/join.ts` takes what `foldThreads` gives. A message that points to an item which also waits is put under that item: the item keeps its id, thread, title, sender, signals, deadline, and reply, gets the others' links in `evidence`, and holds them whole in `also` (AC5). Pure, the same for any order of the input.
+- `also` and not one set of signals and dates for both: alternative, combine them as in a thread. Rejected: a stranger's link could then lift, date, or answer a request (AC6). Ranking (M5-T04) reads the item and its `also`, each with its own sender, and decides what a ping adds.
+- Which page an item is about is said by its connector only (`TriageNote.page`), out of the source's own fields. So far GitHub does: a pull request's page, also for its reviews and open comments, and an issue's. A page below it counts as it (`/pull/12/files`).
+- Changed from the plan, which was to compare with every `link` in `evidence` without its query: Google Calendar and Outlook on the web keep the item's id in the query, so all their items would have been one. It also spares core any rule about pull request addresses.
+- `TriageNote.links` are the pages a text points to: chat messages and mail, at most 20, https only, lower case, without query and fragment (so no secret in a query is carried on). `pageOf` makes that form, for comparing only. The host refuses any other. The whole text counts, quotes and signatures too: notification mail has its link below the signature. An address that may be cut off is left out: item 1 is not item 12.
+- A thread points to what its open messages do, so "look at this" and "can you today?" count together. An unrelated question in the same direct conversation then goes under the item too; it is in `also`, not lost.
+- What points to several waiting items (a digest) stays by itself. What has a page of its own never goes under another item. Two connectors that read the same page give one item, always under the thread that sorts first.
+- `evidence` begins with one entry per source, before the cut at 20.
+- Not joined: two messages about a page that waits nowhere, items that only share a title, messages about a calendar event or another message, and links in mail that has only HTML with the address behind a label (the HTML reader drops it). An `/issues/12` address of a pull request is not recognized either.
+- The scripted GitHub now gives addresses of GitHub's own shape. All of them were the same bare host before.
+- Still nothing in the app uses triage.

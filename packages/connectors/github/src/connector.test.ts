@@ -256,7 +256,7 @@ describe("unresolved review comments", () => {
       data: {
         repository: "Octo/App",
         pull_number: 1,
-        html_url: "https://example.test/",
+        html_url: "https://example.test/Octo/App/pull/1",
         complete: true,
         threads: [
           expect.objectContaining({ path: "a.ts", line: 14, outdated: false, by: "kim", count: 2 }),

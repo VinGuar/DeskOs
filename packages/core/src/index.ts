@@ -657,6 +657,8 @@ export {
   type TriageItem,
   triageItemOf,
 } from "./triage/item.ts";
+export { joinSources } from "./triage/join.ts";
+export { findLinks, pageOf } from "./triage/links.ts";
 export {
   threadKey,
   triageCalendarEvent,

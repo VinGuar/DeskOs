@@ -34,8 +34,13 @@ export interface TriageItem {
   readonly signals: readonly TriageSignal[];
   /** Where a reply would be drafted. */
   readonly reply?: { readonly connector: string; readonly type: string; readonly target: string };
+  /** The page it is about, and those its text points to: only for comparing (`pageOf`). */
+  readonly page?: string;
+  readonly links?: readonly string[];
   /** The items it rests on, this one first. */
   readonly evidence: readonly TriageEvidence[];
+  /** The same matter in other places, whole, newest first (`joinSources`). */
+  readonly also?: readonly TriageItem[];
 }
 
 export interface TriageEvidence {
@@ -92,6 +97,8 @@ export function triageItemOf(
     ...(read === undefined || note.due === undefined ? {} : { due: note.due }),
     signals: note.signals,
     ...(reply === undefined || from_me ? {} : { reply: { connector: connectorId, ...reply } }),
+    ...(note.page === undefined ? {} : { page: note.page }),
+    ...(note.links === undefined || from_me ? {} : { links: note.links }),
     evidence: [{ id, provider, title, ...(link === undefined ? {} : { link }) }],
   };
 }

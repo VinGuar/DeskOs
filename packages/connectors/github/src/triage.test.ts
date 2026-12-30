@@ -60,6 +60,7 @@ const review = (id: number, by: string, state: string, body = "", at = AT + id) 
   body,
 });
 const kim = { name: "kim", id: "kim" };
+const page = (path: string) => `https://example.test/octo/app/${path}`;
 
 describe("what GitHub asks of the owner", () => {
   it("a review, by whoever wrote the pull request, whatever the case of the login", async () => {
@@ -70,7 +71,12 @@ describe("what GitHub asks of the owner", () => {
       pull(3, { reviewers: ["octo"], state: "closed" }),
     ];
     expect(await asks()).toEqual({
-      "pull:1": { thread: "octo/app#1", sender: kim, signals: ["review_asked"] },
+      "pull:1": {
+        thread: "octo/app#1",
+        sender: kim,
+        signals: ["review_asked"],
+        page: page("pull/1"),
+      },
     });
   });
 
@@ -85,8 +91,18 @@ describe("what GitHub asks of the owner", () => {
       { id: 5, ...issue, assignees: ["octo"], state: "closed" },
     ];
     expect(await asks()).toEqual({
-      "issue:1": { thread: "octo/app#1", sender: kim, signals: ["assigned"] },
-      "issue:2": { thread: "octo/app#2", sender: kim, signals: ["names_me"] },
+      "issue:1": {
+        thread: "octo/app#1",
+        sender: kim,
+        signals: ["assigned"],
+        page: page("issues/1"),
+      },
+      "issue:2": {
+        thread: "octo/app#2",
+        sender: kim,
+        signals: ["names_me"],
+        page: page("issues/2"),
+      },
     });
   });
 
@@ -111,8 +127,14 @@ describe("what GitHub asks of the owner", () => {
         sender: kim,
         signals: ["on_my_work", "changes_asked", "question"],
         ask: "Can you split it?",
+        page: page("pull/9"),
       },
-      "review:2": { thread, sender: { name: "ana", id: "ana" }, signals: ["on_my_work"] },
+      "review:2": {
+        thread,
+        sender: { name: "ana", id: "ana" },
+        signals: ["on_my_work"],
+        page: page("pull/9"),
+      },
       "review:6": { thread, from_me: true, signals: [] },
     });
   });
@@ -151,10 +173,13 @@ describe("what GitHub asks of the owner", () => {
         sender: { name: "ana", id: "ana" },
         signals: [...signals, "question"],
         ask: "Is this used?",
+        page: page("pull/1"),
       },
     });
     threads.splice(1, 1);
-    expect(await asks()).toEqual({ "threads:octo/app#1": { thread, sender: kim, signals } });
+    expect(await asks()).toEqual({
+      "threads:octo/app#1": { thread, sender: kim, signals, page: page("pull/1") },
+    });
     threads.pop();
     expect(await asks()).toEqual({});
     // More was said than was read: who had the last word is not known.
@@ -222,8 +247,14 @@ describe("what GitHub asks of the owner", () => {
         thread: "octo/app#1",
         sender: kim,
         signals: ["review_asked"],
+        page: page("pull/1"),
       });
-      expect(got["review:1"]).toMatchObject({ thread: "octo/app#2", sender: kim });
+      expect(got["review:1"]).toMatchObject({
+        thread: "octo/app#2",
+        sender: kim,
+        page: page("pull/2"),
+      });
+      expect(got["review:1"]).not.toHaveProperty("links");
       expect(got["review:1"]?.signals.filter((s) => s !== "question")).toEqual([
         "on_my_work",
         "changes_asked",

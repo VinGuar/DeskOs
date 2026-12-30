@@ -112,7 +112,7 @@ export class FakeGitHub {
     };
     const open = by("open", true).map((p) => ({
       number: p.id,
-      url,
+      url: pullUrl(p.id),
       author: p.by === undefined ? null : { login: p.by },
       reviewThreads: threads(p, 0, 50),
     }));
@@ -158,8 +158,10 @@ export class FakeGitHub {
       return [...this.deployments].sort((a, b) => b.id - a.id).map(deploymentJson);
     }
     const reviews = /^pulls\/(\d+)\/reviews$/.exec(rest);
-    if (reviews)
-      return this.pulls.find((p) => p.id === Number(reviews[1]))?.reviews.map(reviewJson);
+    if (reviews) {
+      const pull = this.pulls.find((p) => p.id === Number(reviews[1]));
+      return pull?.reviews.map((r) => reviewJson(r, pull.id));
+    }
     const status = /^commits\/([0-9a-f]{40})\/status$/.exec(rest);
     if (status?.[1]) return statusJson(status[1], this.statuses.get(status[1]));
     const states = /^deployments\/(\d+)\/statuses$/.exec(rest);
@@ -169,6 +171,7 @@ export class FakeGitHub {
 }
 
 const url = "https://example.test/";
+const pullUrl = (id: number) => `${url}Octo/App/pull/${id}`;
 const person = (login: string | undefined) => (login === undefined ? null : { login, id: 1 });
 
 function pullJson(p: Pull) {
@@ -179,7 +182,7 @@ function pullJson(p: Pull) {
     state: p.state,
     title: `Pull ${p.id}`,
     body: p.body ?? null,
-    html_url: url,
+    html_url: pullUrl(p.id),
     user: person(p.by),
     requested_reviewers: (p.reviewers ?? []).map(person),
     created_at: iso(p.updated),
@@ -210,13 +213,13 @@ function threadJson(t: Thread) {
   };
 }
 
-function reviewJson(r: Reviewed) {
+function reviewJson(r: Reviewed, pull: number) {
   return {
     id: r.id,
     user: person(r.by),
     body: r.body ?? "",
     state: r.at === null ? "PENDING" : (r.state ?? "APPROVED"),
-    html_url: url,
+    html_url: `${pullUrl(pull)}#pullrequestreview-${r.id}`,
     commit_id: null,
     ...(r.at === null ? {} : { submitted_at: iso(r.at) }),
   };
@@ -229,7 +232,7 @@ function issueJson(i: Issue) {
     state: i.state ?? "open",
     title: `Issue ${i.id}`,
     body: i.body ?? null,
-    html_url: url,
+    html_url: `${url}Octo/App/issues/${i.id}`,
     user: person(i.by),
     assignees: (i.assignees ?? []).map(person),
     labels: [],

@@ -1,5 +1,6 @@
 import {
   findDue,
+  findLinks,
   findQuestion,
   type RawItem,
   type TriageNote,
@@ -44,6 +45,8 @@ export function triageMail(item: RawItem): TriageNote | null {
   const subject = typeof data.subject === "string" ? data.subject : "";
   const ask = findQuestion(said) ?? findQuestion(subject);
   const due = findDue(said, ask) ?? findDue(subject);
+  // Not from the snippet: it can end in the middle of an address.
+  const links = said === data.text ? findLinks(said, { cut: data.text_cut === true }) : [];
   const none = (v: unknown) => !Array.isArray(v) || v.length === 0;
   const alone =
     Array.isArray(data.to) &&
@@ -62,5 +65,6 @@ export function triageMail(item: RawItem): TriageNote | null {
     ...(sender === undefined ? {} : { sender }),
     ...(ask === undefined ? {} : { ask }),
     ...(due === undefined ? {} : { due }),
+    ...(links.length === 0 ? {} : { links }),
   };
 }

@@ -1,6 +1,7 @@
 import {
   findDue,
   findQuestion,
+  pageOf,
   type RawItem,
   type TriageNote,
   type TriageSignal,
@@ -23,6 +24,14 @@ const list = (v: unknown): Record<string, unknown>[] =>
  * matter. Closed ones ask nothing. Checks and deployments are for the pack.
  */
 export function triageGitHub(item: RawItem): TriageNote | null {
+  const note = noteOf(item);
+  if (note === null || note.from_me) return note;
+  // A review's own address is its pull request's and a fragment, which `pageOf` drops.
+  const page = pageOf(record(item.data)?.html_url);
+  return page === undefined ? note : { ...note, page };
+}
+
+function noteOf(item: RawItem): TriageNote | null {
   const data = record(item.data);
   const repository = text(data?.repository);
   const pull = item.kind === "pull_request" || item.kind === "issue";
