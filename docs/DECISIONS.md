@@ -1521,3 +1521,13 @@
 - The selection stays with an item that was marked, also in its new group, so that 0 undoes a slip at once. Going to the next item instead would be quicker for a long list: worth a look after the owner has used it.
 - Mouse: a click anywhere in an item selects it, and the selected one has a button for each priority. Focus from a mouse press does not select, only its click does: the buttons would move the list under the pointer before the click.
 - One mark at a time. An item that is gone or has a new message is not marked: the bar says so, and the list is read again. No new dependencies.
+
+## 2026-12-30: Suggestions in the app (M5-T05, part 3a)
+- Part 3 is split: suggestions first, then replies (3b).
+- The selected item has a part "AI suggestion": a button and the key S ask for one, Stop ends it. It says beforehand where the messages go, and with AI off or not set up it says why there is none (F4 AC3). S then does nothing. S never stops a running one: a second press by mistake would throw it away.
+- Shown: the ask with only the sources it follows from, which open like any other source; the reply as plain text, marked as not sent; the model and when; and that it can be wrong. The item's own ask, reasons, and place in the list stay as they are (AC6).
+- A problem is shown next to an earlier suggestion, which stays (as in the daemon). A click that begins nothing is told in the bar at the end of the page, like a mark that failed. `suggestion_busy` is not told as a failure: the list shows the one that runs.
+- A reply is promised in the hint only where `can_reply` says the connector can draft one. For the others the daemon asks the model for no reply.
+- The client type of a run is shared with the work item summary, so it is called `AiRunView` now (was `SummaryRunView`).
+- Not covered by a browser test: a suggested reply on screen (the harness only has pasted chat, which cannot be answered). Unit tests cover it; 3b needs a connector there that drafts.
+- No new dependencies.

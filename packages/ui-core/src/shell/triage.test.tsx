@@ -10,6 +10,7 @@ import {
   pressing,
   reasonText,
   stepFrom,
+  suggestionProblemText,
   type TriageState,
   TriageView,
   withList,
@@ -27,6 +28,8 @@ const item = (id: string, more: Partial<TriageItemView> = {}): TriageItemView =>
   ...more,
 });
 
+type OffAi = { enabled: false; reason: string | null; to: string };
+
 const stateOf = (state: Partial<TriageState>): TriageState => ({
   items: null,
   total: 0,
@@ -36,11 +39,18 @@ const stateOf = (state: Partial<TriageState>): TriageState => ({
   notice: null,
   ...state,
 });
-const view = (state: Partial<TriageState>) =>
+const AI = { enabled: true, reason: null, to: "Claude" };
+const view = (state: Partial<TriageState>, ai: typeof AI | OffAi | null = AI) =>
   renderToString(
     <TriageView
       state={stateOf(state)}
-      actions={{ select: () => {}, mark: () => {} }}
+      actions={{
+        select: () => {},
+        mark: () => {},
+        suggest: () => {},
+        stopSuggesting: () => {},
+      }}
+      ai={ai}
       keys={true}
       onOpen={() => {}}
     />,
@@ -204,6 +214,7 @@ describe("selecting and moving", () => {
     expect(["j", "J", "ArrowDown"].map(keyAction)).toEqual(Array(3).fill({ move: 1 }));
     expect(["k", "K", "ArrowUp"].map(keyAction)).toEqual(Array(3).fill({ move: -1 }));
     expect(keyAction("Enter")).toEqual({ open: true });
+    expect(["s", "S"].map(keyAction)).toEqual(Array(2).fill({ suggest: true }));
     expect(["6", "9", "x", "Escape", "Tab", " "].map(keyAction)).toEqual(Array(6).fill(null));
   });
 
@@ -229,6 +240,87 @@ describe("selecting and moving", () => {
     const failed = view({ ...list(a), notice: { text: "Not moved.", failed: true } });
     expect(failed).toContain('role="status" data-failed="true">Not moved.');
     expect(view({ items: [], total: 0 })).not.toContain("<kbd");
+  });
+});
+
+describe("suggestions", () => {
+  const made = {
+    ask: { text: "Kim wants **you** to fix the hose.", sources: ["talk/a2"] },
+    reply: "Hi Kim, <b>[your answer]</b>",
+    reply_dropped: false,
+    model: "fake-model",
+    generated_at: "2026-03-10T11:00:00Z",
+  };
+  const evidence = ["a", "a2"].map((id) => ({
+    id: `talk/${id}`,
+    provider: "Chatter",
+    title: `Message ${id}`,
+  }));
+  /** The suggestion part of the one selected item. */
+  const part = (more: Partial<TriageItemView>, ai?: Parameters<typeof view>[1]) => {
+    const one = item("a", { evidence, ...more });
+    const html = view({ items: [one, item("b")], total: 2, selected: one.thread }, ai);
+    expect(html.match(/aria-label="AI suggestion"/g)).toHaveLength(1);
+    return group(html, "AI suggestion") ?? "";
+  };
+
+  it("offers one on the selected item only, and says where the messages go", () => {
+    expect(show(item("a"))).not.toContain("AI suggestion");
+    const html = part({});
+    expect(html).toContain('aria-label="Suggest"');
+    expect(html).toContain("to Claude.");
+    expect(html).not.toContain("disabled");
+    // A reply is only promised where one can be given.
+    expect(html).not.toContain("a reply to start from");
+    expect(part({ can_reply: true })).toContain("a reply to start from");
+  });
+
+  it("explains why there is none with AI off, and waits until that is known", () => {
+    const off = part({}, { enabled: false, reason: null, to: "Claude" });
+    expect(off).toContain("disabled");
+    expect(off).toContain("AI is off for this workspace.");
+    expect(part({}, { enabled: false, reason: "Off for employers.", to: "" })).toContain(
+      "Off for employers.",
+    );
+    expect(part({}, null)).toContain("disabled");
+  });
+
+  it("shows the ask with only the sources it follows from, and the reply as plain text", () => {
+    const html = part({ suggestion: made, suggestion_run: { running: false, problem: null } });
+    expect(html).toContain("Kim wants **you** to fix the hose.");
+    expect(html).toContain("Open Message a2 from Chatter");
+    expect(html).not.toContain("Open Message a from Chatter");
+    expect(html).toContain("Hi Kim, &lt;b&gt;[your answer]&lt;/b&gt;");
+    expect(html).toContain("It is not sent.");
+    expect(html).toContain("Written by AI (fake-model)");
+    expect(html).toContain('aria-label="Suggest again"');
+  });
+
+  it("says when the reply was thrown away, and nothing when none was wanted", () => {
+    const dropped = part({ suggestion: { ...made, reply: null, reply_dropped: true } });
+    expect(dropped).toContain("The reply was thrown away");
+    const none = part({ suggestion: { ...made, reply: null } });
+    expect(none).not.toContain("thrown away");
+    expect(none).not.toContain("Suggested reply");
+  });
+
+  it("can be stopped while it runs, and keeps the earlier one next to a problem", () => {
+    const problem = { reason: "failed", message: "It took too long." };
+    const running = part({ suggestion_run: { running: true, problem } });
+    expect(running).toContain("Writing a suggestion");
+    expect(running).toContain(">Stop</button>");
+    expect(running).not.toContain("It took too long.");
+    const failed = part({ suggestion: made, suggestion_run: { running: false, problem } });
+    expect(failed).toContain("The suggestion failed: It took too long.");
+    expect(failed).toContain("Kim wants **you**");
+  });
+
+  it("has words of its own for every problem", () => {
+    const said = ["no_sources", "nothing_asked", "nothing_traceable", "outdated", "failed"].map(
+      (reason) => suggestionProblemText({ reason }),
+    );
+    expect(new Set(said).size).toBe(5);
+    expect(said.filter((s) => s.includes("unknown error"))).toHaveLength(1);
   });
 });
 

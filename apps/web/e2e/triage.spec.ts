@@ -111,3 +111,52 @@ test("the keyboard moves through the list, opens an item, and puts it elsewhere"
   await inGroup("Can wait").getByRole("button", { name: "Back to the rules" }).click();
   await expect(inGroup("Needs a reply")).toBeVisible();
 });
+
+/** Pastes a message of the test's own and selects it in the list. */
+async function pasteAndSelect(page: Page, text: string) {
+  await page.goto(`/#token=${token}`);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Front desk" });
+  await views(page).getByRole("button", { name: "Pastes" }).click();
+  await page.getByLabel("Chat text").fill(text);
+  await page.getByRole("button", { name: "Save paste" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await views(page).getByRole("button", { name: "Triage", exact: true }).click();
+  const triage = page.getByRole("region", { name: "Triage", exact: true });
+  const mine = triage.locator("li.dk-triage-item").filter({ hasText: text });
+  await expect(mine).toBeVisible({ timeout: 20_000 });
+  await mine.getByRole("list", { name: "Why it is here" }).click();
+  await expect(mine).toHaveAttribute("aria-current", "true");
+  return { mine, suggestion: mine.getByRole("region", { name: "AI suggestion" }) };
+}
+
+test("a suggestion is written when asked for by key, and leads to its message", async ({
+  page,
+}) => {
+  const text = `Shall we clear the shed, take ${Date.now()}?`;
+  const { mine, suggestion } = await pasteAndSelect(page, text);
+  await expect(suggestion.getByRole("button", { name: "Suggest" })).toBeEnabled();
+  await expect(suggestion).not.toContainText("Written by AI");
+  await page.keyboard.press("s");
+  await expect(suggestion).toContainText("Written by AI (fake-model)");
+  await expect(suggestion).toContainText("Somebody asks about the shed.");
+  // Nobody can be answered through a paste, so no reply is asked for.
+  await expect(suggestion).not.toContainText("[your answer]");
+  await suggestion.getByRole("button", { name: /^Open / }).click();
+  const source = page.getByRole("region", { name: "Source" });
+  await expect(source).toContainText(text);
+  await source.getByRole("button", { name: "Back" }).click();
+  // Still selected, with what was written.
+  await expect(mine).toHaveAttribute("aria-current", "true");
+  await expect(suggestion).toContainText("Somebody asks about the shed.");
+  await expect(suggestion.getByRole("button", { name: "Suggest again" })).toBeEnabled();
+});
+
+test("a suggestion can be stopped", async ({ page }) => {
+  const { suggestion } = await pasteAndSelect(page, `Can you look, no hurry, take ${Date.now()}?`);
+  await suggestion.getByRole("button", { name: "Suggest" }).click();
+  await expect(suggestion.getByRole("status")).toContainText("Writing a suggestion");
+  await suggestion.getByRole("button", { name: "Stop" }).click();
+  await expect(suggestion.getByRole("button", { name: "Suggest" })).toBeEnabled();
+  await expect(suggestion).not.toContainText("Written by AI");
+  await expect(suggestion.getByRole("status")).toHaveCount(0);
+});

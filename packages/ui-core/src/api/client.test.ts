@@ -365,6 +365,24 @@ describe("DaemonClient", () => {
     ]);
   });
 
+  it("asks for a suggestion and stops it, with the ids in the body", async () => {
+    const { fetchImpl, seen } = fakeFetch((url) =>
+      url.endsWith("/cancel")
+        ? { status: 200, body: { cancelled: false } }
+        : { status: 202, body: { started: true } },
+    );
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    await client.startTriageSuggestion("w", { thread: "a/t", id: "a/1" });
+    await client.stopTriageSuggestion("w", { thread: "a/t", id: "a/1" });
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST /api/workspaces/w/triage/suggestion",
+      "POST /api/workspaces/w/triage/suggestion/cancel",
+    ]);
+    expect(seen.map((s) => JSON.parse(String(s.init.body)))).toEqual(
+      Array(2).fill({ thread: "a/t", item: "a/1" }),
+    );
+  });
+
   it("asks for a summary and stops it, with the id in the body", async () => {
     const { fetchImpl, seen } = fakeFetch((url) =>
       url.endsWith("/cancel")

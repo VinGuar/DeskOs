@@ -3888,6 +3888,22 @@ select.dk-input {
   border-bottom-right-radius: var(--dk-radius-lg);
 }
 
+.dk-triage-suggestion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dk-triage-reply {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--dk-border-strong);
+  font-size: 13.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .dk-triage-move {
   display: flex;
   flex-wrap: wrap;

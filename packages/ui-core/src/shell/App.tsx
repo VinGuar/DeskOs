@@ -838,6 +838,7 @@ export function App(props: AppProps): ReactNode {
       <TriageView
         state={triage.state}
         actions={triage}
+        ai={chat.state.status}
         keys={!palette.open}
         onOpen={(id) => void openTarget({ view: "item", id })}
       />

@@ -1,5 +1,7 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  type AiRunView,
+  type ChatStatusView,
   type DaemonClient,
   DaemonError,
   type TriageEvidenceView,
@@ -11,8 +13,8 @@ import type { EventStream } from "../api/event-stream.ts";
 import { safeLink } from "./chat.tsx";
 import { count, formatDay, formatRelative, formatTime } from "./format.ts";
 import { Icon } from "./icons.tsx";
-import { EmptyState, PageHeader } from "./ui.tsx";
-import { Failure, workErrorText } from "./work.tsx";
+import { EmptyState, PageHeader, Spinner } from "./ui.tsx";
+import { AI_OFF, Failure, workErrorText } from "./work.tsx";
 
 /**
  * What waits on the owner (F4), the most pressing first, each with the reasons
@@ -57,7 +59,7 @@ export interface TriageState {
   selected: string | null;
   /** Where the selected item was when it went. Moving goes on from there. */
   place: number;
-  /** How the last marking went. */
+  /** How the last marking went, or why no suggestion was begun. */
   notice: { text: string; failed: boolean } | null;
 }
 
@@ -74,6 +76,9 @@ export interface TriageActions {
   select: (thread: string) => void;
   /** Puts an item where the owner says. Null: back to where the rules have it. */
   mark: (item: TriageItemView, priority: string | null) => void;
+  /** Has a model say what an item asks, and write a reply to start from. */
+  suggest: (item: TriageItemView) => void;
+  stopSuggesting: (item: TriageItemView) => void;
 }
 
 export interface TriageController extends TriageActions {
@@ -119,7 +124,7 @@ export function stepFrom(state: TriageState, by: 1 | -1): TriageItemView | undef
 export const canMark = (item: TriageItemView, priority: string | null): boolean =>
   priority === null ? item.by_rules !== undefined : priority !== item.priority;
 
-type KeyAction = { move: 1 | -1 } | { mark: string | null } | { open: true };
+type KeyAction = { move: 1 | -1 } | { mark: string | null } | { open: true } | { suggest: true };
 
 /** What a key does in the list. */
 export function keyAction(key: string): KeyAction | null {
@@ -136,19 +141,39 @@ export function keyAction(key: string): KeyAction | null {
       return { open: true };
     case "0":
       return { mark: null };
+    case "s":
+    case "S":
+      return { suggest: true };
   }
   const group = /^[1-9]$/.test(key) ? GROUPS[Number(key) - 1] : undefined;
   return group ? { mark: group.id } : null;
 }
 
-function markErrorText(err: unknown): string {
+/** `not`: what did not happen, such as "Not moved". */
+function failureText(not: string, err: unknown): string {
   if (err instanceof DaemonError) {
-    if (err.code === "unknown_triage_item") return "Not moved: this no longer waits on you.";
+    if (err.code === "unknown_triage_item") return `${not}: this no longer waits on you.`;
     if (err.code === "triage_item_changed") {
-      return "Not moved: something new came in. Look at it again.";
+      return `${not}: something new came in. Look at it again.`;
     }
   }
-  return `Not moved. ${workErrorText(err)}`;
+  return `${not}. ${workErrorText(err)}`;
+}
+
+/** Why the last suggestion asked for is not there. */
+export function suggestionProblemText(problem: NonNullable<AiRunView["problem"]>): string {
+  switch (problem.reason) {
+    case "no_sources":
+      return "There was no text to send, so nothing was sent.";
+    case "nothing_asked":
+      return "The AI found nothing that is asked of you here.";
+    case "nothing_traceable":
+      return "The answer was thrown away: it could not be traced to the messages.";
+    case "outdated":
+      return "The messages changed while the suggestion was written, so it was dropped. Ask again.";
+    default:
+      return `The suggestion failed: ${problem.message ?? "unknown error"}`;
+  }
 }
 
 /** Lives in the shell: the sidebar counts what presses, whatever view is open. */
@@ -167,6 +192,7 @@ export function useTriage(opts: {
   // Which visit to a workspace this is, so that an answer for an earlier one is dropped.
   const visit = useRef(0);
   const marking = useRef(false);
+  const asking = useRef(false);
 
   const refresh = useCallback(() => {
     latest.current += 1;
@@ -188,6 +214,7 @@ export function useTriage(opts: {
   useEffect(() => {
     visit.current += 1;
     marking.current = false;
+    asking.current = false;
     setState(EMPTY);
     refresh();
     if (workspaceId === null || !stream) return;
@@ -232,14 +259,49 @@ export function useTriage(opts: {
         },
         (err: unknown) => {
           if (err instanceof DaemonError && err.status === 401) onUnauthorized(err);
-          done(markErrorText(err), true);
+          done(failureText("Not moved", err), true);
         },
       );
     },
     [client, workspaceId, onUnauthorized, refresh],
   );
 
-  return { state, refresh, select, mark };
+  /** Starts or stops one. What comes of it is in the list. */
+  const ask = useCallback(
+    (not: string, call: (ws: string) => Promise<void>) => {
+      if (workspaceId === null || asking.current) return;
+      const mine = visit.current;
+      asking.current = true;
+      const done = (notice: TriageState["notice"]) => {
+        if (visit.current !== mine) return;
+        asking.current = false;
+        setState((s) => ({ ...s, notice }));
+        refresh();
+      };
+      call(workspaceId).then(
+        () => done(null),
+        (err: unknown) => {
+          if (err instanceof DaemonError) {
+            if (err.status === 401) onUnauthorized(err);
+            // One is being made already: the list shows it.
+            if (err.code === "suggestion_busy") return done(null);
+          }
+          done({ text: failureText(not, err), failed: true });
+        },
+      );
+    },
+    [workspaceId, onUnauthorized, refresh],
+  );
+  const suggest = useCallback(
+    (item: TriageItemView) => ask("No suggestion", (ws) => client.startTriageSuggestion(ws, item)),
+    [ask, client],
+  );
+  const stopSuggesting = useCallback(
+    (item: TriageItemView) => ask("Not stopped", (ws) => client.stopTriageSuggestion(ws, item)),
+    [ask, client],
+  );
+
+  return { state, refresh, select, mark, suggest, stopSuggesting };
 }
 
 /** What a signal says, as a sentence about the item. */
@@ -315,8 +377,12 @@ function matters(item: TriageItemView): TriageMatterView[] {
 const TAKES_KEYS =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]';
 
-/** What an item needs to be opened, selected, and marked. */
+/** Whether AI is on here, and where it sends. Null: not known yet. */
+type Ai = Pick<ChatStatusView, "enabled" | "reason" | "to"> | null;
+
+/** What an item needs to be opened, selected, marked, and asked about. */
 interface ItemActions extends TriageActions {
+  ai: Ai;
   /** Opens one synced item, by the id a source has. */
   onOpen: (id: string) => void;
 }
@@ -324,15 +390,16 @@ interface ItemActions extends TriageActions {
 export function TriageView(props: {
   state: TriageState;
   actions: TriageActions;
+  ai: Ai;
   /** False while something else takes the keys. */
   keys: boolean;
   onOpen: (id: string) => void;
 }): ReactNode {
-  const { state, keys, onOpen } = props;
-  const { select, mark } = props.actions;
+  const { state, ai, keys, onOpen } = props;
+  const { select, mark, suggest, stopSuggesting } = props.actions;
   const { items, total, error, notice } = state;
   const groups = groupsOf(items ?? []);
-  const actions: ItemActions = { select, mark, onOpen };
+  const actions: ItemActions = { select, mark, suggest, stopSuggesting, ai, onOpen };
   const page = useRef<HTMLElement | null>(null);
   const selected = items?.find((i) => i.thread === state.selected);
 
@@ -351,13 +418,17 @@ export function TriageView(props: {
         titleOf(page.current, to.thread)?.focus();
       } else if (selected && !e.repeat) {
         if ("mark" in action) mark(selected, action.mark);
+        else if ("suggest" in action) {
+          // With AI off, the item says so next to its button.
+          if (ai?.enabled && !selected.suggestion_run?.running) suggest(selected);
+        }
         // On a button or a link, Enter is that one's own.
         else if (e.target === document.body) onOpen(selected.id);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keys, state, selected, select, mark, onOpen]);
+  }, [keys, state, selected, ai, select, mark, suggest, onOpen]);
 
   // Coming back to the list, and when the selected item moves to another group.
   const thread = selected?.thread;
@@ -417,6 +488,7 @@ function KeyHelp(): ReactNode {
     [["Enter"], "opens"],
     [["1", "to", String(GROUPS.length)], "moves"],
     [["0"], "back to the rules"],
+    [["S"], "suggests"],
   ];
   return (
     <p className="dk-triage-keys">
@@ -516,8 +588,112 @@ function Item(props: { item: TriageItemView; selected: boolean; actions: ItemAct
       ) : null}
       <Reasons item={item} />
       <Sources evidence={item.evidence} places={all.length} onOpen={onOpen} />
-      {selected ? <Priorities item={item} onMark={actions.mark} /> : null}
+      {selected ? (
+        <>
+          <Suggestion item={item} actions={actions} />
+          <Priorities item={item} onMark={actions.mark} />
+        </>
+      ) : null}
     </li>
+  );
+}
+
+/** Written by a model when the owner asks for it. Moves nothing and sends nothing. */
+function Suggestion(props: { item: TriageItemView; actions: ItemActions }): ReactNode {
+  const { item, actions } = props;
+  const { ai } = actions;
+  const { suggestion: made, suggestion_run: run } = item;
+  const hint = useId();
+  return (
+    <section className="dk-triage-suggestion" aria-label="AI suggestion">
+      {made ? (
+        <div className="dk-brief-summary">
+          <div>
+            <p className="dk-brief-claim">{made.ask.text}</p>
+            <ul className="dk-brief-because" aria-label="Because of">
+              {item.evidence
+                .filter((e) => made.ask.sources.includes(e.id))
+                .map((e) => (
+                  <li key={e.id}>
+                    <button
+                      type="button"
+                      className="dk-link"
+                      aria-label={`Open ${e.title} from ${e.provider}`}
+                      onClick={() => actions.onOpen(e.id)}
+                    >
+                      {e.title}
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+          {made.reply !== null ? (
+            <div>
+              <p className="dk-muted dk-small">A reply to start from. It is not sent.</p>
+              <blockquote className="dk-triage-reply" aria-label="Suggested reply">
+                {made.reply}
+              </blockquote>
+            </div>
+          ) : made.reply_dropped ? (
+            <p className="dk-muted dk-small">
+              The reply was thrown away: it had something in it that the messages do not say.
+            </p>
+          ) : null}
+          <p className="dk-muted dk-small">
+            {`Written by AI (${made.model}), `}
+            <time dateTime={made.generated_at} title={formatTime(made.generated_at)}>
+              {formatRelative(made.generated_at)}
+            </time>
+            {". It can be wrong: check the messages."}
+          </p>
+        </div>
+      ) : null}
+      {run?.problem && !run.running ? (
+        <p className="dk-callout" data-tone="warn" role="status">
+          <Icon name="alert" />
+          <span>{suggestionProblemText(run.problem)}</span>
+        </p>
+      ) : null}
+      <div className="dk-brief-ask">
+        {run?.running ? (
+          <>
+            <button
+              type="button"
+              className="dk-btn dk-btn-sm"
+              onClick={() => actions.stopSuggesting(item)}
+            >
+              Stop
+            </button>
+            <span className="dk-brief-writing" role="status">
+              <Spinner />
+              Writing a suggestion…
+            </span>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="dk-btn dk-btn-sm"
+              disabled={!ai?.enabled}
+              aria-label={made ? "Suggest again" : "Suggest"}
+              aria-keyshortcuts="S"
+              aria-describedby={hint}
+              onClick={() => actions.suggest(item)}
+            >
+              <kbd className="dk-kbd">S</kbd>
+              {made ? "Suggest again" : "Suggest"}
+            </button>
+            <span className="dk-muted dk-small" id={hint}>
+              {ai === null
+                ? null
+                : ai.enabled
+                  ? `Says what is asked of you${item.can_reply ? ", with a reply to start from" : ""}. Sends these messages to ${ai.to}.`
+                  : (ai.reason ?? AI_OFF)}
+            </span>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

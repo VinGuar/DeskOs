@@ -248,6 +248,11 @@ const chatModel = new FakeChatModel((req) => {
     if (JSON.stringify(req.data).includes("Sort the seeds")) return { deltas: [], end: "hang" };
     return "You asked which oil to use [S2].\nThe gate is still open [S1].\nIt costs 900 [S2].";
   }
+  // What a triage item asks (F4): S1 is the message.
+  if (req.system.includes("answer what waits on them")) {
+    if (JSON.stringify(req.data).includes("no hurry")) return { deltas: [], end: "hang" };
+    return "ASK: Somebody asks about the shed [S1].\nREPLY:\nHello, [your answer].";
+  }
   // Agent on: one job card, filled in from the request.
   if (req.system.includes("they want this request done by an agent")) {
     return {

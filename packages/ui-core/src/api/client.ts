@@ -326,6 +326,26 @@ export const triageReasonSchema = z.looseObject({
 });
 export type TriageReasonView = z.output<typeof triageReasonSchema>;
 
+/** Something a model is writing for the owner, and why the last one asked for is not there. */
+export const aiRunSchema = z.looseObject({
+  running: z.boolean(),
+  problem: z.looseObject({ reason: z.string(), message: z.string().optional() }).nullable(),
+});
+export type AiRunView = z.output<typeof aiRunSchema>;
+
+/** Written by a model, from messages that all still wait. Untrusted text. */
+export const triageSuggestionSchema = z.looseObject({
+  /** `sources`: ids of the evidence it follows from. */
+  ask: z.looseObject({ text: z.string(), sources: z.array(z.string()) }),
+  /** Text to start from. Nothing sends it. */
+  reply: z.string().nullable(),
+  /** The model wrote a reply, and it did not pass the checks. */
+  reply_dropped: z.boolean(),
+  model: z.string(),
+  generated_at: z.string(),
+});
+export type TriageSuggestionView = z.output<typeof triageSuggestionSchema>;
+
 /** Something that waits on the owner (F4), ranked by the daemon. */
 export const triageItemSchema = triageMatterSchema.extend({
   priority: z.string(),
@@ -334,6 +354,11 @@ export const triageItemSchema = triageMatterSchema.extend({
   reasons: z.array(triageReasonSchema),
   /** The same matter in other places. */
   also: z.array(triageMatterSchema).optional(),
+  /** Whether its connector drafts replies to it. */
+  can_reply: z.boolean().optional(),
+  /** Both only once the owner asked for one. */
+  suggestion: triageSuggestionSchema.optional(),
+  suggestion_run: aiRunSchema.optional(),
 });
 export type TriageItemView = z.output<typeof triageItemSchema>;
 
@@ -369,13 +394,6 @@ export const briefSummarySchema = z.looseObject({
   claims: z.array(z.looseObject({ text: z.string(), because: z.array(briefFactSchema) })),
 });
 export type BriefSummaryView = z.output<typeof briefSummarySchema>;
-
-/** The summary being made, and why the last one asked for is not there. */
-export const summaryRunSchema = z.looseObject({
-  running: z.boolean(),
-  problem: z.looseObject({ reason: z.string(), message: z.string().optional() }).nullable(),
-});
-export type SummaryRunView = z.output<typeof summaryRunSchema>;
 
 /** Where the owner left off with a work item (F3). */
 export const briefSchema = z.looseObject({
@@ -1012,6 +1030,32 @@ export class DaemonClient {
     );
   }
 
+  /** Resolves once it has begun: `triage.changed` tells when it ended. */
+  async startTriageSuggestion(
+    workspaceId: string,
+    item: { thread: string; id: string },
+  ): Promise<void> {
+    await this.#call(
+      "POST",
+      `${ws(workspaceId)}/triage/suggestion`,
+      z.object({ started: z.boolean() }),
+      { thread: item.thread, item: item.id },
+    );
+  }
+
+  /** Fine when none is being made any more. */
+  async stopTriageSuggestion(
+    workspaceId: string,
+    item: { thread: string; id: string },
+  ): Promise<void> {
+    await this.#call(
+      "POST",
+      `${ws(workspaceId)}/triage/suggestion/cancel`,
+      z.object({ cancelled: z.boolean() }),
+      { thread: item.thread, item: item.id },
+    );
+  }
+
   /** Work items, unfinished first. `total` can be more than what came. */
   async workItems(workspaceId: string): Promise<{ items: WorkItemView[]; total: number }> {
     const r = await this.#call(
@@ -1026,12 +1070,12 @@ export class DaemonClient {
   async workItemBrief(
     workspaceId: string,
     id: string,
-  ): Promise<{ brief: BriefView; summaryRun: SummaryRunView }> {
+  ): Promise<{ brief: BriefView; summaryRun: AiRunView }> {
     const query = new URLSearchParams({ id });
     const r = await this.#call(
       "GET",
       `${ws(workspaceId)}/work-items/brief?${query.toString()}`,
-      z.object({ brief: briefSchema, summary_run: summaryRunSchema }),
+      z.object({ brief: briefSchema, summary_run: aiRunSchema }),
     );
     return { brief: r.brief, summaryRun: r.summary_run };
   }

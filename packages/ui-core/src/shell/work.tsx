@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
+  type AiRunView,
   type BriefFactView,
   type BriefSummaryView,
   type BriefView,
@@ -8,7 +9,6 @@ import {
   DaemonError,
   type ModeEntryView,
   type ModeView,
-  type SummaryRunView,
   type Vocabulary,
   type WorkItemView,
 } from "../api/client.ts";
@@ -76,10 +76,10 @@ export function workErrorText(err: unknown): string {
   return `Request failed (${err.code}).`;
 }
 
-const AI_OFF = "AI is off for this workspace.";
+export const AI_OFF = "AI is off for this workspace.";
 
 /** Why the last summary asked for is not there. */
-export function summaryProblemText(problem: NonNullable<SummaryRunView["problem"]>): string {
+export function summaryProblemText(problem: NonNullable<AiRunView["problem"]>): string {
   switch (problem.reason) {
     case "no_facts":
       return "There are no facts to summarize yet.";
@@ -107,7 +107,7 @@ export interface WorkState {
   /** The choice of a mode for the open one, while it is being saved. */
   savingMode: { mode: string | null } | null;
   /** How the open one's summary goes. Null: not known yet. */
-  summaryRun: SummaryRunView | null;
+  summaryRun: AiRunView | null;
   /** A click on Summarize or Stop is on its way. */
   summaryAsked: boolean;
   /** Why that click did nothing. */
@@ -409,7 +409,7 @@ export interface SummaryControls {
   /** Whether AI is on here, and where it sends. Null: not known yet. */
   ai: Pick<ChatStatusView, "enabled" | "reason" | "to"> | null;
   /** Null: not known yet. */
-  run: SummaryRunView | null;
+  run: AiRunView | null;
   /** A click is on its way. */
   isAsked: boolean;
   /** Why the last click did nothing. */
