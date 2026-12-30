@@ -667,7 +667,14 @@ export {
 } from "./triage/item.ts";
 export { joinSources } from "./triage/join.ts";
 export { findLinks, pageOf } from "./triage/links.ts";
-export { TriageList, type TriageListOptions, triageChangedTopic } from "./triage/list.ts";
+export {
+  type MarkRequest,
+  type MarkResult,
+  TriageList,
+  type TriageListOptions,
+  triageChangedTopic,
+} from "./triage/list.ts";
+export { MAX_TRIAGE_MARKS, TriageMarks, type TriageMarksOptions } from "./triage/marks.ts";
 export {
   threadKey,
   triageCalendarEvent,

@@ -40,6 +40,8 @@ import {
   type Keychain,
   loadIndex,
   MAX_MODES,
+  type MarkRequest,
+  type MarkResult,
   ModeStore,
   modeSchema,
   type NoteIndex,
@@ -70,6 +72,7 @@ import {
   TerminalHistory,
   ThreadsContextProvider,
   TriageList,
+  TriageMarks,
   triageChangedTopic,
   UnsentStore,
   Vault,
@@ -633,6 +636,7 @@ export class WorkspaceRuntime {
     const triage = new TriageList({
       items: synced,
       host: connectors,
+      marks: new TriageMarks({ internalDir, onError, ...withClock }),
       zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
       onChange: () => {
         bus.publish(triageChangedTopic, {}).catch(onError);
@@ -949,6 +953,21 @@ export class WorkspaceRuntime {
     return true;
   }
 
+  /** "Wrong priority": where the owner puts an item of `triage`, or back with null. */
+  async markTriage(request: MarkRequest): Promise<MarkResult> {
+    const result = await this.triage.mark(request);
+    if (result.outcome === "changed") {
+      await this.audit.record({
+        actor: OWNER,
+        action: "triage.priority_set",
+        outcome: "ok",
+        target: request.item,
+        data: { priority: result.priority, was: result.was },
+      });
+    }
+    return result;
+  }
+
   /** Where a connector's sync stands, for the owner. Without the cursor, which is the source's. */
   async syncStatus(id: string): Promise<SyncStatus> {
     const [state, items] = await Promise.all([this.sync.state(id), this.synced.count(id)]);
@@ -1081,6 +1100,7 @@ export class WorkspaceRuntime {
     // Inside the sync's lock: a sync that starts now cannot write to the folder as it goes.
     await this.sync.forget(id, async () => {
       if (this.pastes.has(id)) return;
+      await this.triage.forget(id);
       await rm(connectorDir(this.config.path, id), {
         recursive: true,
         force: true,
@@ -1107,6 +1127,7 @@ export class WorkspaceRuntime {
         await this.sync.forget(id, async () => {
           const dir = connectorDir(this.config.path, id);
           if (await holdsPastes(dir)) return;
+          await this.triage.forget(id);
           await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         });
         await this.audit.record({

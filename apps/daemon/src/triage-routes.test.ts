@@ -2,12 +2,12 @@
  * M5-T03 part 3: the daemon lists what waits on the owner, out of what the
  * real connectors stored, joined across sources and within one workspace.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { HttpFetch } from "@deskos/connector-github";
 import { PackCatalog, triageChangedTopic } from "@deskos/core";
 import { FakeChatModel, FakeKeychain, makeTempDir } from "@deskos/testkit";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { builtInConnectors } from "./connectors.ts";
 import { Daemon } from "./daemon.ts";
 import { OWNER } from "./workspace-runtime.ts";
@@ -49,6 +49,7 @@ const github: HttpFetch = async (href) => Response.json(answers[new URL(href).pa
 async function setup() {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
+  const keychain = new FakeKeychain();
   const configDir = path.join(t.dir, "config");
   mkdirSync(configDir, { recursive: true });
   const talk = { id: "talk", kind: "chat", provider: "paste" };
@@ -61,15 +62,17 @@ async function setup() {
     connectors,
   }));
   writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ workspaces }));
-  const daemon = await Daemon.start({
-    configDir,
-    keychain: new FakeKeychain(),
-    catalog: new PackCatalog([]),
-    port: 0,
-    chatModel: new FakeChatModel(() => ""),
-    connectorProviders: builtInConnectors({ fetch: github }),
-    syncConnectors: false,
-  });
+  const start = () =>
+    Daemon.start({
+      configDir,
+      keychain,
+      catalog: new PackCatalog([]),
+      port: 0,
+      chatModel: new FakeChatModel(() => ""),
+      connectorProviders: builtInConnectors({ fetch: github }),
+      syncConnectors: false,
+    });
+  const daemon = await start();
   cleanups.push(() => daemon.stop(0));
   const a = daemon.workspace("a");
   const b = daemon.workspace("b");
@@ -95,7 +98,8 @@ async function setup() {
     expect(got.status, JSON.stringify(got.json)).toBe(200);
     return got.json;
   };
-  return { daemon, a, b, call, paste, list };
+  const folder = (ws: string) => path.join(t.dir, ws, ".deskos", "triage-marks");
+  return { daemon, a, b, call, paste, list, start, folder };
 }
 
 it("lists one item for a review and the message about it, in its workspace only", async () => {
@@ -160,4 +164,77 @@ it("shows nothing of a connector that is off or whose items are gone", async () 
   expect((await s.list("a")).items).toMatchObject([{ sender: { name: "Kim" } }]);
   await s.a.synced.clear("talk");
   expect(await s.list("a")).toEqual({ items: [], total: 0 });
+});
+
+describe("wrong priority", () => {
+  const PRIORITY = "/workspaces/a/triage/priority";
+  async function review() {
+    const s = await setup();
+    await s.a.setConnectorToken("gh", ["fake", "one", "value"].join("-"), OWNER);
+    await s.a.sync.sync("gh");
+    const [item] = (await s.list("a")).items;
+    return { ...s, ask: { thread: item.thread, item: item.id } };
+  }
+
+  it("puts an item where the owner says, in its workspace only, over a restart", async () => {
+    const s = await review();
+    const told: string[] = [];
+    s.daemon.bus.subscribe(triageChangedTopic, (e) => void told.push(e.workspace_id));
+    expect(await s.call("PUT", PRIORITY, { ...s.ask, priority: "can_wait" })).toEqual({
+      status: 200,
+      json: { ...s.ask, priority: "can_wait" },
+    });
+    await expect.poll(() => told, { timeout: 5000 }).toEqual(["a"]);
+    const marked = { priority: "can_wait", by_rules: "blocking_someone" };
+    expect((await s.list("a")).items).toMatchObject([marked]);
+    expect(existsSync(s.folder("b"))).toBe(false);
+    const there = "/workspaces/b/triage/priority";
+    expect((await s.call("PUT", there, { ...s.ask, priority: "noise" })).status).toBe(404);
+
+    await s.daemon.stop(0);
+    const again = await s.start();
+    cleanups.push(() => again.stop(0));
+    expect(await again.workspace("a")?.triage.read()).toMatchObject([marked]);
+  });
+
+  it("takes it back, and the audit log has ids and codes only", async () => {
+    const s = await review();
+    await s.call("PUT", PRIORITY, { ...s.ask, priority: "noise" });
+    // The same again is no news.
+    await s.call("PUT", PRIORITY, { ...s.ask, priority: "noise" });
+    const back = await s.call("PUT", PRIORITY, { ...s.ask, priority: null });
+    expect(back).toMatchObject({ status: 200, json: { priority: null } });
+    expect((await s.list("a")).items[0]).not.toHaveProperty("by_rules");
+    expect(readdirSync(s.folder("a"))).toEqual([]);
+    const entries = (await s.a.audit.read()).entries.filter(
+      (e) => e.action === "triage.priority_set",
+    );
+    expect(entries.map((e) => [e.actor, e.target, e.data])).toEqual([
+      [OWNER, s.ask.item, { priority: "noise", was: "blocking_someone" }],
+      [OWNER, s.ask.item, { priority: null, was: "blocking_someone" }],
+    ]);
+  });
+
+  it("refuses what is gone, what the owner has not seen, and nonsense", async () => {
+    const s = await review();
+    const put = async (body: object) => {
+      const { status, json } = await s.call("PUT", PRIORITY, body);
+      return [status, json.error];
+    };
+    const ask = { ...s.ask, priority: "noise" };
+    expect(await put({ ...ask, thread: "gh/none" })).toEqual([404, "unknown_triage_item"]);
+    expect(await put({ ...ask, item: "gh/other" })).toEqual([409, "triage_item_changed"]);
+    expect(await put({ ...ask, priority: "urgent" })).toEqual([400, "bad_request"]);
+    expect(await put(s.ask)).toEqual([400, "bad_request"]);
+    expect(await put({ ...ask, more: 1 })).toEqual([400, "bad_request"]);
+    expect(existsSync(s.folder("a"))).toBe(false);
+  });
+
+  it("goes with the connector it is about", async () => {
+    const s = await review();
+    await s.call("PUT", PRIORITY, { ...s.ask, priority: "noise" });
+    expect(readdirSync(s.folder("a"))).toHaveLength(1);
+    await s.a.setConnectorToken("gh", null, OWNER);
+    expect(readdirSync(s.folder("a"))).toEqual([]);
+  });
 });

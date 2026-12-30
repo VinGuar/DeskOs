@@ -1446,3 +1446,11 @@
 - This is the "sender priority" of SPEC F4: learned from marks, no separate list of important people. A sender is known by the id at one connector, never by the name.
 - `bulk` and `handed_over` teach nothing: they say what an item is, not how much it presses. Dates and waiting are not adjusted.
 - One mark per thread teaches, the newest. Only the newest 100 teach, so that the owner can change their mind. A mark that holds is left out of the points of its own item.
+
+## 2026-12-30: Keeping the marks (M5-T04, part 2b)
+- `TriageMarks` in `packages/core/src/triage/marks.ts`: one file per thread in `.deskos/triage-marks/`, named by the hash of the thread. At most 500, the oldest go. A broken file is skipped and reported, and stays on disk. `TriageList` has them as an option it cannot do without, and is the only one to use them: reading, marking, and forgetting go one after another, so a mark is always about the list as it is.
+- `PUT /api/workspaces/:ws/triage/priority` `{ thread, item, priority }`; `priority: null` takes a mark back, and so does the priority the rules have. It answers `{ thread, item, priority }`, with null when no mark is left. 404 `unknown_triage_item` when nothing waits there, 409 `triage_item_changed` when the thread is shown as another item by now: nobody marks what they have not seen. The same mark again changes nothing and is not audited.
+- No approval is asked: a mark changes only the order in DeskOS, nothing at a source.
+- Audited as `triage.priority_set` by the owner: the item's id, `priority`, `was`. No title, no sender.
+- Marks go when what the connector brought in goes (disconnect, a new browser sign-in, taken out of the config), because they hold ids and sender addresses. A mark on another connector's thread whose sender came from this one stays, without the sender. Marks on pastes stay as long as the pastes do. Known limit: a renewed browser sign-in with the same account loses its marks too, as it reads everything again. Connectors that name their account would solve both. Alternative: keep marks over a sign-in. Rejected: it may be another account.
+- Marks outlive `retention.raw_days`: they hold nothing that was written, and what they teach is the point of them.

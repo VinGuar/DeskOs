@@ -2,8 +2,11 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.ts";
 import type { SyncedItemStore } from "../connectors/synced-items.ts";
 import { defineTopic } from "../events/bus.ts";
+import { markTriage } from "./feedback.ts";
 import { type TriageHost, type TriageItem, triageItemOf } from "./item.ts";
 import { joinSources } from "./join.ts";
+import type { TriageMarks } from "./marks.ts";
+import type { TriagePriority } from "./priority.ts";
 import { type RankedTriageItem, rankTriage } from "./rank.ts";
 import { foldThreads } from "./thread.ts";
 
@@ -14,6 +17,8 @@ export interface TriageListOptions {
   items: SyncedItemStore;
   /** `ConnectorHost`, or what stands in for it. */
   host: TriageHost;
+  /** The owner's "wrong priority" marks. Only this list may use them. */
+  marks: TriageMarks;
   /** The owner's time zone, an IANA name. Asked at every read: laptops travel. */
   zone: () => string;
   /**
@@ -24,6 +29,26 @@ export interface TriageListOptions {
   clock?: Clock;
 }
 
+export interface MarkRequest {
+  /** `thread` and `id` of the item as the owner saw it. */
+  readonly thread: string;
+  readonly item: string;
+  /** Null takes the mark back. */
+  readonly priority: TriagePriority | null;
+}
+
+export type MarkResult =
+  /** Nothing waits there any more. */
+  | { readonly outcome: "gone" }
+  /** The thread is shown as another item now. */
+  | { readonly outcome: "moved_on" }
+  /** `priority`: where the mark puts it, null without one. `was`: where the rules have it. */
+  | {
+      readonly outcome: "changed" | "unchanged";
+      readonly priority: TriagePriority | null;
+      readonly was: TriagePriority;
+    };
+
 interface Known {
   readonly items: Map<string, TriageItem>;
   /** Source ids to read again before the next answer. */
@@ -32,8 +57,7 @@ interface Known {
 
 /**
  * What waits on the owner in one workspace (F4), the most pressing first. Kept
- * in memory and made from the synced items, so there is nothing to migrate or
- * to clean up. Folded and ranked at every read, because invitations pass and
+ * in memory and made from the synced items: only the owner's marks are stored. Folded and ranked at every read, because invitations pass and
  * dates come closer with time.
  * Design: DECISIONS.md "The daemon keeps the list (M5-T03, part 3)".
  */
@@ -67,15 +91,55 @@ export class TriageList {
 
   /** Reads only what changed since the last time. */
   read(): Promise<RankedTriageItem[]> {
-    const next = this.#busy.catch(() => {}).then(() => this.#read());
-    this.#busy = next;
-    return next;
+    return this.#next(() => this.#read());
+  }
+
+  /**
+   * "Wrong priority" (F4): puts an item where the owner says, or back. Only the
+   * item as it is now: nobody can mark what they have not seen. Putting it
+   * where the rules have it takes an earlier mark back.
+   */
+  mark({ thread, item, priority }: MarkRequest): Promise<MarkResult> {
+    return this.#next(async () => {
+      const { marks } = this.#opts;
+      const found = (await this.#read()).find((i) => i.thread === thread);
+      if (!found) return { outcome: "gone" };
+      if (found.id !== item) return { outcome: "moved_on" };
+      const was = found.by_rules ?? found.priority;
+      if (found.by_rules !== undefined && priority === found.priority) {
+        return { outcome: "unchanged", priority, was };
+      }
+      const now = new Date(this.#clock.now());
+      const mark = priority === null ? null : markTriage(found, priority, now);
+      if (mark) await marks.put(mark);
+      else if (!(await marks.remove(thread))) return { outcome: "unchanged", priority: null, was };
+      this.#changed();
+      return { outcome: "changed", priority: mark?.priority ?? null, was };
+    });
+  }
+
+  /** Deletes the marks that name what a connector brought in. */
+  forget(connectorId: string): Promise<void> {
+    return this.#next(async () => {
+      try {
+        await this.#opts.marks.forget(connectorId);
+      } finally {
+        this.#changed();
+      }
+    });
   }
 
   /** Stops following the store. */
   close(): void {
     this.#stop();
     this.#connectors.clear();
+  }
+
+  /** One after another: a mark must be about the list as it is. */
+  #next<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.#busy.catch(() => {}).then(fn);
+    this.#busy = next;
+    return next;
   }
 
   async #read(): Promise<RankedTriageItem[]> {
@@ -87,13 +151,14 @@ export class TriageList {
     const ids = this.#readable();
     for (const id of this.#connectors.keys()) if (!ids.has(id)) this.#connectors.delete(id);
     for (const id of ids) await this.#catchUp(id, zone);
+    const marks = await this.#opts.marks.all();
     // Asked again: one may have been turned off meanwhile.
     const still = this.#readable();
     const all = [...this.#connectors]
       .filter(([id]) => still.has(id))
       .flatMap(([, known]) => [...known.items.values()]);
     const now = new Date(this.#clock.now());
-    return rankTriage(joinSources(foldThreads(all, { now })), { now, zone });
+    return rankTriage(joinSources(foldThreads(all, { now })), { now, zone, marks });
   }
 
   async #catchUp(id: string, zone: string): Promise<void> {

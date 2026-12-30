@@ -7,7 +7,9 @@ import { ConnectorHost } from "../connectors/connector-host.ts";
 import { describeCalendarEvent, describeChatMessage } from "../connectors/describe.ts";
 import { SyncedItemStore } from "../connectors/synced-items.ts";
 import { TriageList } from "./list.ts";
+import { TriageMarks } from "./marks.ts";
 import { triageCalendarEvent, triageChatMessage } from "./notes.ts";
+import type { TriagePriority } from "./priority.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -53,6 +55,7 @@ async function setup() {
   const list: TriageList = new TriageList({
     items,
     host,
+    marks: new TriageMarks({ internalDir, clock }),
     zone: () => state.zone,
     onChange: () => state.told++,
     clock,
@@ -203,5 +206,79 @@ describe("TriageList", () => {
     };
     await expect(list.read()).rejects.toThrow("disk");
     expect(await ids()).toEqual(["one/message:a"]);
+  });
+
+  describe("a mark", () => {
+    async function marked() {
+      const s = await setup();
+      const direct = { direct: true };
+      await s.items.store("one", [message("a", "Can you look?", direct)]);
+      await s.items.store("two", [message("b", "Is it done?", direct)]);
+      const first = (await s.list.read()).find((i) => i.id === "one/message:a");
+      const thread = first?.thread ?? "";
+      const put = (priority: TriagePriority | null, item = "one/message:a") =>
+        s.list.mark({ thread, item, priority });
+      const shown = async () => {
+        const i = (await s.list.read()).find((i) => i.thread === thread);
+        return [i?.priority, i?.by_rules];
+      };
+      return { ...s, thread, put, shown };
+    }
+
+    it("puts its item where the owner says, tells of it, and can be taken back", async () => {
+      const { state, put, shown } = await marked();
+      state.told = 0;
+      expect(await put("noise")).toEqual({
+        outcome: "changed",
+        priority: "noise",
+        was: "needs_reply",
+      });
+      expect(state.told).toBe(1);
+      expect(await shown()).toEqual(["noise", "needs_reply"]);
+      expect(await put("noise")).toMatchObject({ outcome: "unchanged", priority: "noise" });
+      expect(state.told).toBe(1);
+      expect(await put(null)).toEqual({ outcome: "changed", priority: null, was: "needs_reply" });
+      expect(state.told).toBe(2);
+      expect(await shown()).toEqual(["needs_reply", undefined]);
+      expect(await put(null)).toMatchObject({ outcome: "unchanged", priority: null });
+    });
+
+    it("goes when the owner puts the item back where the rules have it", async () => {
+      const { put, shown } = await marked();
+      expect(await put("needs_reply")).toMatchObject({ outcome: "unchanged", priority: null });
+      await put("can_wait");
+      expect(await put("needs_reply")).toMatchObject({ outcome: "changed", priority: null });
+      expect(await shown()).toEqual(["needs_reply", undefined]);
+    });
+
+    it("is only for what the owner saw", async () => {
+      const { items, list, state, put, shown } = await marked();
+      state.told = 0;
+      expect(await put("noise", "one/message:z")).toEqual({ outcome: "moved_on" });
+      expect(await list.mark({ thread: "one/z", item: "one/message:a", priority: "fyi" })).toEqual({
+        outcome: "gone",
+      });
+      expect(state.told).toBe(0);
+      expect(await shown()).toEqual(["needs_reply", undefined]);
+      await items.clear("one");
+      expect(await put("noise")).toEqual({ outcome: "gone" });
+    });
+
+    it("waits its turn: two at once leave the last", async () => {
+      const { put, shown } = await marked();
+      await Promise.all([put("noise"), put("blocking_someone")]);
+      expect(await shown()).toEqual(["blocking_someone", "needs_reply"]);
+    });
+
+    it("is forgotten with its connector", async () => {
+      const { list, state, put, shown } = await marked();
+      await put("noise");
+      await list.forget("two");
+      expect(await shown()).toEqual(["noise", "needs_reply"]);
+      state.told = 0;
+      await list.forget("one");
+      expect(state.told).toBe(1);
+      expect(await shown()).toEqual(["needs_reply", undefined]);
+    });
   });
 });
