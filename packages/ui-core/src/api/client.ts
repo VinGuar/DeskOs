@@ -998,6 +998,20 @@ export class DaemonClient {
     );
   }
 
+  /** Puts what waits where the owner says. Null: back to where the rules have it. */
+  async setTriagePriority(
+    workspaceId: string,
+    item: { thread: string; id: string },
+    priority: string | null,
+  ): Promise<void> {
+    await this.#call(
+      "PUT",
+      `${ws(workspaceId)}/triage/priority`,
+      z.object({ priority: z.string().nullable() }),
+      { thread: item.thread, item: item.id, priority },
+    );
+  }
+
   /** Work items, unfinished first. `total` can be more than what came. */
   async workItems(workspaceId: string): Promise<{ items: WorkItemView[]; total: number }> {
     const r = await this.#call(

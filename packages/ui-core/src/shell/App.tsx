@@ -835,7 +835,12 @@ export function App(props: AppProps): ReactNode {
       );
   } else if (view === "triage") {
     content = (
-      <TriageView state={triage.state} onOpen={(id) => void openTarget({ view: "item", id })} />
+      <TriageView
+        state={triage.state}
+        actions={triage}
+        keys={!palette.open}
+        onOpen={(id) => void openTarget({ view: "item", id })}
+      />
     );
   } else if (view === "work") {
     content =

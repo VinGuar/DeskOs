@@ -4,7 +4,16 @@ import { DaemonClient, type TriageItemView } from "../api/client.ts";
 import { PanelRegistry } from "../panels/registry.ts";
 import { App } from "./App.tsx";
 import { formatDay } from "./format.ts";
-import { pressing, reasonText, type TriageState, TriageView } from "./triage.tsx";
+import {
+  canMark,
+  keyAction,
+  pressing,
+  reasonText,
+  stepFrom,
+  type TriageState,
+  TriageView,
+  withList,
+} from "./triage.tsx";
 
 const NOW = Date.parse("2026-03-10T12:00:00Z");
 
@@ -18,9 +27,23 @@ const item = (id: string, more: Partial<TriageItemView> = {}): TriageItemView =>
   ...more,
 });
 
+const stateOf = (state: Partial<TriageState>): TriageState => ({
+  items: null,
+  total: 0,
+  error: null,
+  selected: null,
+  place: 0,
+  notice: null,
+  ...state,
+});
 const view = (state: Partial<TriageState>) =>
   renderToString(
-    <TriageView state={{ items: null, total: 0, error: null, ...state }} onOpen={() => {}} />,
+    <TriageView
+      state={stateOf(state)}
+      actions={{ select: () => {}, mark: () => {} }}
+      keys={true}
+      onOpen={() => {}}
+    />,
   );
 const show = (...items: TriageItemView[]) => view({ items, total: items.length });
 
@@ -129,6 +152,83 @@ describe("the list", () => {
     expect(failed).toContain("It broke.");
     expect(failed).toContain("Item a");
     expect(view({ error: "It broke." })).not.toContain("Loading");
+  });
+});
+
+describe("selecting and moving", () => {
+  const [a, b, c] = [item("a", { priority: "blocking_someone" }), item("b"), item("c")];
+  const list = (...items: TriageItemView[]) => ({ items, total: items.length });
+  const step = (state: Partial<TriageState>, by: 1 | -1) => stepFrom(stateOf(state), by)?.title;
+
+  it("steps in the order shown, from the first one, and stops at the ends", () => {
+    // Shown last, whatever place the daemon gave it.
+    const items = [item("x", { priority: "brand_new" }), a, b];
+    expect(step({ items }, 1)).toBe("Item a");
+    expect(step({ items }, -1)).toBe("Item a");
+    expect(step({ items, selected: a.thread }, 1)).toBe("Item b");
+    expect(step({ items, selected: b.thread }, 1)).toBe("Item x");
+    expect(step({ items, selected: "talk/thread-x" }, 1)).toBe("Item x");
+    expect(step({ items, selected: a.thread }, -1)).toBe("Item a");
+    expect(step({ items: [] }, 1)).toBeUndefined();
+    expect(step({}, 1)).toBeUndefined();
+  });
+
+  it("keeps an item selected when a new message changes its id, or it moves", () => {
+    const before = stateOf({ ...list(a, b, c), selected: b.thread });
+    const moved = { ...b, id: "talk/newer", priority: "noise" };
+    const after = withList(before, list(a, c, moved));
+    expect(after.selected).toBe(b.thread);
+    expect(step(after, -1)).toBe("Item c");
+  });
+
+  it("selects nothing by itself when the item is gone, and goes on from its place", () => {
+    const gone = withList(stateOf({ ...list(a, b, c), selected: b.thread }), list(a, c));
+    expect(gone.selected).toBeNull();
+    expect(step(gone, 1)).toBe("Item c");
+    expect(step(gone, -1)).toBe("Item a");
+    // Another reading of the list does not lose the place.
+    expect(step(withList(gone, list(a, c)), 1)).toBe("Item c");
+    const last = withList(stateOf({ ...list(a, b), selected: b.thread }), list(a));
+    expect(step(last, 1)).toBe("Item a");
+  });
+
+  it("has a key for every priority, and one to take the mark back", () => {
+    expect(["1", "2", "3", "4", "5", "0"].map(keyAction)).toEqual([
+      { mark: "blocking_someone" },
+      { mark: "needs_reply" },
+      { mark: "can_wait" },
+      { mark: "fyi" },
+      { mark: "noise" },
+      { mark: null },
+    ]);
+    expect(["j", "J", "ArrowDown"].map(keyAction)).toEqual(Array(3).fill({ move: 1 }));
+    expect(["k", "K", "ArrowUp"].map(keyAction)).toEqual(Array(3).fill({ move: -1 }));
+    expect(keyAction("Enter")).toEqual({ open: true });
+    expect(["6", "9", "x", "Escape", "Tab", " "].map(keyAction)).toEqual(Array(6).fill(null));
+  });
+
+  it("marks only where that changes something", () => {
+    expect(canMark(b, "needs_reply")).toBe(false);
+    expect(canMark(b, "noise")).toBe(true);
+    expect(canMark(b, null)).toBe(false);
+    const marked = item("m", { priority: "noise", by_rules: "needs_reply" });
+    expect(canMark(marked, null)).toBe(true);
+    expect(canMark(marked, "needs_reply")).toBe(true);
+  });
+
+  it("offers the priorities on the selected item only, and says how a mark went", () => {
+    const marked = item("m", { priority: "noise", by_rules: "needs_reply" });
+    const html = view({ ...list(a, marked), selected: marked.thread });
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(html.match(/<fieldset/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Noise" aria-pressed="true"');
+    expect(html).toContain('aria-label="Back to the rules"');
+    const plain = view({ ...list(a, marked), selected: a.thread });
+    expect(plain).not.toContain('aria-label="Back to the rules"');
+    expect(show(a, marked)).not.toContain("<fieldset");
+    const failed = view({ ...list(a), notice: { text: "Not moved.", failed: true } });
+    expect(failed).toContain('role="status" data-failed="true">Not moved.');
+    expect(view({ items: [], total: 0 })).not.toContain("<kbd");
   });
 });
 

@@ -3868,6 +3868,69 @@ select.dk-input {
   border-top: 1px solid var(--dk-border);
 }
 
+.dk-triage-item {
+  /* The bar with the keys stands over the end of the page. */
+  scroll-margin: 12px 0 64px;
+}
+
+.dk-triage-item[aria-current="true"] {
+  background: var(--dk-accent-soft);
+  box-shadow: inset 3px 0 0 var(--dk-accent);
+}
+
+.dk-triage-item[aria-current="true"]:first-child {
+  border-top-left-radius: var(--dk-radius-lg);
+  border-top-right-radius: var(--dk-radius-lg);
+}
+
+.dk-triage-item[aria-current="true"]:last-child {
+  border-bottom-left-radius: var(--dk-radius-lg);
+  border-bottom-right-radius: var(--dk-radius-lg);
+}
+
+.dk-triage-move {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.dk-triage-move [aria-pressed="true"] {
+  border-color: var(--dk-accent);
+  color: var(--dk-accent-strong);
+}
+
+.dk-triage-bar {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-top: 20px;
+  padding: 8px 16px;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  font-size: 12.5px;
+}
+
+.dk-triage-bar [data-failed="true"] {
+  color: var(--dk-danger);
+}
+
+.dk-triage-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-left: auto;
+  color: var(--dk-text-3);
+}
+
 .dk-triage-title {
   margin: 0;
   font-size: 14px;

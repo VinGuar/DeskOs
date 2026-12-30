@@ -51,3 +51,63 @@ test("the triage list tells what waits, why, and where from, and follows along",
   await expect(reply).toContainText(text, { timeout: 20_000 });
   expect(violations).toEqual([]);
 });
+
+test("the keyboard moves through the list, opens an item, and puts it elsewhere", async ({
+  page,
+}) => {
+  await page.goto(`/#token=${token}`);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Front desk" });
+  // One of its own, so that the other test's items may stand anywhere.
+  const text = `Shall we paint the fence, take ${Date.now()}?`;
+  await views(page).getByRole("button", { name: "Pastes" }).click();
+  await page.getByLabel("Chat text").fill(text);
+  await page.getByRole("button", { name: "Save paste" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await views(page).getByRole("button", { name: "Triage", exact: true }).click();
+
+  const triage = page.getByRole("region", { name: "Triage", exact: true });
+  const inGroup = (name: string) =>
+    triage.getByRole("region", { name }).locator("li.dk-triage-item").filter({ hasText: text });
+  const selected = triage.locator('li[aria-current="true"]');
+  await expect(inGroup("Needs a reply")).toBeVisible({ timeout: 20_000 });
+  await expect(selected).toHaveCount(0);
+
+  // Down until it is reached, then past it and back up.
+  await page.keyboard.press("j");
+  await expect(selected).toHaveCount(1);
+  const all = await triage.locator("li.dk-triage-item").count();
+  for (let i = 0; i < all && !(await selected.innerText()).includes(text); i += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(selected).toContainText(text);
+  await page.keyboard.press("k");
+  await page.keyboard.press("j");
+  await expect(selected).toContainText(text);
+
+  // Enter opens it, and Back finds it selected again.
+  await page.keyboard.press("Enter");
+  const source = page.getByRole("region", { name: "Source" });
+  await expect(source).toContainText(text);
+  await source.getByRole("button", { name: "Back" }).click();
+  await expect(selected).toContainText(text);
+
+  // A digit typed into a field, or with the palette open, moves nothing.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("5");
+  await page.keyboard.press("Escape");
+  await expect(inGroup("Needs a reply")).toBeVisible();
+
+  await page.keyboard.press("5");
+  await expect(inGroup("Noise")).toHaveAttribute("aria-current", "true");
+  await expect(triage.getByRole("status")).toHaveText('Moved to "Noise".');
+  await expect(inGroup("Noise")).toContainText('You put it here, the rules say "Needs a reply"');
+  await page.keyboard.press("0");
+  await expect(inGroup("Needs a reply")).toHaveAttribute("aria-current", "true");
+  await expect(triage.getByRole("status")).toHaveText('Back to "Needs a reply".');
+
+  // The same with the mouse.
+  await inGroup("Needs a reply").getByRole("button", { name: "Can wait" }).click();
+  await expect(inGroup("Can wait")).toHaveAttribute("aria-current", "true");
+  await inGroup("Can wait").getByRole("button", { name: "Back to the rules" }).click();
+  await expect(inGroup("Needs a reply")).toBeVisible();
+});

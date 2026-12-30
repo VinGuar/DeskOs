@@ -348,6 +348,23 @@ describe("DaemonClient", () => {
     await expect(client.triage("w")).rejects.toMatchObject({ code: "malformed" });
   });
 
+  it("puts what waits at a priority, and takes that back, with the ids in the body", async () => {
+    const { fetchImpl, seen } = fakeFetch(() => ({
+      status: 200,
+      body: { thread: "a/t", item: "a/1", priority: null },
+    }));
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    await client.setTriagePriority("w", { thread: "a/t", id: "a/1" }, "noise");
+    await client.setTriagePriority("w", { thread: "a/t", id: "a/1" }, null);
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual(
+      Array(2).fill("PUT /api/workspaces/w/triage/priority"),
+    );
+    expect(seen.map((s) => JSON.parse(String(s.init.body)))).toEqual([
+      { thread: "a/t", item: "a/1", priority: "noise" },
+      { thread: "a/t", item: "a/1", priority: null },
+    ]);
+  });
+
   it("asks for a summary and stops it, with the id in the body", async () => {
     const { fetchImpl, seen } = fakeFetch((url) =>
       url.endsWith("/cancel")

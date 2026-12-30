@@ -1512,3 +1512,12 @@
 - Sources: one of each place is always in sight (F4 AC5), the rest of a long thread folded. A source opens DeskOS's item view, and the globe next to it opens the page at the source, https only.
 - Everything written by others is plain text, never markdown.
 - The e2e harness has a workspace of its own for this ("Front desk", pasted chat). No new dependencies.
+
+## 2026-12-30: The triage list by keyboard, and marking (M5-T05, part 2)
+- Keys: J, K, and the arrows move, Enter opens, 1 to 5 put the selected item at a priority, 0 takes the mark back. They are shown in a bar at the end of the page. They do nothing in a field or a dialog, with Ctrl, Alt, or Cmd held, or while the palette is open. A held digit marks once.
+- Moving puts real focus on the item's title. So a screen reader reads it, and Enter is the title button's own. The title opens the item itself, as in part 1.
+- The selection lives in the shell (`useTriage`), by `thread`. Coming back from a source finds it again. Focus is only taken back when it was lost, never from the chat panel.
+- Nothing is selected at first, and nothing takes the place of a selected item that is gone: a digit pressed just then would mark an item nobody looked at. J and K go on from where it was (`place`).
+- The selection stays with an item that was marked, also in its new group, so that 0 undoes a slip at once. Going to the next item instead would be quicker for a long list: worth a look after the owner has used it.
+- Mouse: a click anywhere in an item selects it, and the selected one has a button for each priority. Focus from a mouse press does not select, only its click does: the buttons would move the list under the pointer before the click.
+- One mark at a time. An item that is gone or has a new message is not marked: the bar says so, and the list is read again. No new dependencies.

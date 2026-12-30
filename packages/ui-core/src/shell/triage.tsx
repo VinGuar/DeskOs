@@ -53,13 +53,102 @@ export interface TriageState {
   total: number;
   /** Why the list could not be loaded. */
   error: string | null;
+  /** Thread of the selected item: it stays the same while a conversation goes on. */
+  selected: string | null;
+  /** Where the selected item was when it went. Moving goes on from there. */
+  place: number;
+  /** How the last marking went. */
+  notice: { text: string; failed: boolean } | null;
 }
 
-const EMPTY: TriageState = { items: null, total: 0, error: null };
+const EMPTY: TriageState = {
+  items: null,
+  total: 0,
+  error: null,
+  selected: null,
+  place: 0,
+  notice: null,
+};
 
-export interface TriageController {
+export interface TriageActions {
+  select: (thread: string) => void;
+  /** Puts an item where the owner says. Null: back to where the rules have it. */
+  mark: (item: TriageItemView, priority: string | null) => void;
+}
+
+export interface TriageController extends TriageActions {
   state: TriageState;
   refresh: () => void;
+}
+
+/** A group for each priority there is something of, in the order they are shown. */
+function groupsOf(items: readonly TriageItemView[]) {
+  const known = new Set(GROUPS.map((g) => g.id));
+  return [
+    ...GROUPS.map((g) => ({ ...g, items: items.filter((i) => i.priority === g.id) })),
+    { id: "other", title: "Other", about: "", items: items.filter((i) => !known.has(i.priority)) },
+  ].filter((g) => g.items.length > 0);
+}
+
+/** The items from the top of the page to its end. */
+const shownOrder = (items: readonly TriageItemView[] | null): TriageItemView[] =>
+  groupsOf(items ?? []).flatMap((g) => g.items);
+
+/** The list as it is now. What was selected stays so while it waits, wherever it went. */
+export function withList(
+  state: TriageState,
+  list: { items: TriageItemView[]; total: number },
+): TriageState {
+  const { selected } = state;
+  const next = { ...state, ...list, error: null };
+  if (selected === null || list.items.some((i) => i.thread === selected)) return next;
+  // Nothing takes its place by itself: a key pressed just then would hit the wrong one.
+  const was = shownOrder(state.items).findIndex((i) => i.thread === selected);
+  return { ...next, selected: null, place: Math.max(0, was) };
+}
+
+/** The item one down (1) or up (-1) from the selected one, or from where it was. */
+export function stepFrom(state: TriageState, by: 1 | -1): TriageItemView | undefined {
+  const order = shownOrder(state.items);
+  const at = order.findIndex((i) => i.thread === state.selected);
+  const to = at >= 0 ? at + by : by === 1 ? state.place : state.place - 1;
+  return order[Math.min(Math.max(to, 0), order.length - 1)];
+}
+
+/** Whether marking it so would change anything. */
+export const canMark = (item: TriageItemView, priority: string | null): boolean =>
+  priority === null ? item.by_rules !== undefined : priority !== item.priority;
+
+type KeyAction = { move: 1 | -1 } | { mark: string | null } | { open: true };
+
+/** What a key does in the list. */
+export function keyAction(key: string): KeyAction | null {
+  switch (key) {
+    case "j":
+    case "J":
+    case "ArrowDown":
+      return { move: 1 };
+    case "k":
+    case "K":
+    case "ArrowUp":
+      return { move: -1 };
+    case "Enter":
+      return { open: true };
+    case "0":
+      return { mark: null };
+  }
+  const group = /^[1-9]$/.test(key) ? GROUPS[Number(key) - 1] : undefined;
+  return group ? { mark: group.id } : null;
+}
+
+function markErrorText(err: unknown): string {
+  if (err instanceof DaemonError) {
+    if (err.code === "unknown_triage_item") return "Not moved: this no longer waits on you.";
+    if (err.code === "triage_item_changed") {
+      return "Not moved: something new came in. Look at it again.";
+    }
+  }
+  return `Not moved. ${workErrorText(err)}`;
 }
 
 /** Lives in the shell: the sidebar counts what presses, whatever view is open. */
@@ -75,6 +164,9 @@ export function useTriage(opts: {
   const [state, setState] = useState<TriageState>(() => ({ ...EMPTY, ...opts.initial }));
   // An answer that is not to the latest request, or for another workspace, is dropped.
   const latest = useRef(0);
+  // Which visit to a workspace this is, so that an answer for an earlier one is dropped.
+  const visit = useRef(0);
+  const marking = useRef(false);
 
   const refresh = useCallback(() => {
     latest.current += 1;
@@ -82,7 +174,7 @@ export function useTriage(opts: {
     if (workspaceId === null) return;
     client.triage(workspaceId).then(
       (r) => {
-        if (latest.current === mine) setState({ ...r, error: null });
+        if (latest.current === mine) setState((s) => withList(s, r));
       },
       (err: unknown) => {
         if (latest.current !== mine) return;
@@ -94,6 +186,8 @@ export function useTriage(opts: {
   }, [client, workspaceId, onUnauthorized]);
 
   useEffect(() => {
+    visit.current += 1;
+    marking.current = false;
     setState(EMPTY);
     refresh();
     if (workspaceId === null || !stream) return;
@@ -116,7 +210,36 @@ export function useTriage(opts: {
     };
   }, [workspaceId, stream, refresh]);
 
-  return { state, refresh };
+  const select = useCallback((thread: string) => {
+    setState((s) => (s.selected === thread ? s : { ...s, selected: thread, notice: null }));
+  }, []);
+
+  const mark = useCallback(
+    (item: TriageItemView, priority: string | null) => {
+      if (workspaceId === null || marking.current || !canMark(item, priority)) return;
+      const mine = visit.current;
+      marking.current = true;
+      const done = (text: string, failed: boolean) => {
+        if (visit.current !== mine) return;
+        marking.current = false;
+        setState((s) => ({ ...s, notice: { text, failed } }));
+        refresh();
+      };
+      client.setTriagePriority(workspaceId, item, priority).then(
+        () => {
+          const to = priority ?? item.by_rules ?? "";
+          done(`${priority === null ? "Back" : "Moved"} to "${groupTitle(to)}".`, false);
+        },
+        (err: unknown) => {
+          if (err instanceof DaemonError && err.status === 401) onUnauthorized(err);
+          done(markErrorText(err), true);
+        },
+      );
+    },
+    [client, workspaceId, onUnauthorized, refresh],
+  );
+
+  return { state, refresh, select, mark };
 }
 
 /** What a signal says, as a sentence about the item. */
@@ -188,24 +311,67 @@ function matters(item: TriageItemView): TriageMatterView[] {
   return cause ? [cause, item, ...also.filter((i) => i !== cause)] : [item, ...also];
 }
 
-export function TriageView(props: {
-  state: TriageState;
+/** Where keys are typed, or mean something else. */
+const TAKES_KEYS =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]';
+
+/** What an item needs to be opened, selected, and marked. */
+interface ItemActions extends TriageActions {
   /** Opens one synced item, by the id a source has. */
   onOpen: (id: string) => void;
+}
+
+export function TriageView(props: {
+  state: TriageState;
+  actions: TriageActions;
+  /** False while something else takes the keys. */
+  keys: boolean;
+  onOpen: (id: string) => void;
 }): ReactNode {
-  const { items, total, error } = props.state;
-  const known = new Set(GROUPS.map((g) => g.id));
-  const groups = [
-    ...GROUPS.map((g) => ({ ...g, items: (items ?? []).filter((i) => i.priority === g.id) })),
-    {
-      id: "other",
-      title: "Other",
-      about: "",
-      items: (items ?? []).filter((i) => !known.has(i.priority)),
-    },
-  ].filter((g) => g.items.length > 0);
+  const { state, keys, onOpen } = props;
+  const { select, mark } = props.actions;
+  const { items, total, error, notice } = state;
+  const groups = groupsOf(items ?? []);
+  const actions: ItemActions = { select, mark, onOpen };
+  const page = useRef<HTMLElement | null>(null);
+  const selected = items?.find((i) => i.thread === state.selected);
+
+  useEffect(() => {
+    if (!keys) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target instanceof Element && e.target.closest(TAKES_KEYS)) return;
+      const action = keyAction(e.key);
+      if (action === null) return;
+      if ("move" in action) {
+        const to = stepFrom(state, action.move);
+        if (!to) return;
+        e.preventDefault();
+        select(to.thread);
+        titleOf(page.current, to.thread)?.focus();
+      } else if (selected && !e.repeat) {
+        if ("mark" in action) mark(selected, action.mark);
+        // On a button or a link, Enter is that one's own.
+        else if (e.target === document.body) onOpen(selected.id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keys, state, selected, select, mark, onOpen]);
+
+  // Coming back to the list, and when the selected item moves to another group.
+  const thread = selected?.thread;
+  const priority = selected?.priority;
+  useEffect(() => {
+    if (thread === undefined || priority === undefined) return;
+    const title = titleOf(page.current, thread);
+    title?.closest("li")?.scrollIntoView({ block: "nearest" });
+    // Only focus that was lost is taken: it may be in the chat panel.
+    if (document.activeElement === document.body) title?.focus({ preventScroll: true });
+  }, [thread, priority]);
+
   return (
-    <section className="dk-page dk-page-narrow" aria-labelledby="triage-title">
+    <section className="dk-page dk-page-narrow" aria-labelledby="triage-title" ref={page}>
       <PageHeader
         id="triage-title"
         title="Triage"
@@ -222,7 +388,7 @@ export function TriageView(props: {
             Messages, invitations, and requests from this workspace's connectors show up here.
           </EmptyState>
         ) : (
-          groups.map((g) => <Group key={g.id} {...g} onOpen={props.onOpen} />)
+          groups.map((g) => <Group key={g.id} {...g} selected={state.selected} actions={actions} />)
         )}
         {items !== null && total > items.length ? (
           <p className="dk-muted dk-small" role="note">
@@ -230,7 +396,45 @@ export function TriageView(props: {
           </p>
         ) : null}
       </div>
+      {items !== null && items.length > 0 ? (
+        <div className="dk-triage-bar">
+          <p role="status" data-failed={notice?.failed ? "true" : undefined}>
+            {notice?.text}
+          </p>
+          <KeyHelp />
+        </div>
+      ) : null}
     </section>
+  );
+}
+
+const titleOf = (page: HTMLElement | null, thread: string): HTMLElement | null =>
+  page?.querySelector<HTMLElement>(`[data-thread="${CSS.escape(thread)}"]`) ?? null;
+
+function KeyHelp(): ReactNode {
+  const keys: [string[], string][] = [
+    [["J", "K"], "or a click selects"],
+    [["Enter"], "opens"],
+    [["1", "to", String(GROUPS.length)], "moves"],
+    [["0"], "back to the rules"],
+  ];
+  return (
+    <p className="dk-triage-keys">
+      {keys.map(([names, does]) => (
+        <span key={does}>
+          {names.map((n) =>
+            n === "to" ? (
+              " to "
+            ) : (
+              <kbd className="dk-kbd" key={n}>
+                {n}
+              </kbd>
+            ),
+          )}
+          {` ${does}`}
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -239,9 +443,10 @@ function Group(props: {
   title: string;
   about: string;
   items: readonly TriageItemView[];
-  onOpen: (id: string) => void;
+  selected: string | null;
+  actions: ItemActions;
 }): ReactNode {
-  const { id, title, about, items } = props;
+  const { id, title, about, items, selected, actions } = props;
   return (
     <section className="dk-brief-part" aria-label={title} data-priority={id}>
       <div className="dk-section-head">
@@ -251,22 +456,42 @@ function Group(props: {
       </div>
       <ul className="dk-brief-facts">
         {items.map((item) => (
-          <Item key={item.thread} item={item} onOpen={props.onOpen} />
+          <Item
+            key={item.thread}
+            item={item}
+            selected={item.thread === selected}
+            actions={actions}
+          />
         ))}
       </ul>
     </section>
   );
 }
 
-function Item(props: { item: TriageItemView; onOpen: (id: string) => void }): ReactNode {
-  const { item, onOpen } = props;
+function Item(props: { item: TriageItemView; selected: boolean; actions: ItemActions }): ReactNode {
+  const { item, selected, actions } = props;
+  const { select, onOpen } = actions;
   const all = matters(item);
   const asking = all.find((i) => i.ask !== undefined);
   const dated = all.find((i) => i.deadline !== undefined);
   return (
-    <li className="dk-triage-item">
+    // biome-ignore lint/a11y/useKeyWithClickEvents: J, K, and Tab do the same from the keyboard
+    <li
+      className="dk-triage-item"
+      aria-current={selected ? "true" : undefined}
+      onClick={() => select(item.thread)}
+      onFocus={(e) => {
+        // Not on a mouse press: the list would move under the pointer before the click.
+        if (e.target.matches(":focus-visible")) select(item.thread);
+      }}
+    >
       <h3 className="dk-triage-title">
-        <button type="button" className="dk-cell-title" onClick={() => onOpen(item.id)}>
+        <button
+          type="button"
+          className="dk-cell-title"
+          data-thread={item.thread}
+          onClick={() => onOpen(item.id)}
+        >
           {item.title}
         </button>
       </h3>
@@ -291,7 +516,43 @@ function Item(props: { item: TriageItemView; onOpen: (id: string) => void }): Re
       ) : null}
       <Reasons item={item} />
       <Sources evidence={item.evidence} places={all.length} onOpen={onOpen} />
+      {selected ? <Priorities item={item} onMark={actions.mark} /> : null}
     </li>
+  );
+}
+
+/** Where the owner can put the selected item, each with its key. */
+function Priorities(props: { item: TriageItemView; onMark: TriageActions["mark"] }): ReactNode {
+  const { item, onMark } = props;
+  return (
+    <fieldset className="dk-triage-move" aria-label="Priority">
+      {GROUPS.map((g, i) => (
+        <button
+          key={g.id}
+          type="button"
+          className="dk-btn dk-btn-sm"
+          aria-label={g.title}
+          aria-pressed={g.id === item.priority}
+          aria-keyshortcuts={String(i + 1)}
+          onClick={() => onMark(item, g.id)}
+        >
+          <kbd className="dk-kbd">{i + 1}</kbd>
+          {g.title}
+        </button>
+      ))}
+      {canMark(item, null) ? (
+        <button
+          type="button"
+          className="dk-btn dk-btn-sm dk-btn-ghost"
+          aria-label="Back to the rules"
+          aria-keyshortcuts="0"
+          onClick={() => onMark(item, null)}
+        >
+          <kbd className="dk-kbd">0</kbd>
+          Back to the rules
+        </button>
+      ) : null}
+    </fieldset>
   );
 }
 
