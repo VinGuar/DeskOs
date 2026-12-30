@@ -30,6 +30,7 @@ import {
   tokensEqual,
   WS_PROTOCOL,
 } from "./security.ts";
+import { registerTriageRoutes } from "./triage-routes.ts";
 import { registerWorkRoutes } from "./work-routes.ts";
 import { ApprovalBlockedError, type WorkspaceRuntime } from "./workspace-runtime.ts";
 
@@ -316,6 +317,7 @@ export class DaemonServer {
     registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerChatRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerNoteRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
+    registerTriageRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
     registerWorkRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody, this.#opts.modes);
     registerConnectorRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerModeRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody, this.#opts.modes);

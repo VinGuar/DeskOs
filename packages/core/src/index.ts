@@ -659,6 +659,7 @@ export {
 } from "./triage/item.ts";
 export { joinSources } from "./triage/join.ts";
 export { findLinks, pageOf } from "./triage/links.ts";
+export { TriageList, type TriageListOptions, triageChangedTopic } from "./triage/list.ts";
 export {
   threadKey,
   triageCalendarEvent,

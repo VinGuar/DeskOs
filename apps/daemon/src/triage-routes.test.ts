@@ -1,0 +1,146 @@
+/**
+ * M5-T03 part 3: the daemon lists what waits on the owner, out of what the
+ * real connectors stored, joined across sources and within one workspace.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { HttpFetch } from "@deskos/connector-github";
+import { PackCatalog, triageChangedTopic } from "@deskos/core";
+import { FakeChatModel, FakeKeychain, makeTempDir } from "@deskos/testkit";
+import { afterEach, expect, it } from "vitest";
+import { builtInConnectors } from "./connectors.ts";
+import { Daemon } from "./daemon.ts";
+import { OWNER } from "./workspace-runtime.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: parsed JSON in assertions; the expectations check the shapes.
+type Loose = any;
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+const NOW = new Date(Date.now() - 60_000).toISOString();
+const PULL = "https://github.com/octo/garden/pull/12";
+const person = (login: string, id: number) => ({ login, id });
+const answers: Record<string, unknown> = {
+  "/user": person("octo", 1),
+  "/repos/octo/garden/pulls": [
+    {
+      id: 900,
+      number: 12,
+      state: "open",
+      title: "Pond filter",
+      body: "",
+      html_url: PULL,
+      user: person("ana", 4),
+      created_at: NOW,
+      updated_at: NOW,
+      closed_at: null,
+      merged_at: null,
+      requested_reviewers: [person("octo", 1)],
+      head: { ref: "topic", sha: "a".repeat(40) },
+      base: { ref: "main", sha: "b".repeat(40) },
+    },
+  ],
+  "/graphql": { data: { repository: { open: { nodes: [] }, closed: { nodes: [] } } } },
+};
+const github: HttpFetch = async (href) => Response.json(answers[new URL(href).pathname] ?? []);
+
+async function setup() {
+  const t = makeTempDir();
+  cleanups.push(t.cleanup);
+  const configDir = path.join(t.dir, "config");
+  mkdirSync(configDir, { recursive: true });
+  const talk = { id: "talk", kind: "chat", provider: "paste" };
+  const gh = { id: "gh", kind: "vcs", provider: "github", repositories: ["octo/garden"] };
+  const workspaces = Object.entries({ a: [talk, gh], b: [talk] }).map(([id, connectors]) => ({
+    id,
+    name: id,
+    type: "side-project",
+    path: path.join(t.dir, id),
+    connectors,
+  }));
+  writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ workspaces }));
+  const daemon = await Daemon.start({
+    configDir,
+    keychain: new FakeKeychain(),
+    catalog: new PackCatalog([]),
+    port: 0,
+    chatModel: new FakeChatModel(() => ""),
+    connectorProviders: builtInConnectors({ fetch: github }),
+    syncConnectors: false,
+  });
+  cleanups.push(() => daemon.stop(0));
+  const a = daemon.workspace("a");
+  const b = daemon.workspace("b");
+  if (!a || !b) throw new Error("workspaces did not open");
+  const call = async (method: string, p: string, body?: unknown) => {
+    const res = await fetch(`${daemon.url}/api${p}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${daemon.token}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: res.status, json: (await res.json()) as Loose };
+  };
+  const paste = async (ws: "a" | "b", text: string) => {
+    const body = { text, from: "Kim", channel: "#plans" };
+    expect((await call("POST", `/workspaces/${ws}/connectors/talk/pastes`, body)).status).toBe(201);
+    expect(await (ws === "a" ? a : b).sync.sync("talk")).toMatchObject({ outcome: "ok" });
+  };
+  const list = async (ws: string) => {
+    const got = await call("GET", `/workspaces/${ws}/triage`);
+    expect(got.status, JSON.stringify(got.json)).toBe(200);
+    return got.json;
+  };
+  return { daemon, a, b, call, paste, list };
+}
+
+it("lists one item for a review and the message about it, in its workspace only", async () => {
+  const s = await setup();
+  expect(await s.list("a")).toEqual({ items: [], total: 0 });
+  const told: string[] = [];
+  s.daemon.bus.subscribe(triageChangedTopic, (e) => void told.push(e.workspace_id));
+
+  await s.a.setConnectorToken("gh", ["fake", "one", "value"].join("-"), OWNER);
+  expect(await s.a.sync.sync("gh")).toMatchObject({ outcome: "ok" });
+  await s.paste("a", `Can you look at ${PULL} today?`);
+  await expect.poll(() => told, { timeout: 5000 }).toEqual(["a"]);
+
+  const { items, total } = await s.list("a");
+  expect(total).toBe(1);
+  expect(items[0]).toMatchObject({
+    thread: "gh/octo/garden#12",
+    sender: { name: "ana" },
+    signals: ["review_asked"],
+    also: [{ sender: { name: "Kim" }, ask: `Can you look at ${PULL} today?` }],
+  });
+  expect(items[0].evidence.map((e: Loose) => e.provider)).toEqual(["github", "paste"]);
+  // What only the daemon needs stays there.
+  for (const key of ["page", "links", "reply"]) {
+    expect(items[0]).not.toHaveProperty(key);
+    expect(items[0].also[0]).not.toHaveProperty(key);
+  }
+
+  expect(await s.list("b")).toEqual({ items: [], total: 0 });
+  await s.paste("b", "Is the shed locked?");
+  expect((await s.list("b")).items).toMatchObject([{ ask: "Is the shed locked?" }]);
+  expect((await s.list("a")).total).toBe(1);
+  expect((await s.call("GET", "/workspaces/nope/triage")).status).toBe(404);
+});
+
+it("shows nothing of a connector that is off or whose items are gone", async () => {
+  const s = await setup();
+  await s.a.setConnectorToken("gh", ["fake", "one", "value"].join("-"), OWNER);
+  await s.a.sync.sync("gh");
+  await s.paste("a", `Can you look at ${PULL} today?`);
+  expect((await s.list("a")).total).toBe(1);
+
+  // The message stands by itself again.
+  await s.a.connectors.configure("gh", { enabled: false });
+  expect((await s.list("a")).items).toMatchObject([{ sender: { name: "Kim" } }]);
+  await s.a.synced.clear("talk");
+  expect(await s.list("a")).toEqual({ items: [], total: 0 });
+});

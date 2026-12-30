@@ -1411,3 +1411,13 @@
 - Not joined: two messages about a page that waits nowhere, items that only share a title, messages about a calendar event or another message, and links in mail that has only HTML with the address behind a label (the HTML reader drops it). An `/issues/12` address of a pull request is not recognized either.
 - The scripted GitHub now gives addresses of GitHub's own shape. All of them were the same bare host before.
 - Still nothing in the app uses triage.
+
+## 2026-12-30: The daemon keeps the list (M5-T03, part 3)
+- `TriageList` in `packages/core/src/triage/list.ts`, one per workspace (`WorkspaceRuntime.triage`). `read()` gives `joinSources(foldThreads(...))` of everything its readable connectors brought in, unranked, newest first. In memory only: made again from the synced items after a start, and after that only what changed is read from disk. Alternative: notes in the vault. Rejected: copies of untrusted text to migrate, purge, and clean up, for something made in moments.
+- Folded and joined at every read, because invitations pass with time. That passing sends no event: a view that stays open must read again now and then (M5-T05).
+- `triage.changed` (empty payload) is sent once, then not again until somebody reads the list. A first sync stores page by page, and each page would be an event. Every client gets every event, so one that reads on each misses nothing.
+- Which connectors count is asked of the host at every read (`describing`), before and after reading: one turned off or removed is gone at once, also while its items are still on disk. Any change of a connector's setup has its items read again.
+- The zone is the machine's, asked at every read. A new one has all items read again, since "by Friday 5pm" depends on it.
+- A store that cannot be read fails the whole answer rather than leaving a source out silently.
+- `GET /api/workspaces/:ws/triage` gives `{ items, total }`, at most 500 items. `page`, `links`, and `reply` are left out, also inside `also`: only the daemon needs them. The cut is by date until M5-T04 ranks; ranking must come before it.
+- The follow-the-store logic resembles that of `SyncedContextSource`. Not shared: there the unit is a search index per connector, here a map, and a common base would be longer than either.

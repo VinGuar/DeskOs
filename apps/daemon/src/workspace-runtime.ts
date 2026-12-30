@@ -69,6 +69,8 @@ import {
   saveIndexSnapshot,
   TerminalHistory,
   ThreadsContextProvider,
+  TriageList,
+  triageChangedTopic,
   UnsentStore,
   Vault,
   VaultWatcher,
@@ -291,6 +293,8 @@ export class WorkspaceRuntime {
   readonly synced: SyncedItemStore;
   /** Ask's view of `synced`; also opens an item a citation names. */
   readonly syncedSource: SyncedContextSource;
+  /** What in `synced` waits on the owner (F4). */
+  readonly triage: TriageList;
   /** Where each connector's sync stands. */
   readonly sync: ConnectorSync;
   /** What the owner does to connect each one, by id. */
@@ -343,6 +347,7 @@ export class WorkspaceRuntime {
     signIns: SignIns;
     synced: SyncedItemStore;
     syncedSource: SyncedContextSource;
+    triage: TriageList;
     sync: ConnectorSync;
     schedule: SyncSchedule;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
@@ -379,6 +384,7 @@ export class WorkspaceRuntime {
     this.signIns = parts.signIns;
     this.synced = parts.synced;
     this.syncedSource = parts.syncedSource;
+    this.triage = parts.triage;
     this.sync = parts.sync;
     this.#schedule = parts.schedule;
     this.connectorAuth = parts.connectorAuth;
@@ -463,7 +469,9 @@ export class WorkspaceRuntime {
       secrets,
       onError,
       onChange: () => {
-        if (runtime) runtime.#scheduleReevaluate();
+        if (!runtime) return;
+        runtime.#scheduleReevaluate();
+        runtime.triage.connectorsChanged();
       },
       ...withClock,
     });
@@ -622,6 +630,15 @@ export class WorkspaceRuntime {
       },
       { id: "core.jobs", provider: new JobsContextProvider({ jobs, bus }) },
     ];
+    const triage = new TriageList({
+      items: synced,
+      host: connectors,
+      zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+      onChange: () => {
+        bus.publish(triageChangedTopic, {}).catch(onError);
+      },
+      ...withClock,
+    });
     const withinSeconds = config.context.update_within_seconds ?? DEFAULT_UPDATE_WITHIN_SECONDS;
     const workItemChanged = (id: string | null) => {
       bus.publish(workItemChangedTopic, { work_item: id }).catch(onError);
@@ -725,6 +742,7 @@ export class WorkspaceRuntime {
       signIns,
       synced,
       syncedSource,
+      triage,
       sync,
       schedule,
       connectorAuth,
@@ -1029,6 +1047,7 @@ export class WorkspaceRuntime {
     await this.#reevaluating;
     await this.chat.close().catch((err: unknown) => this.#onError(err));
     this.syncedSource.close();
+    this.triage.close();
     this.#proposals.close();
     // Running agents stop first and their jobs become interrupted (F1 AC2).
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
