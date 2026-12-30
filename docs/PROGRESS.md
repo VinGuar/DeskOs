@@ -1,4 +1,4 @@
-# Progress (last updated: 2026-12-30, M5-T04 part 1)
+# Progress (last updated: 2026-12-30, M5-T04 part 2a)
 
 ## Status
 - Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, part 2b, the brief in the app, part 2c, restore with the matching mode, part 3a, the AI summary with its citation checker in core, and part 3b-1, summaries kept and served by the daemon, and part 3b-2, the summary on the brief page, done; T02 done; T03: all parts built, the daemon serves the list; T04 under way: part 1, ranking with reasons, done, part 2, feedback, is next). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
@@ -7,6 +7,7 @@
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- "Wrong priority" marks in the ranking, in core only (M5-T04 part 2a, F4 feedback): `packages/core/src/triage/feedback.test.ts` (when a mark holds and ends, what it teaches, bounds as properties). Nothing stores them yet.
 - That list is ranked, each item with its priority and the reasons for it, from signals and dates only (M5-T04 part 1, F4 AC1, AC2, AC6 for ranking): `packages/core/src/triage/rank.test.ts` (golden order, properties, injection corpus), `apps/daemon/src/triage-routes.test.ts`. The weights are a first guess, not tried on real messages.
 - The list of what waits on the owner, kept and served by the daemon, one item per matter, in its workspace only (M5-T03, F4 AC5): `packages/core/src/triage/list.test.ts`, `apps/daemon/src/triage-routes.test.ts`, on a scripted GitHub and pasted chat. No UI yet, not tried on real accounts.
 - What GitHub asks of the owner, for triage (M5-T03 part 1b, F4): `packages/connectors/github/src/triage.test.ts`, on a scripted GitHub, with the injection corpus. Not used by the app yet, not tried on the real GitHub.
@@ -155,6 +156,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 24
+- Did: M5-T04 part 2a (`2580cce`): `rankTriage` takes the owner's marks; one decides where its own item stands, all together move others a few bounded points.
+- Verified by: on Windows lint, typecheck, boundary, em dash, secret scan clean. Tests run in three parts: core with coverage 1198 passed (`feedback.ts` 100% lines, 98% branches); the rest passed but for known local flakes: two 20 s timeouts (`jobs.test.ts` three parallel jobs, `push.test.ts` in pack-swe) and a 0xC0000409 worker crash (`sign-ins.test.ts`); those three files passed alone. Playwright not run locally (no UI or route touched), CI ran it. CI run 52762668699 on `2580cce`: ubuntu (coverage floors too), Windows, e2e, gitleaks, audit green; macOS still queued for a runner when the docs were pushed (capacity), so M5-T03 stays unticked.
+- Left off at: M5-T04 part 2b.
+- Decisions: DECISIONS.md "Feedback on the ranking (M5-T04, part 2a)". No new dependencies.
 
 ### 2026-12-30 overnight pass 23
 - Did: M5-T04 part 1 (`687647f`): `rankTriage` gives every item a priority, a score, and its reasons; the daemon's list is ranked before the cut at 500.
