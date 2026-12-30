@@ -1,4 +1,4 @@
-# Progress (last updated: 2026-12-30, M5-T03 part 1b)
+# Progress (last updated: 2026-12-30, M5-T03 part 2b)
 
 ## Status
 - Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, part 2b, the brief in the app, part 2c, restore with the matching mode, part 3a, the AI summary with its citation checker in core, and part 3b-1, summaries kept and served by the daemon, and part 3b-2, the summary on the brief page, done; T02 done; T03 under way: part 1a, the triage item from mail, chat, and invitations, and part 1b, GitHub, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
@@ -98,7 +98,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M5-T03: parts 1a, 1b, 1c, and 2a done. Next: part 2b, the same matter across sources (HANDOFF.md "Next, in order").
+- M5-T03: parts 1a, 1b, 1c, 2a, and 2b done. Next: part 3, the daemon keeps the list (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -141,7 +141,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M5-T03 from part 1b on (triage ingestion, normalization, dedupe), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
+1. M5-T03 part 3 (the daemon keeps the triage list), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -153,6 +153,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 21
+- Did: M5-T03 part 2b (`119cb25`): a chat message or mail that points to a pull request or issue which also waits on the owner is one item with it, both linked (F4 AC5). A link changes nothing else of the item. Not used by the app yet.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run with coverage: 3204 passed, 1 timed out at 20 s, a known local flake (`jobs.test.ts` three parallel jobs); that file passed alone. Playwright not run locally (no UI or route touched). CI run 52753393155 on `119cb25`: all six green, macOS included.
+- Left off at: M5-T03 part 3.
+- Decisions: DECISIONS.md "Joining across sources (M5-T03, part 2b)": only a connector says which page an item is about, because calendars keep the event's id in the query. No new dependencies.
 
 ### 2026-12-30 overnight pass 20
 - Did: M5-T03 part 2a (`cd46a4b`): everything in one thread becomes one item, made of what still waits on the owner; their own later message answers what came before. Not used by the app yet.
