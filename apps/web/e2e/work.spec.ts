@@ -1,14 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
 
-/** Work items and "where I left off" (F3 AC2), in a workspace where AI is off. */
+/** Work items and "where I left off" (F3), most of it in a workspace where AI is off (AC2). */
 
 const port = Number(process.env.DESKOS_E2E_PORT);
 const token = process.env.DESKOS_E2E_TOKEN as string;
 const control = `http://127.0.0.1:${port + 1}`;
 
-async function open(page: Page): Promise<void> {
+async function open(page: Page, workspace = "Day job"): Promise<void> {
   await page.goto(`/#token=${token}`);
-  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Day job" });
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: workspace });
   await page
     .getByRole("navigation", { name: "Views" })
     .getByRole("button", { name: "Work items", exact: true })
@@ -33,6 +33,8 @@ test("a brief tells where the owner left off, and follows along", async ({ page 
   await expect(part(page, "Last thing done")).toContainText("Drained the <b>pond</b>");
   await expect(part(page, "In the way")).toContainText("The liner has not come");
   await expect(part(page, "Next step")).toContainText("Call the shop about the liner");
+  await expect(part(page, "Summary").getByRole("button", { name: "Summarize" })).toBeDisabled();
+  await expect(part(page, "Summary")).toContainText("AI is off");
 
   // A note written by hand shows up without a reload, and opens.
   const res = await fetch(`${control}/thread?title=Pump`, { method: "POST" });
@@ -76,6 +78,46 @@ test("restore opens the mode chosen for a work item, from its page and the palet
   await page.keyboard.press("Enter");
   await expect(brief(page).getByRole("combobox", { name: "Mode" })).toHaveValue("garden-desk");
   await expect.poll(opened).toBeGreaterThan(again);
+});
+
+test("a summary is written when asked for, and leads to its facts", async ({ page }) => {
+  await open(page, "Home projects");
+  await page.getByRole("button", { name: "Oil the gate" }).click();
+  const summary = part(page, "Summary");
+  // "again" when this runs a second time on the same daemon.
+  await summary.getByRole("button", { name: /^Summarize/ }).click();
+  await expect(summary).toContainText("Written by AI (fake-model)");
+  await expect(summary).toContainText("You asked which oil to use.");
+  await expect(summary).toContainText("The gate is still open.");
+  // No fact names a price.
+  await expect(summary).not.toContainText("900");
+  await expect(part(page, "Where it stands")).toContainText("Which oil for hinges");
+
+  // It is kept, and each sentence opens what it follows from.
+  await page.reload();
+  await open(page, "Home projects");
+  await page.getByRole("button", { name: "Oil the gate" }).click();
+  await expect(summary.getByRole("button", { name: "Summarize again" })).toBeEnabled();
+  await summary.getByRole("button", { name: /^Open .*Which oil for hinges/ }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Source" })
+      .getByRole("heading", { name: "Which oil for hinges" }),
+  ).toBeVisible();
+});
+
+test("a summary can be stopped, also after leaving the page", async ({ page }) => {
+  await open(page, "Home projects");
+  await page.getByRole("button", { name: "Sort the seeds" }).click();
+  const summary = part(page, "Summary");
+  await summary.getByRole("button", { name: "Summarize" }).click();
+  await expect(summary.getByRole("status")).toContainText("Writing a summary");
+  await brief(page).getByRole("button", { name: "Work items" }).click();
+  await page.getByRole("button", { name: "Sort the seeds" }).click();
+  await summary.getByRole("button", { name: "Stop" }).click();
+  await expect(summary.getByRole("button", { name: "Summarize" })).toBeEnabled();
+  await expect(summary).not.toContainText("Written by AI");
+  await expect(summary.getByRole("status")).toHaveCount(0);
 });
 
 test("the palette opens a brief, and another workspace shows none of it", async ({ page }) => {

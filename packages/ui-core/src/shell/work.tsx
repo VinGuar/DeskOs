@@ -1,11 +1,14 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   type BriefFactView,
+  type BriefSummaryView,
   type BriefView,
+  type ChatStatusView,
   type DaemonClient,
   DaemonError,
   type ModeEntryView,
   type ModeView,
+  type SummaryRunView,
   type Vocabulary,
   type WorkItemView,
 } from "../api/client.ts";
@@ -14,12 +17,13 @@ import { formatDay, formatRelative, formatTime } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import type { Tone } from "./job-state.ts";
 import { modeName } from "./modes.tsx";
-import { EmptyState, PageHeader, StatusDot } from "./ui.tsx";
+import { EmptyState, PageHeader, Spinner, StatusDot } from "./ui.tsx";
 
 /**
  * Work items, and "where I left off" for one (F3): the last thing done, what
  * is in the way, the next step, and where it stands. Facts were gathered from
- * outside: they are shown as plain text, never as markdown.
+ * outside, and a summary was written by a model from them: both are shown as
+ * plain text, never as markdown.
  */
 
 const CHANGED = "work_item.changed";
@@ -68,7 +72,24 @@ export function workErrorText(err: unknown): string {
   if (err.code === "network") return "The daemon did not answer. Is it running?";
   if (err.code === "unknown_work_item") return "This is no longer in the workspace.";
   if (err.code === "unknown_mode") return "There is no such mode any more.";
+  if (err.code === "ai_disabled") return AI_OFF;
   return `Request failed (${err.code}).`;
+}
+
+const AI_OFF = "AI is off for this workspace.";
+
+/** Why the last summary asked for is not there. */
+export function summaryProblemText(problem: NonNullable<SummaryRunView["problem"]>): string {
+  switch (problem.reason) {
+    case "no_facts":
+      return "There are no facts to summarize yet.";
+    case "nothing_traceable":
+      return "The answer was thrown away: no sentence of it could be traced to the facts.";
+    case "outdated":
+      return "The facts changed while the summary was written, so it was dropped. Ask again.";
+    default:
+      return `The summary failed: ${problem.message ?? "unknown error"}`;
+  }
 }
 
 export interface WorkState {
@@ -85,6 +106,12 @@ export interface WorkState {
   briefError: string | null;
   /** The choice of a mode for the open one, while it is being saved. */
   savingMode: { mode: string | null } | null;
+  /** How the open one's summary goes. Null: not known yet. */
+  summaryRun: SummaryRunView | null;
+  /** A click on Summarize or Stop is on its way. */
+  summaryAsked: boolean;
+  /** Why that click did nothing. */
+  summaryError: string | null;
 }
 
 const EMPTY: WorkState = {
@@ -95,6 +122,9 @@ const EMPTY: WorkState = {
   brief: null,
   briefError: null,
   savingMode: null,
+  summaryRun: null,
+  summaryAsked: false,
+  summaryError: null,
 };
 
 export interface WorkController {
@@ -105,6 +135,9 @@ export interface WorkController {
   open: (id: string | null) => void;
   /** Chooses the mode that belongs to the open one, or with null takes the choice back. */
   chooseMode: (mode: string | null) => void;
+  /** Has a summary of the open one written. Sends its facts to the model. */
+  summarize: () => void;
+  stopSummary: () => void;
 }
 
 /** Lives in the shell: the palette lists the items, and a look at a source leads back here. */
@@ -149,14 +182,15 @@ export function useWork(opts: {
     );
   }, [client, patch, explain]);
 
-  const loadBrief = useCallback(() => {
+  /** Resolves when the answer is in, whatever it was. */
+  const loadBrief = useCallback(async (): Promise<void> => {
     const { ws, id } = shown.current;
     latestBrief.current += 1;
     const mine = latestBrief.current;
     if (ws === null || id === null) return;
-    client.workItemBrief(ws, id).then(
-      (brief) => {
-        if (latestBrief.current === mine) patch({ brief, briefError: null });
+    await client.workItemBrief(ws, id).then(
+      (r) => {
+        if (latestBrief.current === mine) patch({ ...r, briefError: null });
       },
       (err: unknown) => {
         if (latestBrief.current !== mine) return;
@@ -169,7 +203,7 @@ export function useWork(opts: {
 
   const refresh = useCallback(() => {
     loadList();
-    loadBrief();
+    void loadBrief();
   }, [loadList, loadBrief]);
 
   useEffect(() => {
@@ -199,8 +233,9 @@ export function useWork(opts: {
   const open = useCallback(
     (id: string | null) => {
       shown.current = { ...shown.current, id };
-      patch({ openId: id, brief: null, briefError: null, savingMode: null });
-      loadBrief();
+      const { items: _, total: __, error: ___, ...closed } = EMPTY;
+      patch({ ...closed, openId: id });
+      void loadBrief();
     },
     [patch, loadBrief],
   );
@@ -229,7 +264,35 @@ export function useWork(opts: {
     [client, patch, explain, refresh],
   );
 
-  return { state, refresh, open, chooseMode };
+  const askSummary = useCallback(
+    (ask: (ws: string, id: string) => Promise<void>) => {
+      const at = shown.current;
+      if (at.ws === null || at.id === null) return;
+      patch({ summaryAsked: true, summaryError: null });
+      ask(at.ws, at.id)
+        .catch((err: unknown) => {
+          // One is being made already, asked for in another window: show that one.
+          if (err instanceof DaemonError && err.code === "summary_busy") return;
+          if (shown.current === at) patch({ summaryError: explain(err) });
+        })
+        // Read before the button works again, so that it says what is so.
+        .then(() => (shown.current === at ? loadBrief() : undefined))
+        .then(() => {
+          if (shown.current === at) patch({ summaryAsked: false });
+        });
+    },
+    [patch, explain, loadBrief],
+  );
+  const summarize = useCallback(
+    () => askSummary((ws, id) => client.startSummary(ws, id)),
+    [askSummary, client],
+  );
+  const stopSummary = useCallback(
+    () => askSummary((ws, id) => client.stopSummary(ws, id)),
+    [askSummary, client],
+  );
+
+  return { state, refresh, open, chooseMode, summarize, stopSummary };
 }
 
 export function WorkView(props: {
@@ -341,11 +404,26 @@ export interface RestoreControls {
   onRestore: (mode: string) => void;
 }
 
+/** What the summary needs to know and can do (F3). */
+export interface SummaryControls {
+  /** Whether AI is on here, and where it sends. Null: not known yet. */
+  ai: Pick<ChatStatusView, "enabled" | "reason" | "to"> | null;
+  /** Null: not known yet. */
+  run: SummaryRunView | null;
+  /** A click is on its way. */
+  isAsked: boolean;
+  /** Why the last click did nothing. */
+  error: string | null;
+  onStart: () => void;
+  onStop: () => void;
+}
+
 export function BriefPage(props: {
   brief: BriefView | null;
   error: string | null;
   labels: WorkLabels;
   restore: RestoreControls;
+  summary: SummaryControls;
   onBack: () => void;
   onOpenSource: (source: BriefSource) => void;
 }): ReactNode {
@@ -369,6 +447,7 @@ export function BriefPage(props: {
             brief={brief}
             labels={props.labels}
             restore={props.restore}
+            summary={props.summary}
             onOpenSource={onOpenSource}
           />
         ) : error ? null : (
@@ -383,6 +462,7 @@ function BriefBody(props: {
   brief: BriefView;
   labels: WorkLabels;
   restore: RestoreControls;
+  summary: SummaryControls;
   onOpenSource: (source: BriefSource) => void;
 }): ReactNode {
   const { brief, onOpenSource } = props;
@@ -419,6 +499,9 @@ function BriefBody(props: {
         }
       />
       {isOpen ? <Restore item={item} {...props.restore} /> : null}
+      {isGathered ? (
+        <Summary summary={brief.summary} {...props.summary} onOpenSource={onOpenSource} />
+      ) : null}
       {isGathered ? (
         <Part title="Last thing done">
           {last ? (
@@ -509,6 +592,117 @@ function Restore(props: RestoreControls & { item: WorkItemView }): ReactNode {
         Restore
       </button>
     </div>
+  );
+}
+
+/** Written by a model when the owner asks for it. The facts it comes from are always below. */
+function Summary(
+  props: SummaryControls & {
+    summary: BriefSummaryView | null;
+    onOpenSource: (source: BriefSource) => void;
+  },
+): ReactNode {
+  const { summary, ai, run, isAsked, error } = props;
+  const isRunning = run?.running ?? false;
+  const problem = run?.problem ?? null;
+  return (
+    <Part title="Summary">
+      {summary ? (
+        <div className="dk-brief-summary">
+          <ul className="dk-brief-claims">
+            {summary.claims.map((claim, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: sentences have no id, and two can be the same.
+              <li key={i}>
+                <p className="dk-brief-claim">{claim.text}</p>
+                <Because facts={claim.because} onOpenSource={props.onOpenSource} />
+              </li>
+            ))}
+          </ul>
+          <p className="dk-muted dk-small">
+            {`Written by AI (${summary.model}), `}
+            <time dateTime={summary.generated_at} title={formatTime(summary.generated_at)}>
+              {formatRelative(summary.generated_at)}
+            </time>
+            {". It can be wrong: the facts are below."}
+          </p>
+        </div>
+      ) : null}
+      {error ? <Failure text={error} /> : null}
+      {problem && !isRunning ? (
+        <p className="dk-callout" data-tone="warn" role="status">
+          <Icon name="alert" />
+          <span>{summaryProblemText(problem)}</span>
+        </p>
+      ) : null}
+      <div className="dk-brief-ask">
+        {isRunning ? (
+          <>
+            <button
+              type="button"
+              className="dk-btn dk-btn-sm"
+              disabled={isAsked}
+              onClick={props.onStop}
+            >
+              Stop
+            </button>
+            <span className="dk-brief-writing" role="status">
+              <Spinner />
+              Writing a summary…
+            </span>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="dk-btn dk-btn-sm"
+              disabled={isAsked || run === null || !ai?.enabled}
+              aria-describedby="brief-summary-hint"
+              onClick={props.onStart}
+            >
+              {summary ? "Summarize again" : "Summarize"}
+            </button>
+            <span className="dk-muted dk-small" id="brief-summary-hint">
+              {ai === null
+                ? null
+                : ai.enabled
+                  ? `Sends the facts below to ${ai.to}.`
+                  : (ai.reason ?? AI_OFF)}
+            </span>
+          </>
+        )}
+      </div>
+    </Part>
+  );
+}
+
+/** The facts one sentence follows from. They open like the facts below. */
+function Because(props: {
+  facts: readonly BriefFactView[];
+  onOpenSource: (source: BriefSource) => void;
+}): ReactNode {
+  return (
+    <ul className="dk-brief-because" aria-label="Because of">
+      {props.facts.map(({ label, value, source }, i) => {
+        const said = `${label}: ${firstLine(value)}`;
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: facts have no id, and two can be the same.
+          <li key={i}>
+            {source ? (
+              <button
+                type="button"
+                className="dk-link"
+                aria-label={`Open ${said}`}
+                onClick={() => props.onOpenSource(source)}
+              >
+                {said}
+              </button>
+            ) : (
+              said
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

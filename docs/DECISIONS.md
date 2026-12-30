@@ -1069,6 +1069,15 @@
 - Known gap: a job's own pull request is found by its branch only when the item's text names that branch; the link from job to pull request is not followed, as nothing sets a job's `work_item` yet.
 - For 2b-2, decided: ask GitHub's GraphQL API, only for this. Checked in the docs on 2026-12-30: the REST review comments carry nothing about being resolved; GraphQL has `PullRequest.reviewThreads` with `isResolved` and `isOutdated`; a user gets 5,000 points an hour and a call costs its connections' requests divided by 100, at least 1, so asking about the open pull requests each round is cheap. The earlier no to GraphQL (GitHub client) was about the whole sync and stands. Not confirmed: which permission a fine-grained token needs for `reviewThreads`, so a refusal must only mean "no such facts", never a failed sync.
 
+## 2026-12-30: The summary on the brief page (M5-T02, part 3b-2)
+- The summary stands above the facts, in a part of its own marked "Written by AI" with the model and the time. Every fact stays below in its usual part, also the cited ones, since the checker cannot tell whether a sentence means what its facts say.
+- Each sentence has its facts under it, by label and first line; one with a source opens it like the facts below. Alternative: numbers in brackets as in Ask; rejected, there are few facts and their names say more.
+- Next to the button it says where the facts are sent, or why AI is off. Both come from the chat status, as summaries use the same model and switch as Ask. The button waits until that is known.
+- Finished work can be summarized too: only "In the way", "Next step", and Restore are left out there.
+- The button is hidden while nothing was gathered, as there is nothing to send.
+- One asked for in another window (`summary_busy`) is simply shown as running.
+- No new dependencies.
+
 ## 2026-12-30: Summaries in the daemon (M5-T02, part 3b-1)
 - Part 3b was split: 3b-1 (this) keeps summaries and adds the routes; 3b-2 shows them on the brief page. Nothing in the app calls the routes yet.
 - The `summary` block of a `context-snapshot` note is not checked by the note's schema (`z.unknown()`), only when it is read (`storedSummary`): one typed over by hand must not make the facts unreadable. The engine removes a block it cannot read, as it could hold text whose source is deleted.

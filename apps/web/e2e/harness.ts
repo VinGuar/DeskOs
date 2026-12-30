@@ -186,6 +186,32 @@ writeNote("work", "Work/Fence.md", [
   "status: done",
 ]);
 
+// Two in a workspace where AI is on, each with something to summarize.
+writeNote("home", "Work/Gate.md", [
+  "id: gate",
+  "type: work-item",
+  "title: Oil the gate",
+  "status: open",
+]);
+writeNote("home", "Threads/Oil.md", [
+  "id: oil",
+  "type: thread",
+  "title: Which oil for hinges",
+  "work_item: gate",
+]);
+writeNote("home", "Work/Seeds.md", [
+  "id: seeds",
+  "type: work-item",
+  "title: Sort the seeds",
+  "status: open",
+]);
+writeNote("home", "Threads/Seeds.md", [
+  "id: seed-swap",
+  "type: thread",
+  "title: Seed swap in spring",
+  "work_item: seeds",
+]);
+
 // An approved reply that an earlier run could not send.
 const unsentDir = path.join(root, "work", ".deskos", "unsent");
 mkdirSync(unsentDir, { recursive: true });
@@ -208,6 +234,12 @@ writeFileSync(
 const chatModel = new FakeChatModel((req) => {
   const question = req.messages.at(-1)?.content ?? "";
   const ref = req.data?.find((d) => d.relevance === "match")?.ref;
+  // A work item's summary: S1 is the item itself, S2 its conversation. The
+  // price is in no fact, so that sentence must not be shown (F3 AC3).
+  if (req.system.includes("the summary of one work item")) {
+    if (JSON.stringify(req.data).includes("Sort the seeds")) return { deltas: [], end: "hang" };
+    return "You asked which oil to use [S2].\nThe gate is still open [S1].\nIt costs 900 [S2].";
+  }
   // Agent on: one job card, filled in from the request.
   if (req.system.includes("they want this request done by an agent")) {
     return {

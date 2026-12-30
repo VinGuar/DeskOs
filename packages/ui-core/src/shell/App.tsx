@@ -819,6 +819,14 @@ export function App(props: AppProps): ReactNode {
             onChoose: work.chooseMode,
             onRestore: (id) => void modes.activate(id),
           }}
+          summary={{
+            ai: chat.state.status,
+            run: work.state.summaryRun,
+            isAsked: work.state.summaryAsked,
+            error: work.state.summaryError,
+            onStart: work.summarize,
+            onStop: work.stopSummary,
+          }}
           onBack={() => work.open(null)}
           onOpenSource={(src) => void openSource(src)}
         />

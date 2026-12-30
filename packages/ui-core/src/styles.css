@@ -3782,6 +3782,65 @@ select.dk-input {
   overflow-wrap: anywhere;
 }
 
+.dk-brief-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+}
+
+.dk-brief-claims {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dk-brief-claim {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dk-brief-because {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dk-text-3);
+  font-size: 12.5px;
+}
+
+.dk-brief-because > li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dk-brief-because .dk-link {
+  text-align: left;
+}
+
+.dk-brief-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.dk-brief-writing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dk-text-2);
+  font-size: 13px;
+}
+
 .dk-brief-next {
   display: grid;
   gap: 4px;

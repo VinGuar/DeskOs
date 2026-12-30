@@ -313,18 +313,36 @@ describe("DaemonClient", () => {
       state: [],
       blocking: [],
       next: null,
+      summary: null,
     };
+    const summary_run = { running: false, problem: { reason: "outdated" } };
     const { fetchImpl, seen } = fakeFetch((url) => ({
       status: 200,
-      body: url.includes("/brief") ? { brief } : { work_items: [item], total: 7 },
+      body: url.includes("/brief") ? { brief, summary_run } : { work_items: [item], total: 7 },
     }));
     const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
     expect(await client.workItems("w")).toEqual({ items: [item], total: 7 });
-    expect(await client.workItemBrief("w", "w/1 ?")).toEqual(brief);
+    expect(await client.workItemBrief("w", "w/1 ?")).toEqual({ brief, summaryRun: summary_run });
     expect(seen.map((s) => s.url)).toEqual([
       "/api/workspaces/w/work-items",
       "/api/workspaces/w/work-items/brief?id=w%2F1+%3F",
     ]);
+  });
+
+  it("asks for a summary and stops it, with the id in the body", async () => {
+    const { fetchImpl, seen } = fakeFetch((url) =>
+      url.endsWith("/cancel")
+        ? { status: 200, body: { cancelled: false } }
+        : { status: 202, body: { started: true } },
+    );
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    await client.startSummary("w", "w/1 ?");
+    await client.stopSummary("w", "w/1 ?");
+    expect(seen.map((s) => `${s.init.method} ${s.url}`)).toEqual([
+      "POST /api/workspaces/w/work-items/summary",
+      "POST /api/workspaces/w/work-items/summary/cancel",
+    ]);
+    expect(seen.map((s) => s.init.body)).toEqual(Array(2).fill(JSON.stringify({ id: "w/1 ?" })));
   });
 
   it("puts source and note ids in the query, where paths are safe", async () => {

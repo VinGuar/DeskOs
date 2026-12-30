@@ -16,6 +16,8 @@ import {
   firstLine,
   matchingMode,
   type RestoreControls,
+  type SummaryControls,
+  summaryProblemText,
   WorkView,
   workErrorText,
   workLabels,
@@ -46,6 +48,7 @@ const brief = (more: Partial<BriefView> = {}): BriefView => ({
   state: [],
   blocking: [],
   next: null,
+  summary: null,
   ...more,
 });
 
@@ -59,6 +62,7 @@ const page = (
   b: BriefView | null,
   error: string | null = null,
   restore: Partial<RestoreControls> = {},
+  summary: Partial<SummaryControls> = {},
 ) =>
   renderToString(
     <BriefPage
@@ -72,6 +76,15 @@ const page = (
         onChoose: nothing,
         onRestore: nothing,
         ...restore,
+      }}
+      summary={{
+        ai: { enabled: true, reason: null, to: "Fake model" },
+        run: { running: false, problem: null },
+        isAsked: false,
+        error: null,
+        onStart: nothing,
+        onStop: nothing,
+        ...summary,
       }}
       onBack={nothing}
       onOpenSource={nothing}
@@ -89,6 +102,9 @@ const list = (state: Partial<Parameters<typeof WorkView>[0]["state"]>) =>
         brief: null,
         briefError: null,
         savingMode: null,
+        summaryRun: null,
+        summaryAsked: false,
+        summaryError: null,
         ...state,
       }}
       labels={labels}
@@ -226,6 +242,91 @@ describe("restore", () => {
   });
 });
 
+describe("the summary", () => {
+  const made = {
+    model: "small-model",
+    generated_at: "2026-01-02T10:00:00Z",
+    claims: [
+      {
+        text: "The <b>pond</b> is empty.",
+        because: [
+          fact("Drained it\nand cleaned it"),
+          fact("Repair the pond", {
+            label: "The work item",
+            source: { kind: "work-item", id: "w1" },
+          }),
+        ],
+      },
+    ],
+  };
+  const summary = (b: Partial<BriefView> = {}, controls: Partial<SummaryControls> = {}) =>
+    part(page(brief(b), null, {}, controls), "Summary") ?? "";
+  const button = (html: string, name: string) =>
+    html.match(new RegExp(`<button[^>]*>${name}</button>`))?.[0] ?? null;
+
+  it("is marked as written by AI, with the facts of each sentence, and all facts below", () => {
+    const html = page(brief({ summary: made, state: [fact("Two fish")] }));
+    const shown = part(html, "Summary") ?? "";
+    expect(shown).toContain("The &lt;b&gt;pond&lt;/b&gt; is empty.");
+    expect(shown).toContain("Written by AI (small-model), ");
+    expect(shown).toContain('dateTime="2026-01-02T10:00:00Z"');
+    // Without a source there is nothing to open.
+    expect(shown).toContain("<li>Diary: Drained it</li>");
+    expect(shown).toContain('aria-label="Open The work item: Repair the pond"');
+    expect(button(shown, "Summarize again")).not.toContain("disabled");
+    expect(html.indexOf("Two fish")).toBeGreaterThan(html.indexOf("Written by AI"));
+  });
+
+  it("says where the facts go before it is asked for", () => {
+    const html = summary();
+    expect(button(html, "Summarize")).not.toContain("disabled");
+    expect(html).toContain("Sends the facts below to Fake model.");
+    expect(html).not.toContain("Written by AI");
+  });
+
+  it("cannot be asked for with AI off, but one made earlier stays", () => {
+    const off = { ai: { enabled: false, reason: "AI is off. Turn it on.", to: "Fake model" } };
+    expect(button(summary({}, off), "Summarize")).toContain("disabled");
+    expect(summary({}, off)).toContain("AI is off. Turn it on.");
+    expect(summary({}, off)).not.toContain("Sends");
+    expect(summary({ summary: made }, off)).toContain("Written by AI");
+    const silent = { ai: { ...off.ai, reason: null } };
+    expect(summary({}, silent)).toContain("AI is off for this workspace.");
+  });
+
+  it("waits until it is known whether AI is on and one is being made", () => {
+    for (const unknown of [{ ai: null }, { run: null }, { isAsked: true }]) {
+      expect(button(summary({}, unknown), "Summarize")).toContain("disabled");
+    }
+  });
+
+  it("can be stopped while it is written, and keeps the one before", () => {
+    const run = { running: true, problem: null };
+    const html = summary({ summary: made }, { run });
+    expect(html).toContain("Writing a summary");
+    expect(html).toContain("Written by AI");
+    expect(button(html, "Stop")).not.toContain("disabled");
+    expect(html).not.toContain("Summarize");
+    expect(button(summary({}, { run, isAsked: true }), "Stop")).toContain("disabled");
+  });
+
+  it("says why there is none, or why the click did nothing", () => {
+    const run = { running: false, problem: { reason: "outdated" } };
+    expect(summary({}, { run })).toContain("The facts changed");
+    expect(summary({}, { error: "The daemon did not answer." })).toContain("did not answer");
+    expect(summaryProblemText({ reason: "no_facts" })).toContain("no facts");
+    expect(summaryProblemText({ reason: "nothing_traceable" })).toContain("traced");
+    expect(summaryProblemText({ reason: "failed", message: "it took too long" })).toBe(
+      "The summary failed: it took too long",
+    );
+    expect(summaryProblemText({ reason: "failed" })).toContain("unknown error");
+  });
+
+  it("is left out while nothing was gathered", () => {
+    expect(part(page(brief({ captured_at: null })), "Summary")).toBeNull();
+  });
+});
+
 it("cuts a long first line, and reads a day as that day", () => {
   expect(firstLine("\none\r\ntwo")).toBe("one");
   expect(firstLine("x".repeat(101))).toBe(`${"x".repeat(97)}...`);
@@ -240,6 +341,7 @@ it("cuts a long first line, and reads a day as that day", () => {
 it("explains what went wrong", () => {
   expect(workErrorText(new DaemonError(404, "unknown_work_item"))).toContain("no longer");
   expect(workErrorText(new DaemonError(0, "network"))).toContain("did not answer");
+  expect(workErrorText(new DaemonError(409, "ai_disabled"))).toContain("AI is off");
   expect(workErrorText(new DaemonError(500, "odd"))).toBe("Request failed (odd).");
   expect(workErrorText(new Error("x"))).toBe("Request failed.");
 });

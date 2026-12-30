@@ -315,6 +315,22 @@ export const briefFactSchema = z.looseObject({
 });
 export type BriefFactView = z.output<typeof briefFactSchema>;
 
+/** Written by a model, from facts that are all still there. Untrusted text. */
+export const briefSummarySchema = z.looseObject({
+  model: z.string(),
+  generated_at: z.string(),
+  /** `because`: the facts a sentence cites. One can be the work item itself. */
+  claims: z.array(z.looseObject({ text: z.string(), because: z.array(briefFactSchema) })),
+});
+export type BriefSummaryView = z.output<typeof briefSummarySchema>;
+
+/** The summary being made, and why the last one asked for is not there. */
+export const summaryRunSchema = z.looseObject({
+  running: z.boolean(),
+  problem: z.looseObject({ reason: z.string(), message: z.string().optional() }).nullable(),
+});
+export type SummaryRunView = z.output<typeof summaryRunSchema>;
+
 /** Where the owner left off with a work item (F3). */
 export const briefSchema = z.looseObject({
   work_item: workItemViewSchema,
@@ -324,6 +340,8 @@ export const briefSchema = z.looseObject({
   state: z.array(briefFactSchema),
   blocking: z.array(briefFactSchema),
   next: z.looseObject({ text: z.string(), because: briefFactSchema }).nullable(),
+  /** Null: none was made, or nothing of it holds any more. */
+  summary: briefSummarySchema.nullable(),
 });
 export type BriefView = z.output<typeof briefSchema>;
 
@@ -936,14 +954,37 @@ export class DaemonClient {
   }
 
   /** Fails with `unknown_work_item` once it is gone. */
-  async workItemBrief(workspaceId: string, id: string): Promise<BriefView> {
+  async workItemBrief(
+    workspaceId: string,
+    id: string,
+  ): Promise<{ brief: BriefView; summaryRun: SummaryRunView }> {
     const query = new URLSearchParams({ id });
     const r = await this.#call(
       "GET",
       `${ws(workspaceId)}/work-items/brief?${query.toString()}`,
-      z.object({ brief: briefSchema }),
+      z.object({ brief: briefSchema, summary_run: summaryRunSchema }),
     );
-    return r.brief;
+    return { brief: r.brief, summaryRun: r.summary_run };
+  }
+
+  /** Resolves once it has begun: `work_item.changed` tells when it ended. */
+  async startSummary(workspaceId: string, id: string): Promise<void> {
+    await this.#call(
+      "POST",
+      `${ws(workspaceId)}/work-items/summary`,
+      z.object({ started: z.boolean() }),
+      { id },
+    );
+  }
+
+  /** Fine when none is being made any more. */
+  async stopSummary(workspaceId: string, id: string): Promise<void> {
+    await this.#call(
+      "POST",
+      `${ws(workspaceId)}/work-items/summary/cancel`,
+      z.object({ cancelled: z.boolean() }),
+      { id },
+    );
   }
 
   /** Which mode "restore" opens for a work item. Null: none in particular. */
