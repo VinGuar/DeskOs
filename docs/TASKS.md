@@ -69,7 +69,7 @@ Exit: connectors sync into a workspace, health visible, no writes possible witho
 
 ## M5: Context restore (F3), triage (F4), meeting to agents (F5)
 - [x] M5-T01 Context providers in `pack-swe` and generic providers in core. Part 1 done: the provider contract, and core's conversations and events. Part 2a done: jobs (core) and the repository (`pack-swe`). Part 2b-1 done: the linked pull request, its reviews and checks. Part 2b-2 done: its unresolved review comments. Part 3a done: terminal history (opt-in store, redaction, facts). Part 3b-1 done: the recorder, and a wrapper that runs one command and keeps it. Part 3b-2 done: lines for shell profiles that record commands by themselves.
-- [ ] M5-T02 Snapshot engine and brief UI, AI-off fallback, citation checker. Part 1 done: the engine in core (1a), run by the daemon (1b). Part 2a done: the brief from facts alone, core and routes. Next: 2b, its UI; 2c, restore opens the matching mode; 3, the AI summary with its citation checker.
+- [ ] M5-T02 Snapshot engine and brief UI, AI-off fallback, citation checker. Part 1 done: the engine in core (1a), run by the daemon (1b). Part 2 under way: the brief from facts alone (2a), its UI (2b) done. Next: 2c, restore opens the matching mode; 3, the AI summary with its citation checker.
 - [ ] M5-T03 Triage ingestion, normalization, dedupe.
 - [ ] M5-T04 Deterministic ranking and reasons, feedback weights, AI ask-extraction and draft replies.
 - [ ] M5-T05 Triage UI with keyboard-first flow.
