@@ -85,6 +85,11 @@ export const contextSnapshotSchema = defineNoteSchema({
   work_item: ref,
   captured_at: noteTimestampSchema,
   facts: z.array(contextFactSchema).default([]),
+  /**
+   * A `BriefSummary`, read with `storedSummary`. Not checked here: one typed
+   * over by hand must not make the facts unreadable.
+   */
+  summary: z.unknown().optional(),
 });
 
 export const CORE_NOTE_TYPES = {

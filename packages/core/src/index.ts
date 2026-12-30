@@ -270,10 +270,12 @@ export {
 export {
   type Brief,
   type BriefFact,
+  type BriefSummaryView,
   type BriefWorkItem,
   briefOf,
   listWorkItems,
   readBrief,
+  readSnapshot,
   workItemChangedTopic,
 } from "./context/brief.ts";
 export {
@@ -322,9 +324,19 @@ export {
   type SummaryResult,
   type SummarySource,
   standingSummary,
+  storedSummary,
   summaryClaimSchema,
   summarySources,
+  workItemFact,
 } from "./context/summary.ts";
+export {
+  NoSuchWorkItemError,
+  SummaryBusyError,
+  type SummaryProblem,
+  type SummaryRun,
+  SummaryRuns,
+  type SummaryRunsOptions,
+} from "./context/summary-runs.ts";
 export {
   type CreateJobInput,
   JOB_LIMITS,

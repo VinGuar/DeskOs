@@ -15,6 +15,7 @@ import {
   type ApprovalInbox,
   type AuditActor,
   AuditLog,
+  BriefSummarizer,
   ChatEngine,
   type ChatModel,
   ClaudeCodeChatModel,
@@ -60,6 +61,7 @@ import {
   SecretStore,
   SecretsLockedError,
   SnapshotEngine,
+  SummaryRuns,
   SyncedContextSource,
   SyncedItemStore,
   type SyncState,
@@ -303,6 +305,8 @@ export class WorkspaceRuntime {
   readonly terminal: TerminalHistory | null;
   /** Keeps a snapshot note per work item (F3). Reads and writes in this workspace only. */
   readonly snapshots: SnapshotEngine;
+  /** The AI summaries the owner asked for (F3 AC3). */
+  readonly summaries: SummaryRuns;
   /** Sees notes edited outside DeskOS. */
   readonly watcher: VaultWatcher;
   readonly packs: PackHost;
@@ -347,6 +351,7 @@ export class WorkspaceRuntime {
     connectorProblems: ConnectorProblem[];
     terminal: TerminalHistory | null;
     snapshots: SnapshotEngine;
+    summaries: SummaryRuns;
     watcher: VaultWatcher;
     packChanges: readonly { unsubscribe(): void }[];
     packs: PackHost;
@@ -382,6 +387,7 @@ export class WorkspaceRuntime {
     this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.terminal = parts.terminal;
     this.snapshots = parts.snapshots;
+    this.summaries = parts.summaries;
     this.watcher = parts.watcher;
     this.#packChanges = parts.packChanges;
     this.packs = parts.packs;
@@ -617,6 +623,9 @@ export class WorkspaceRuntime {
       { id: "core.jobs", provider: new JobsContextProvider({ jobs, bus }) },
     ];
     const withinSeconds = config.context.update_within_seconds ?? DEFAULT_UPDATE_WITHIN_SECONDS;
+    const workItemChanged = (id: string | null) => {
+      bus.publish(workItemChangedTopic, { work_item: id }).catch(onError);
+    };
     const snapshots = new SnapshotEngine({
       vault,
       index,
@@ -625,9 +634,7 @@ export class WorkspaceRuntime {
         ...packs.contributions(contextProviderPoint).map((c) => ({ id: c.id, provider: c.value })),
       ],
       delayMs: Math.max(1, withinSeconds - NOTICE_AND_GATHER_SECONDS) * 1000,
-      onChange: (id) => {
-        bus.publish(workItemChangedTopic, { work_item: id }).catch(onError);
-      },
+      onChange: workItemChanged,
       onError,
       ...withClock,
     });
@@ -681,19 +688,31 @@ export class WorkspaceRuntime {
       startJob,
       onError,
     });
-    const chat = new ChatEngine({
-      workspaceId,
-      sources,
-      proposals,
-      store: new ConversationStore({ internalDir, workspaceId, ...withClock }),
+    // What is asked of a model outside of jobs: the same model and switch for all of it.
+    const asking = {
       model: opts.chatModel ?? new ClaudeCodeChatModel(withClock),
       audit,
-      bus: opts.bus,
       aiEnabled: () => aiEnabled(config),
       modelName: config.ai.chat_model ?? DEFAULT_CHAT_MODEL,
       ...(config.ai.chat_timeout_ms ? { timeoutMs: config.ai.chat_timeout_ms } : {}),
       onError,
       ...withClock,
+    };
+    const summaries = new SummaryRuns({
+      vault,
+      index,
+      summarizer: new BriefSummarizer(asking),
+      keep: (id, summary) => snapshots.keepSummary(id, summary),
+      onChange: workItemChanged,
+      onError,
+    });
+    const chat = new ChatEngine({
+      ...asking,
+      workspaceId,
+      sources,
+      proposals,
+      store: new ConversationStore({ internalDir, workspaceId, ...withClock }),
+      bus: opts.bus,
     });
     runtime = new WorkspaceRuntime({
       config,
@@ -714,6 +733,7 @@ export class WorkspaceRuntime {
       connectorProblems,
       terminal,
       snapshots,
+      summaries,
       watcher,
       packChanges,
       packs,
@@ -1001,6 +1021,8 @@ export class WorkspaceRuntime {
     // Before what the providers read from closes. The next start gathers everything again.
     for (const s of this.#packChanges) s.unsubscribe();
     await this.watcher.stop();
+    // Before the engine, which keeps what they made.
+    await this.summaries.close();
     await this.snapshots.stop();
     const serversEnded = Promise.all([...this.servers.values()].map((server) => server.end()));
     await this.signIns.close();

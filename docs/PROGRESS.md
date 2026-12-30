@@ -7,6 +7,7 @@
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Summaries of work items kept, checked again when the facts change, and served by the daemon (M5-T02 part 3b-1, F3 AC3): `packages/core/src/context/{summary-runs,snapshot-engine,brief}.test.ts`, `apps/daemon/src/work-routes.test.ts`, on a scripted model. No button in the app yet.
 - An AI summary of a work item whose every sentence cites stored facts, in core only (M5-T02 part 3a, F3 AC3): `packages/core/src/context/summary.test.ts`, on a scripted model, with the injection corpus. Not used by the app yet, not tried on a real model.
 - Restore: a work item's brief opens the mode that belongs to it (M5-T02 part 2c, F3): `packages/ui-core/src/shell/work.test.tsx`, `apps/daemon/src/work-routes.test.ts`, `apps/web/e2e/work.spec.ts` on a fake desk. Not tried on a real desk.
 - Work items and "where I left off" in the app, AI off (M5-T02 part 2b, F3 AC2): `packages/ui-core/src/shell/work.test.tsx`, `apps/web/e2e/work.spec.ts` (a note written by hand shows up live). Screenshots in light and dark checked. Not tried with the owner's own work items.

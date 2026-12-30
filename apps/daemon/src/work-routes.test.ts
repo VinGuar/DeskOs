@@ -1,5 +1,5 @@
 /** M5-T02 part 2a: work items and their briefs over a real daemon, with AI off (F3 AC2). */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type BusEvent, PackCatalog, workItemChangedTopic } from "@deskos/core";
 import { FakeOsAdapter } from "@deskos/os-fake";
@@ -69,7 +69,15 @@ async function start(dir: string) {
     });
     return { status: res.status, json: (await res.json()) as Loose };
   };
-  return { get, chooseMode, events, model };
+  const post = async (p: string, body: unknown) => {
+    const res = await fetch(`${daemon.url}/api/workspaces/${p}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: (await res.json()) as Loose };
+  };
+  return { get, post, chooseMode, events, model, daemon };
 }
 
 it("lists work items and tells where one stands, without AI, in its own workspace", async () => {
@@ -148,4 +156,94 @@ it("cuts a very long list, and says how long it is", async () => {
   const { json } = await get("a/work-items");
   expect(json.work_items).toHaveLength(MAX_WORK_ITEMS);
   expect(json.total).toBe(MAX_WORK_ITEMS + 1);
+}, 40_000);
+
+it("makes a summary when asked, one at a time, and shows it with its facts (F3 AC3)", async () => {
+  const s = await setup();
+  s.write("b/Work/Pond.md", "id: w1\ntype: work-item\ntitle: Repair the pond");
+  s.write("b/Threads/Pump.md", "id: t1\ntype: thread\ntitle: The pump\nwork_item: w1");
+  const { get, post, model, daemon } = await start(s.dir);
+  const read = async () => (await get("b/work-items/brief?id=w1")).json;
+  await expect.poll(async () => (await read()).brief.state, WAIT).toHaveLength(1);
+  expect(await read()).toMatchObject({
+    brief: { summary: null },
+    summary_run: { running: false, problem: null },
+  });
+
+  let answer = () => {};
+  const waitFor = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  model.enqueue({ deltas: ["There is a thread about the pump [S2].\nAll is lost."], waitFor });
+  expect(await post("b/work-items/summary", { id: "w1" })).toMatchObject({ status: 202 });
+  expect(await post("b/work-items/summary", { id: "w1" })).toMatchObject({
+    status: 409,
+    json: { error: "summary_busy" },
+  });
+  expect((await read()).summary_run.running).toBe(true);
+  answer();
+  await expect
+    .poll(async () => (await read()).summary_run, WAIT)
+    .toEqual({
+      running: false,
+      problem: null,
+    });
+  expect((await read()).brief.summary).toMatchObject({
+    model: "fake-model",
+    claims: [{ text: "There is a thread about the pump.", because: [{ value: "The pump" }] }],
+  });
+  const [file] = readdirSync(path.join(s.dir, "b/Context"));
+  const text = readFileSync(path.join(s.dir, "b/Context", file as string), "utf8");
+  expect(text).toContain("derived: true");
+  expect(text).not.toContain("All is lost");
+
+  // Stopped by the owner: what was there stays, and that is no problem.
+  model.enqueue({ end: "hang" });
+  await post("b/work-items/summary", { id: "w1" });
+  // Stopped any earlier, the model is not asked at all.
+  await expect.poll(() => model.calls.length, WAIT).toBe(2);
+  expect((await post("b/work-items/summary/cancel", { id: "w1" })).json).toEqual({
+    cancelled: true,
+  });
+  await expect.poll(async () => (await read()).summary_run.running, WAIT).toBe(false);
+  expect(await read()).toMatchObject({
+    brief: { summary: { claims: [{}] } },
+    summary_run: { problem: null },
+  });
+  expect((await post("b/work-items/summary/cancel", { id: "w1" })).json.cancelled).toBe(false);
+
+  model.enqueue({ end: { kind: "error", reason: "model_error", message: "no usage left" } });
+  await post("b/work-items/summary", { id: "w1" });
+  await expect
+    .poll(async () => (await read()).summary_run, WAIT)
+    .toEqual({
+      running: false,
+      problem: { reason: "failed", failure: "model_error", message: "no usage left" },
+    });
+
+  // Closing does not wait for a model that never answers.
+  model.enqueue({ end: "hang" });
+  await post("b/work-items/summary", { id: "w1" });
+  await daemon.stop(0);
+}, 40_000);
+
+it("asks no model for a summary with AI off, or for no such work item", async () => {
+  const s = await setup();
+  s.write("a/Work/Pond.md", "id: w1\ntype: work-item\ntitle: Repair the pond");
+  const { get, post, model } = await start(s.dir);
+  expect(await post("a/work-items/summary", { id: "w1" })).toMatchObject({
+    status: 409,
+    json: { error: "ai_disabled" },
+  });
+  expect((await get("a/audit")).json.entries).toContainEqual(
+    expect.objectContaining({ action: "summary.refused", outcome: "denied" }),
+  );
+  // The other workspace has AI, and not this work item.
+  expect(await post("b/work-items/summary", { id: "w1" })).toMatchObject({
+    status: 404,
+    json: { error: "unknown_work_item" },
+  });
+  expect((await post("a/work-items/summary", {})).status).toBe(400);
+  expect((await post("a/work-items/summary/cancel", {})).status).toBe(400);
+  expect(model.calls).toHaveLength(0);
 }, 40_000);

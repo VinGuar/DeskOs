@@ -1069,6 +1069,17 @@
 - Known gap: a job's own pull request is found by its branch only when the item's text names that branch; the link from job to pull request is not followed, as nothing sets a job's `work_item` yet.
 - For 2b-2, decided: ask GitHub's GraphQL API, only for this. Checked in the docs on 2026-12-30: the REST review comments carry nothing about being resolved; GraphQL has `PullRequest.reviewThreads` with `isResolved` and `isOutdated`; a user gets 5,000 points an hour and a call costs its connections' requests divided by 100, at least 1, so asking about the open pull requests each round is cheap. The earlier no to GraphQL (GitHub client) was about the whole sync and stands. Not confirmed: which permission a fine-grained token needs for `reviewThreads`, so a refusal must only mean "no such facts", never a failed sync.
 
+## 2026-12-30: Summaries in the daemon (M5-T02, part 3b-1)
+- Part 3b was split: 3b-1 (this) keeps summaries and adds the routes; 3b-2 shows them on the brief page. Nothing in the app calls the routes yet.
+- The `summary` block of a `context-snapshot` note is not checked by the note's schema (`z.unknown()`), only when it is read (`storedSummary`): one typed over by hand must not make the facts unreadable. The engine removes a block it cannot read, as it could hold text whose source is deleted.
+- `SnapshotEngine` is the only writer: `keepSummary` and its own writes take turns, and both run `standingSummary` against the facts and the work item as they are at that moment. A summary that shrinks is written even when the facts are the same; `captured_at` stays then, as it says when the facts changed. A snapshot whose work item is gone loses its summary with its facts.
+- `readBrief` runs `standingSummary` too, so a claim is gone from the brief at once, not only after the engine's next pass. In `Brief.summary` each claim carries the facts it cites (`because`), one of which can be the work item itself: no fact ids in the API.
+- A summary made earlier stays visible when AI is turned off: showing it sends nothing.
+- `SummaryRuns` (core) makes one at a time per work item, in the background. `POST work-items/summary` answers 202 at once, like Ask, and `work_item.changed` tells when it ended; alternative: hold the request open until it is there; rejected, leaving or reloading the page would lose how it went. `GET work-items/brief` gives `summary_run: { running, problem }` next to the brief. The last problem is kept in memory only: after a restart there is nothing to explain.
+- The owner's Stop is no problem to show. `outdated`: the facts changed while the model wrote, and nothing of it holds.
+- Same model, time limit, and AI switch as Ask. "Pause automation" does not stop it, as it does not stop Ask: the owner asked for it, and it acts on nothing.
+- No new dependencies.
+
 ## 2026-12-30: The AI summary and its citation checker (M5-T02, part 3a)
 - Part 3 was split: 3a (this) is core only, `packages/core/src/context/summary.ts`; 3b keeps the summary, adds the route, and shows it on the brief page. Nothing in the app calls it yet.
 - A summary is made only when the owner asks for one. Alternative: by itself when the facts change; rejected, facts change all day and each call spends the owner's usage.

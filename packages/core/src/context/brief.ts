@@ -5,11 +5,13 @@ import { defineTopic } from "../events/bus.ts";
 import type { NoteIndex } from "../search/note-index.ts";
 import { parseFactRef } from "./provider.ts";
 import { fieldNamesNote } from "./references.ts";
+import { factId, standingSummary, storedSummary, workItemFact } from "./summary.ts";
 
 /**
  * The brief of a work item from its snapshot's facts alone (F3 AC2, M5-T02):
  * the last thing done, where it stands, what is in the way, what to do next.
- * Nothing here is written by a model. Design: DECISIONS.md "The brief from
+ * Only `summary` is written by a model, when the owner asked for one, and each
+ * sentence comes with its facts. Design: DECISIONS.md "The brief from
  * facts alone (M5-T02, part 2a)".
  */
 
@@ -41,6 +43,14 @@ export interface BriefFact {
   occurs_at?: string;
 }
 
+/** Written by a model. Holds only sentences whose facts are all still there. */
+export interface BriefSummaryView {
+  model: string;
+  generated_at: string;
+  /** `because`: the facts it cites. One can be the work item itself. */
+  claims: { text: string; because: BriefFact[] }[];
+}
+
 /** Every fact is in `last`, `blocking`, or `state`; one can be both of the first two. */
 export interface Brief {
   work_item: BriefWorkItem;
@@ -51,6 +61,8 @@ export interface Brief {
   blocking: BriefFact[];
   /** With the fact it follows from. Null: no fact calls for anything. */
   next: { text: string; because: BriefFact } | null;
+  /** Null: none was made, or nothing of it holds any more. */
+  summary: BriefSummaryView | null;
 }
 
 type Note<T> = Pick<StoredNote<T>, "path" | "note">;
@@ -74,6 +86,23 @@ export function briefOf(item: Note<WorkItem>, snapshot: ContextSnapshot | null):
     state: facts.filter((f) => f !== last && !blocking.includes(f)).map(factView),
     blocking: blocking.map(factView),
     next: calling?.next === undefined ? null : { text: calling.next, because: factView(calling) },
+    summary: snapshot ? summaryView(item, snapshot) : null,
+  };
+}
+
+/** Checked again here: the engine takes a while to follow a changed work item. */
+function summaryView(item: Note<WorkItem>, snapshot: ContextSnapshot): BriefSummaryView | null {
+  const stored = storedSummary(snapshot);
+  const summary = stored && standingSummary(stored, item, snapshot.facts);
+  if (!summary) return null;
+  const facts = new Map([workItemFact(item), ...snapshot.facts].map((f) => [factId(f), f]));
+  return {
+    model: summary.model,
+    generated_at: summary.generated_at,
+    claims: summary.claims.map(({ text, sources }) => ({
+      text,
+      because: sources.flatMap((id) => facts.get(id) ?? []).map(factView),
+    })),
   };
 }
 
@@ -98,11 +127,20 @@ function latest(
 export function readBrief(index: NoteIndex, id: string): Brief | null {
   const known = index.getById(id);
   if (known?.type !== "work-item" || known.status !== "entity") return null;
-  const snapshot = index
+  const snapshot = readSnapshot(index, { path: known.path, id });
+  return briefOf({ path: known.path, note: known.frontmatter as WorkItem }, snapshot);
+}
+
+/** What was gathered for a work item. Null: nothing yet. */
+export function readSnapshot(
+  index: NoteIndex,
+  item: { path: string; id: string },
+): ContextSnapshot | null {
+  const found = index
     .list({ type: "context-snapshot", status: "entity" })
     .map((n) => n.frontmatter as ContextSnapshot)
-    .find((s) => fieldNamesNote(s.work_item, { path: known.path, id }));
-  return briefOf({ path: known.path, note: known.frontmatter as WorkItem }, snapshot ?? null);
+    .find((s) => fieldNamesNote(s.work_item, item));
+  return found ?? null;
 }
 
 /** What is worked on now first, finished work last. */

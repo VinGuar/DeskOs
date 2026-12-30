@@ -89,7 +89,7 @@ export function factId(fact: ContextFact): string {
 }
 
 /** What the work item's own note says, as a fact that can be cited. */
-function ownFact({ note }: WorkItemNote): ContextFact {
+export function workItemFact({ note }: WorkItemNote): ContextFact {
   return {
     provider: "core.work-item",
     label: "The work item",
@@ -132,7 +132,7 @@ export function summarySources(
     redacted += r.count;
     return r.text;
   };
-  for (const fact of [ownFact(item), ...ordered]) {
+  for (const fact of [workItemFact(item), ...ordered]) {
     if (sources.length >= MAX_SOURCES) break;
     const id = factId(fact);
     if (seen.has(id)) continue;
@@ -248,6 +248,12 @@ function sentencesOf(text: string): string[] {
     .filter((s) => s !== "");
 }
 
+/** The summary kept with a snapshot's facts. Null: none, or none that can be read. */
+export function storedSummary(snapshot: Pick<ContextSnapshot, "summary">): BriefSummary | null {
+  const read = briefSummarySchema.safeParse(snapshot.summary);
+  return read.success ? read.data : null;
+}
+
 /**
  * What still holds of a summary: the claims whose facts are all still there,
  * word for word. Null when none is left. So a summary never outlives the
@@ -258,7 +264,7 @@ export function standingSummary(
   item: WorkItemNote,
   facts: readonly ContextFact[],
 ): BriefSummary | null {
-  const there = new Set([ownFact(item), ...facts].map(factId));
+  const there = new Set([workItemFact(item), ...facts].map(factId));
   const claims = summary.claims.filter((c) => c.sources.every((id) => there.has(id)));
   if (claims.length === 0) return null;
   return { ...summary, claims, source_ids: idsOf(claims) };
@@ -295,6 +301,10 @@ export class BriefSummarizer {
 
   constructor(opts: BriefSummarizerOptions) {
     this.#o = opts;
+  }
+
+  get aiEnabled(): boolean {
+    return this.#o.aiEnabled();
   }
 
   /** Throws `AiDisabledError` when AI is off: the brief from facts alone is still there. */

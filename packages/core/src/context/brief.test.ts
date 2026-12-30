@@ -13,6 +13,7 @@ import { NoteIndex } from "../search/note-index.ts";
 import { NoteSchemaRegistry } from "../vault/schema.ts";
 import { Vault } from "../vault/vault.ts";
 import { type Brief, briefOf, listWorkItems, readBrief } from "./brief.ts";
+import { factId, workItemFact } from "./summary.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -115,6 +116,72 @@ describe("a brief from facts alone", () => {
   });
 });
 
+describe("the summary in a brief", () => {
+  const note = (status: string) =>
+    workItemSchema.parse({ ...base, id: "w1", type: "work-item", title: "Pond", status });
+  const pump = fact("The pump was replaced", { source_ref: "note:pump.md" });
+  const of = (summary: unknown, status = "open", facts = [pump]) =>
+    briefOf(
+      { path: "Work/pond.md", note: note(status) },
+      contextSnapshotSchema.parse({
+        ...base,
+        id: "s1",
+        type: "context-snapshot",
+        work_item: "w1",
+        captured_at: at(9),
+        facts,
+        summary,
+      }),
+    ).summary;
+  const own = factId(workItemFact({ note: note("open") }));
+  const summary = {
+    derived: true,
+    model: "m",
+    prompt_version: "p",
+    generated_at: at(9),
+    source_ids: [factId(pump), own],
+    claims: [
+      { text: "The pump is new.", sources: [factId(pump)] },
+      { text: "It is open.", sources: [own] },
+    ],
+  };
+
+  it("comes with the facts each sentence cites", () => {
+    expect(of(summary)).toEqual({
+      model: "m",
+      generated_at: at(9),
+      claims: [
+        {
+          text: "The pump is new.",
+          because: [
+            {
+              provider: "core.a",
+              label: "Said",
+              value: "The pump was replaced",
+              source: { kind: "note", id: "pump.md" },
+            },
+          ],
+        },
+        {
+          text: "It is open.",
+          because: [expect.objectContaining({ source: { kind: "work-item", id: "w1" } })],
+        },
+      ],
+    });
+  });
+
+  it("never says what no longer holds, also before the note was written again", () => {
+    expect(of(summary, "done")?.claims.map((c) => c.text)).toEqual(["The pump is new."]);
+    expect(of(summary, "done", [])).toBeNull();
+  });
+
+  it("is not there when it cannot be read, or is not marked as derived", () => {
+    expect(of(undefined)).toBeNull();
+    expect(of("all is well")).toBeNull();
+    expect(of({ ...summary, derived: undefined })).toBeNull();
+  });
+});
+
 describe("work items of a vault", () => {
   async function vault(notes: Record<string, string>) {
     const t = makeTempDir();
@@ -180,6 +247,7 @@ describe("work items of a vault", () => {
       state: [],
       blocking: [],
       next: null,
+      summary: null,
     });
     expect(readBrief(index, "s-first")).toBeNull();
     expect(readBrief(index, "nobody")).toBeNull();

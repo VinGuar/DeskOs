@@ -11,9 +11,11 @@ import { type IndexChanges, syncNote } from "../search/index-sync.ts";
 import type { NoteIndex } from "../search/note-index.ts";
 import { errorCode } from "../storage/atomic.ts";
 import { canonicalJson } from "../util/canonical-json.ts";
+import { KeyedLock } from "../util/keyed-lock.ts";
 import { type Vault, VaultPathError } from "../vault/vault.ts";
 import { type ContextProvider, type ContextSubject, gatherContext } from "./provider.ts";
 import { fieldNamesNote } from "./references.ts";
+import { type BriefSummary, standingSummary, storedSummary } from "./summary.ts";
 
 const WORK_ITEM = "work-item";
 const SNAPSHOT = "context-snapshot";
@@ -85,6 +87,8 @@ export class SnapshotEngine {
   readonly #failures = new Map<string, number>();
   #busy = false;
   #working: Promise<void> = Promise.resolve();
+  /** One read and write of a snapshot at a time, so facts and summary do not undo each other. */
+  readonly #writing = new KeyedLock();
 
   constructor(opts: SnapshotEngineOptions) {
     this.#vault = opts.vault;
@@ -151,6 +155,28 @@ export class SnapshotEngine {
     const [item = null] = items;
     if (items.size > 0) this.#onChange(items.size === 1 ? item : null);
     if (this.#everything || this.#changed.size > 0) this.#soon();
+  }
+
+  /**
+   * Keeps a summary next to the facts it was made from. Gives back what of it
+   * still holds by now, or null when that is nothing and nothing was kept.
+   */
+  keepSummary(id: string, summary: BriefSummary): Promise<BriefSummary | null> {
+    return this.#writing.run(SNAPSHOT, async () => {
+      const item = await this.#items.get(id);
+      const known = item && this.#snapshotOf(item.path, id);
+      const now = known ? await this.#read(known.path) : null;
+      const standing = item && now ? standingSummary(summary, item, now.note.facts) : null;
+      if (!now || !standing) return null;
+      await this.#vault.update(now.path, { summary: standing });
+      await syncNote(this.#vault, this.#index, now.path);
+      this.#onChange(id);
+      return standing;
+    });
+  }
+
+  #snapshotOf(path: string, id: string) {
+    return this.#snapshots.list().find((s) => fieldNamesNote(s.note.work_item, { path, id }));
   }
 
   /** Gathers what changed now, and resolves when nothing is left to do. */
@@ -221,7 +247,7 @@ export class SnapshotEngine {
       item,
       body,
     };
-    const known = this.#snapshots.list().find((s) => fieldNamesNote(s.note.work_item, subject));
+    const known = this.#snapshotOf(path, id);
     // Finished work gets no new snapshot. One it has is kept right, so it outlives no source.
     if (!known && (item.status === "done" || item.status === "cancelled")) return;
 
@@ -245,31 +271,43 @@ export class SnapshotEngine {
       }
     }
 
-    const before = known ? await this.#read(known.path) : null;
-    const facts = joinFacts(
-      providers.map((p) => p.id),
-      answered,
-      gathered.facts,
-      before?.note.facts ?? [],
-    );
-    signal.throwIfAborted();
-    const captured_at = new Date(this.#clock.now()).toISOString();
-    if (before) {
-      if (canonicalJson(before.note.facts) === canonicalJson(facts)) return;
-      await this.#vault.update(before.path, { captured_at, facts });
-      await syncNote(this.#vault, this.#index, before.path);
-      this.#onChange(id);
-    } else if (facts.length > 0) {
-      const created = await this.#vault.create({
-        type: SNAPSHOT,
-        // For the file's name only.
-        title: item.title,
-        fields: { work_item: id, captured_at, facts },
-        folder: DEFAULT_NOTE_FOLDERS[SNAPSHOT] as string,
-      });
-      await syncNote(this.#vault, this.#index, created.path);
-      this.#onChange(id);
-    }
+    await this.#writing.run(SNAPSHOT, async () => {
+      const before = known ? await this.#read(known.path) : null;
+      const facts = joinFacts(
+        providers.map((p) => p.id),
+        answered,
+        gathered.facts,
+        before?.note.facts ?? [],
+      );
+      signal.throwIfAborted();
+      const captured_at = new Date(this.#clock.now()).toISOString();
+      if (before) {
+        const same = canonicalJson(before.note.facts) === canonicalJson(facts);
+        // It must not outlive its facts: they can be gone because their source was deleted.
+        const had = before.note.summary;
+        const stored = storedSummary(before.note);
+        // The work item as it is by now: gathering took a while, and a summary may be newer.
+        const current = stored ? ((await this.#items.get(id)) ?? work) : work;
+        const summary = (stored && standingSummary(stored, current, facts)) ?? undefined;
+        if (same && canonicalJson({ summary: had }) === canonicalJson({ summary })) return;
+        await this.#vault.update(before.path, {
+          ...(same ? {} : { captured_at, facts }),
+          summary,
+        });
+        await syncNote(this.#vault, this.#index, before.path);
+        this.#onChange(id);
+      } else if (facts.length > 0) {
+        const created = await this.#vault.create({
+          type: SNAPSHOT,
+          // For the file's name only.
+          title: item.title,
+          fields: { work_item: id, captured_at, facts },
+          folder: DEFAULT_NOTE_FOLDERS[SNAPSHOT] as string,
+        });
+        await syncNote(this.#vault, this.#index, created.path);
+        this.#onChange(id);
+      }
+    });
   }
 
   /**
@@ -288,11 +326,16 @@ export class SnapshotEngine {
         continue;
       }
       try {
-        const stray = await this.#read(path);
-        if (!stray) continue;
-        if (stray.body.trim() === "") await this.#vault.remove(path);
-        else if (stray.note.facts.length > 0) await this.#vault.update(path, { facts: [] });
-        await syncNote(this.#vault, this.#index, path);
+        await this.#writing.run(SNAPSHOT, async () => {
+          const stray = await this.#read(path);
+          if (!stray) return;
+          const { facts, summary } = stray.note;
+          if (stray.body.trim() === "") await this.#vault.remove(path);
+          else if (facts.length > 0 || summary !== undefined) {
+            await this.#vault.update(path, { facts: [], summary: undefined });
+          }
+          await syncNote(this.#vault, this.#index, path);
+        });
       } catch (err) {
         this.#onError(err);
       }

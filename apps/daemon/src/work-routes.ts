@@ -1,4 +1,10 @@
-import { listWorkItems, readBrief } from "@deskos/core";
+import {
+  AiDisabledError,
+  listWorkItems,
+  NoSuchWorkItemError,
+  readBrief,
+  SummaryBusyError,
+} from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { DeskModes } from "./desk-modes.ts";
@@ -8,6 +14,7 @@ import type { WorkspaceRuntime } from "./workspace-runtime.ts";
 /** Most work items one answer lists. `total` says how many there are. */
 export const MAX_WORK_ITEMS = 500;
 
+const summaryBody = z.object({ id: z.string().min(1) }).strict();
 const modeBody = z.object({ id: z.string().min(1), mode: z.string().nullable() }).strict();
 
 type ReadBody = <S extends z.ZodType>(
@@ -21,8 +28,9 @@ type WithWorkspace = (
 ) => Promise<Response>;
 
 /**
- * The workspace's work items, and "where I left off" for one (F3). The one
- * thing that can be changed here is which mode belongs to a work item.
+ * The workspace's work items, and "where I left off" for one (F3). What
+ * can be done here: ask for a summary of one, and choose the mode that belongs
+ * to it.
  */
 export function registerWorkRoutes(
   api: Hono,
@@ -43,7 +51,37 @@ export function registerWorkRoutes(
       const id = c.req.query("id");
       if (!id) return c.json({ error: "bad_request", detail: "id is missing" }, 400);
       const brief = readBrief(w.index, id);
-      return brief ? c.json({ brief }) : c.json({ error: "unknown_work_item" }, 404);
+      if (!brief) return c.json({ error: "unknown_work_item" }, 404);
+      return c.json({ brief, summary_run: w.summaries.status(id) });
+    }),
+  );
+
+  // Answers at once. `work_item.changed` tells when it ended, and the brief what came of it.
+  api.post("/workspaces/:ws/work-items/summary", (c) =>
+    withWorkspace(c, async (w) => {
+      const body = await readBody(c, summaryBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      try {
+        await w.summaries.start(body.value.id);
+        return c.json({ started: true }, 202);
+      } catch (err) {
+        if (err instanceof AiDisabledError) {
+          return c.json({ error: "ai_disabled", detail: err.message }, 409);
+        }
+        if (err instanceof SummaryBusyError) return c.json({ error: "summary_busy" }, 409);
+        if (err instanceof NoSuchWorkItemError) {
+          return c.json({ error: "unknown_work_item" }, 404);
+        }
+        throw err;
+      }
+    }),
+  );
+
+  api.post("/workspaces/:ws/work-items/summary/cancel", (c) =>
+    withWorkspace(c, async (w) => {
+      const body = await readBody(c, summaryBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      return c.json({ cancelled: w.summaries.cancel(body.value.id) });
     }),
   );
 

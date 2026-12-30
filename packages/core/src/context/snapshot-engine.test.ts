@@ -15,6 +15,7 @@ import { NoteSchemaRegistry } from "../vault/schema.ts";
 import { Vault } from "../vault/vault.ts";
 import type { ContextProvider, ContextSubject, ProvidedFact } from "./provider.ts";
 import { SnapshotEngine, type SnapshotEngineOptions } from "./snapshot-engine.ts";
+import { type BriefSummary, factId, workItemFact } from "./summary.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -537,5 +538,129 @@ describe("work that is over, and notes that are gone", () => {
     expect(s.values(note.id)).toEqual(["one"]);
     expect(s.files()).toHaveLength(1);
     expect(s.errors).toEqual([]);
+  });
+});
+
+describe("a summary kept with the facts", () => {
+  const claims = (of: BriefSummary | null | undefined) => of?.claims.map((c) => c.text);
+  async function withSummary() {
+    const told: (string | null)[] = [];
+    const source = new Source(says("one"));
+    const other = new Source(says("two"));
+    const s = await setup(
+      [
+        { id: "core.a", provider: source },
+        { id: "core.b", provider: other },
+      ],
+      { onChange: (id) => told.push(id) },
+    );
+    const item = await s.work.create({ title: "Plan the launch" });
+    const { id } = item.note;
+    s.engine.start();
+    await s.engine.idle();
+    const ids = (s.of(id)?.facts ?? []).map(factId) as [string, string];
+    const own = factId(workItemFact(item));
+    const summary: BriefSummary = {
+      derived: true,
+      model: "m",
+      prompt_version: "p",
+      generated_at: "2026-01-01T00:00:00.000Z",
+      source_ids: [...ids, own],
+      claims: [
+        { text: "First.", sources: [ids[0]] },
+        { text: "Second.", sources: [ids[1]] },
+        { text: "Open.", sources: [own] },
+      ],
+    };
+    told.length = 0;
+    const kept = () => s.of(id)?.summary as BriefSummary | undefined;
+    const at = () => s.snapshots()[0]?.path as string;
+    return { ...s, id, summary, told, source, other, kept, at };
+  }
+
+  it("stays while they are the same, and does not count as a change of theirs", async () => {
+    const s = await withSummary();
+    const before = s.of(s.id)?.captured_at;
+    await s.clock.tick(60_000);
+    expect(await s.engine.keepSummary(s.id, s.summary)).toEqual(s.summary);
+    expect(s.told).toEqual([s.id]);
+    s.source.tell();
+    await s.engine.idle();
+    expect(s.kept()).toEqual(s.summary);
+    expect(s.of(s.id)?.captured_at).toBe(before);
+    expect(s.told).toEqual([s.id]);
+    expect((await s.vault.read(s.at())).status).toBe("entity");
+  });
+
+  it("loses what no fact says any more, on disk too, and goes when nothing is left", async () => {
+    const s = await withSummary();
+    await s.engine.keepSummary(s.id, s.summary);
+    s.source.facts = says("changed");
+    s.source.tell();
+    await s.engine.idle();
+    expect(claims(s.kept())).toEqual(["Second.", "Open."]);
+    expect(readFileSync(path.join(s.dir, s.at()), "utf8")).not.toContain("First.");
+
+    // The facts are the same, the work item is not.
+    const { path: note } = await s.work.update(s.id, { status: "in_progress" });
+    s.engine.notesChanged({ upserted: [note], removed: [] });
+    await s.engine.idle();
+    expect(claims(s.kept())).toEqual(["Second."]);
+
+    s.other.facts = () => [];
+    s.other.tell();
+    await s.engine.idle();
+    expect(s.kept()).toBeUndefined();
+    expect(readFileSync(path.join(s.dir, s.at()), "utf8")).not.toContain("summary");
+    expect(s.errors).toEqual([]);
+  });
+
+  it("keeps only what holds by the time it is there", async () => {
+    const s = await withSummary();
+    s.source.facts = says("changed");
+    s.source.tell();
+    await s.engine.idle();
+    expect(claims(await s.engine.keepSummary(s.id, s.summary))).toEqual(["Second.", "Open."]);
+
+    const [first] = s.summary.claims;
+    const gone = { ...s.summary, claims: first ? [first] : [] };
+    s.told.length = 0;
+    expect(await s.engine.keepSummary(s.id, gone)).toBeNull();
+    expect(claims(s.kept())).toEqual(["Second.", "Open."]);
+    expect(await s.engine.keepSummary("nobody", s.summary)).toBeNull();
+    expect(s.told).toEqual([]);
+  });
+
+  it("is written next to new facts, not over them, when both come at once", async () => {
+    const s = await withSummary();
+    for (let i = 0; i < 5; i++) {
+      s.source.facts = says(`now ${i}`);
+      s.source.tell();
+      await Promise.all([s.engine.idle(), s.engine.keepSummary(s.id, s.summary)]);
+      expect(s.values(s.id)).toEqual([`now ${i}`, "two"]);
+      expect(claims(s.kept())).toEqual(["Second.", "Open."]);
+    }
+  });
+
+  it("goes when it was typed over and cannot be read, without costing the facts", async () => {
+    const s = await withSummary();
+    await s.vault.update(s.at(), { summary: "all is well" });
+    await s.rescan();
+    expect(s.values(s.id)).toEqual(["one", "two"]);
+    s.source.tell();
+    await s.engine.idle();
+    expect(s.kept()).toBeUndefined();
+    expect(s.values(s.id)).toEqual(["one", "two"]);
+  });
+
+  it("goes with the facts of a work item that is gone", async () => {
+    const s = await withSummary();
+    await s.engine.keepSummary(s.id, s.summary);
+    await s.vault.update(s.at(), {}, "Ask Sam first.\n");
+    for (const { path: note } of s.work.list()) rmSync(path.join(s.dir, note));
+    await s.rescan();
+    await s.engine.idle();
+    expect(s.snapshots()[0]?.note).toMatchObject({ facts: [] });
+    expect(s.snapshots()[0]?.note.summary).toBeUndefined();
   });
 });
