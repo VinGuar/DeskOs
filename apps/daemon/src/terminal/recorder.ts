@@ -90,3 +90,7 @@ export async function readTyped(input: AsyncIterable<unknown>): Promise<string> 
     .toString("utf8")
     .replace(/^\uFEFF/, "");
 }
+
+/** `terminal-main.ts run` was typed: that one is kept by `run`, with its output. */
+export const keepsItself = (command: string): boolean =>
+  /\bterminal-main\.ts["']?\s+run\b/.test(command);

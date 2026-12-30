@@ -41,13 +41,15 @@ jobs:
           # The mac adapter's helper must build here, never be skipped (os-mac real-desk.test.ts).
           DESKOS_REQUIRE_MAC_HELPER: "1"
       # The Linux desk tests (os-linux real-desk.test.ts) run on a private Xvfb display.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb openbox libxtst6 libxrandr2
+      # zsh and fish: the lines for shell profiles (daemon shell-lines.test.ts).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb openbox libxtst6 libxrandr2 zsh fish
         if: matrix.os == 'ubuntu-latest'
       # Coverage floors (SPEC 10.2) are enforced once, on ubuntu.
       - run: pnpm test:coverage
         if: matrix.os == 'ubuntu-latest'
         env:
           DESKOS_REQUIRE_X: "1"
+          DESKOS_REQUIRE_SHELLS: "1"
 
   e2e:
     # SPEC 10.7: e2e required on ubuntu. Chromium only for now.

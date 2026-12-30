@@ -153,9 +153,17 @@ describe("the command itself", () => {
     ]);
   });
 
+  it("leaves out a line that calls `run`, which keeps itself", async () => {
+    const s = setup();
+    for (const line of [`node "${MAIN}" run -- npm test`, "node a/terminal-main.ts run x"]) {
+      expect(await s.main(["record"], s.folder, line)).toMatchObject({ code: 0, stderr: "" });
+    }
+    expect(await s.kept("garden")).toEqual([]);
+  });
+
   it("explains itself", async () => {
     const s = setup();
-    for (const args of [[], ["run"], ["record", "--exit", "x"]]) {
+    for (const args of [[], ["run"], ["record", "--exit", "x"], ["shell"], ["shell", "tcsh"]]) {
       const ran = await s.main(args, s.folder);
       expect(ran.code).toBe(1);
       expect(ran.stderr).toMatch(/usage:/);

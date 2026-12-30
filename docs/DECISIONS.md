@@ -1070,6 +1070,16 @@
 - The fact: "Unresolved comments of #12: 3 (kim on src/a.ts, ...), 1 on code that changed since". No words of a comment. Silence when there are none, since a refusal looks the same from here.
 - `MAX_PAGE_LINK` went from 900 to 600 characters so a cursor for 20 repositories with seven resources still fits the host's 4096. GitHub's links are under 300. A longer one in an old cursor only starts that sync over.
 
+## 2026-12-30: Lines for shell profiles (M5-T01, part 3b-2)
+- `terminal-main.ts shell <bash|zsh|fish|powershell>` prints them (`apps/daemon/src/terminal/shell-lines.ts`), with the full paths of node and itself quoted for that shell. DeskOS edits no profile. Loading them twice changes nothing.
+- They start `record` in the background, output dropped, text on its input. The folder is the one the shell is in after the command.
+- bash: the line comes from the history, the only place that has it as typed without a DEBUG trap (which the owner may use). It is looked at again right before the prompt, so what `history -r` in the owner's prompt command brings in from other terminals is not taken for typed here. What bash leaves out of its history is not kept: a repeated command under `ignoredups` looks the same as a hidden one under `ignorespace`, so it is left out (RUNBOOK says so). Ours runs before the owner's prompt command and hands on `$?`, but not `PIPESTATUS`. Works from bash 3.2 on.
+- zsh: `preexec` and `precmd` hooks. fish: the `fish_postexec` event. Both hand over the line as typed, with a space in front, which `TerminalHistory` drops.
+- PowerShell: wraps the `prompt` function that is there, and gives it back `$?` and `$LASTEXITCODE`. The text is written as UTF-8 bytes to the process, not piped. A failed cmdlet with no failed program before it has no exit code (null). A failed cmdlet after a failed program gets that program's code: PowerShell does not tell them apart. The lines are plain ASCII, because 5.1 reads a profile in the system's code page. A profile that defines `prompt` after our lines switches them off, so they go at the end.
+- `record` itself leaves out a line that calls `terminal-main.ts run`, for all shells in one place. An alias for it is not recognized: such a command is kept twice.
+- Two commands within a second or so may be kept in the wrong order: each is written by a process of its own.
+- Tests run the real shells on typed input: Git Bash and Windows PowerShell on Windows, bash 3.2, zsh, and pwsh on macOS, all four on ubuntu, where CI installs zsh and fish (`DESKOS_REQUIRE_SHELLS=1` makes a missing one fail). No new package dependencies.
+
 ## 2026-12-30: Recording commands (M5-T01, part 3b-1)
 - Part 3b was split: 3b-1 (this) is the recorder and the wrapper; 3b-2 is the lines for shell profiles.
 - `apps/daemon/src/terminal/terminal-main.ts`, a process of its own, no daemon and no token needed. `run -- <program> [arguments]` runs one command and keeps its text, exit code, and the end of its output. `record [--exit <code>]` keeps a command that already ran; the text comes on stdin, never as an argument. Started with `node <path>`, not through pnpm: `pnpm --filter` would change the folder, and the folder decides the workspace.
