@@ -1454,3 +1454,18 @@
 - Audited as `triage.priority_set` by the owner: the item's id, `priority`, `was`. No title, no sender.
 - Marks go when what the connector brought in goes (disconnect, a new browser sign-in, taken out of the config), because they hold ids and sender addresses. A mark on another connector's thread whose sender came from this one stays, without the sender. Marks on pastes stay as long as the pastes do. Known limit: a renewed browser sign-in with the same account loses its marks too, as it reads everything again. Connectors that name their account would solve both. Alternative: keep marks over a sign-in. Rejected: it may be another account.
 - Marks outlive `retention.raw_days`: they hold nothing that was written, and what they teach is the point of them.
+
+## 2026-12-30: The AI pass on a triage item (M5-T04, part 3a)
+- `TriageSuggester` in `packages/core/src/triage/suggest.ts`: for one item the model gives the ask in one sentence and a reply to start from. Core only: nothing in the app calls it yet. Only when the owner asks for one, as with summaries: each is a model call.
+- It returns text and stores nothing. Priority, score, reasons, marks, and the item's own `ask` stay as they are (AC6), also when AI is off or the call fails (AC3). A reply is text to show and edit, never an approval.
+- What is sent: the messages in the item's `evidence`, without quoted lines, code, signatures, and earlier messages; 10 at most, 4,000 characters each, 16,000 together; secrets taken out. Purged ones and those of a connector turned off since are left out.
+- What was joined from other places (`also`) is not sent. A message could tell the model to repeat another one, and the reply would carry a private conversation to somebody else. Alternative: send it for a better ask. Rejected for that reason.
+- The answer has a fixed form (`ASK:`, then `REPLY:`). Alternative: JSON; rejected, a model without tools breaks it more often, and a reply in a string needs escapes. An answer in any other form is not shown.
+- The ask must pass `checkClaims`: exactly one sentence, citing messages that were sent. Without it nothing is kept, the reply neither. "ASK: none" is told apart (`nothing_asked`).
+- The reply is checked more strictly than the ask: no link, address, or mention at all, also none from the messages; no number, file, or site that the messages do not have; no refs, no hidden characters, 2,000 characters at most. One that fails is dropped whole (`reply_dropped`), and the ask stays. So a reply with a number of the owner's own is for the owner to type.
+- The prompt has the model leave a gap in square brackets where only the owner knows the answer, and never decide or promise. Known limit: whether it keeps to that cannot be checked by a rule, so the owner reads every reply. The real-model eval is M5-T07.
+- Known gaps: the owner's own earlier messages in the thread are not sent (`evidence` holds only what waits), and a site or file name written without a link may be repeated from a message.
+- `source_ids` holds all messages that were sent, as the reply rests on all of them.
+- Audited as `triage.suggestion_refused`, `_sent`, and `_answered`, by reference only.
+- Shared now: `completeWhole` (`chat/complete.ts`) and `addsNothing` (`context/summary.ts`), both taken out of the summary code without a change in what it does.
+- No new dependencies.

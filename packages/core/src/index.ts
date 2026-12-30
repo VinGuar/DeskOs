@@ -690,6 +690,17 @@ export {
   type TriageReason,
   type TriageReasonCode,
 } from "./triage/rank.ts";
+export {
+  readSuggestion,
+  SUGGESTION_PROMPT_VERSION,
+  SUGGESTION_SYSTEM_PROMPT,
+  type SuggestionResult,
+  suggestionSources,
+  TriageSuggester,
+  type TriageSuggesterOptions,
+  type TriageSuggestion,
+  triageSuggestionSchema,
+} from "./triage/suggest.ts";
 export { foldThreads, MAX_THREAD_EVIDENCE } from "./triage/thread.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";

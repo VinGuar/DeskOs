@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AiDisabledError } from "../ai-switch.ts";
 import type { AuditActor, AuditInput, AuditLog } from "../audit/audit-log.ts";
-import type { ChatFailure, ChatModel, ChatModelEvent } from "../chat/chat-model.ts";
+import type { ChatFailure, ChatModel } from "../chat/chat-model.ts";
+import { completeWhole } from "../chat/complete.ts";
 import { type Clock, systemClock } from "../clock.ts";
 import type { StoredNote } from "../entities/note-repository.ts";
 import type { ContextFact, ContextSnapshot, WorkItem } from "../entities/notes.ts";
@@ -218,16 +219,26 @@ function claimOf(sentence: string, byRef: ReadonlyMap<string, SummarySource>): S
   // Refs written in some other way are not read, so they must not be shown either.
   if (!/\p{L}/u.test(text) || text.length > MAX_CLAIM_CHARS || /\[\s*S\d/.test(text)) return null;
   const said = known.map((s) => `${s.title}\n${s.text}`).join("\n");
+  if (!addsNothing(text, said)) return null;
+  return { text, sources: known.map((s) => s.id) };
+}
+
+/**
+ * Whether every number, link, and word with a dot in it (site, file, version)
+ * in `text` is in `said` too, and no secret. It cannot tell whether the two
+ * mean the same.
+ */
+export function addsNothing(text: string, said: string): boolean {
   const numbers = new Set(numbersIn(said));
-  if (numbersIn(text).some((n) => !numbers.has(n))) return null;
+  if (numbersIn(text).some((n) => !numbers.has(n))) return false;
   // Whole links only: a shortened one leads somewhere else.
   const links = new Set(linksIn(said));
-  if (linksIn(text).some((l) => !links.has(l))) return null;
+  if (linksIn(text).some((l) => !links.has(l))) return false;
   // Sites, files, versions: a word with a dot in it is copied or not there.
-  if ((text.match(DOTTED) ?? []).some((w) => !said.includes(w))) return null;
+  if ((text.match(DOTTED) ?? []).some((w) => !said.includes(w))) return false;
   // What was sent is free of secrets; this is for one put together from pieces.
-  if (redactSecrets(text).count > 0 && redactSecrets(said).count === 0) return null;
-  return { text, sources: known.map((s) => s.id) };
+  if (redactSecrets(text).count > 0 && redactSecrets(said).count === 0) return false;
+  return true;
 }
 
 /** Runs of digits; `09` and `9` are the same. */
@@ -236,7 +247,7 @@ const numbersIn = (text: string): string[] =>
 
 const DOTTED = /[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+/gu;
 const LINK = /\S*(?::\/\/|@|\bwww\.)\S*/giu;
-const linksIn = (text: string): string[] =>
+export const linksIn = (text: string): string[] =>
   (text.match(LINK) ?? []).map((l) => l.replace(/^[("'`<]+|[)"'`>.,;:!?]+$/g, ""));
 
 /** The stops inside a link end no sentence. */
@@ -337,7 +348,23 @@ export class BriefSummarizer {
       },
     });
 
-    const end = await this.#complete(sources, signal, { modelName, timeoutMs });
+    const end = await completeWhole(
+      model,
+      {
+        system: SUMMARY_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: QUESTION }],
+        data: sources.map(({ ref, kind, title, text }) => ({
+          ref,
+          kind,
+          title,
+          relevance: "match",
+          text,
+        })),
+        ...(modelName === undefined ? {} : { model: modelName }),
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      },
+      signal,
+    );
     let result: SummaryResult;
     let dropped = 0;
     if (end.kind === "error") {
@@ -377,44 +404,6 @@ export class BriefSummarizer {
           : { reason: end.reason },
     });
     return result;
-  }
-
-  async #complete(
-    sources: readonly SummarySource[],
-    signal: AbortSignal,
-    opts: { modelName: string | undefined; timeoutMs: number | undefined },
-  ): Promise<Extract<ChatModelEvent, { kind: "done" | "error" }>> {
-    const cancelled = { kind: "error", reason: "cancelled", message: "cancelled" } as const;
-    if (signal.aborted) return cancelled;
-    try {
-      const stream = this.#o.model.complete(
-        {
-          system: SUMMARY_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: QUESTION }],
-          data: sources.map(({ ref, kind, title, text }) => ({
-            ref,
-            kind,
-            title,
-            relevance: "match",
-            text,
-          })),
-          ...(opts.modelName === undefined ? {} : { model: opts.modelName }),
-          ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
-        },
-        signal,
-      );
-      for await (const ev of stream) {
-        if (ev.kind === "delta") continue;
-        // An answer that came in after the owner stopped it is not wanted any more.
-        return signal.aborted ? cancelled : ev;
-      }
-    } catch (err) {
-      if (signal.aborted) return cancelled;
-      const message = err instanceof Error ? err.message : String(err);
-      return { kind: "error", reason: "crashed", message };
-    }
-    if (signal.aborted) return cancelled;
-    return { kind: "error", reason: "crashed", message: "the model stopped without an answer" };
   }
 
   /** The answer is there and paid for: a log that cannot be written must not lose it. */

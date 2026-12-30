@@ -34,7 +34,8 @@ export function* ownSentences(text: string): Generator<string> {
   }
 }
 
-function ownLines(text: string): string[] {
+/** What the writer says themselves: no quoted lines, code, signature, or earlier messages. */
+export function ownLines(text: string): string[] {
   const lines = text.split("\n");
   const own: string[] = [];
   let code = false;
