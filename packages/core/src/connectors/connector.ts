@@ -151,6 +151,51 @@ export const itemDescriptionSchema = z
   .strict();
 export type ItemDescription = z.output<typeof itemDescriptionSchema>;
 
+/**
+ * Facts about an item that ranking uses (F4). They say what is there, not how
+ * much it matters. `one_recipient`: mail to one address and nobody else, which
+ * may still be a shared one. `handed_over`: nothing vouches for its sender or
+ * date.
+ */
+export const TRIAGE_SIGNALS = [
+  "direct",
+  "names_me",
+  "one_recipient",
+  "question",
+  "invitation",
+  "bulk",
+  "handed_over",
+] as const;
+export type TriageSignal = (typeof TRIAGE_SIGNALS)[number];
+
+/** What an item asks of the owner, as its connector reads it. All of it is untrusted. */
+export const triageNoteSchema = z
+  .object({
+    /** The same for every item of one conversation of this connector. */
+    thread: z.string().min(1).max(512),
+    sender: z
+      .object({
+        name: z.string().min(1).max(200),
+        /** An address or an id at the source, to know them again by. */
+        id: z.string().min(1).max(200).optional(),
+      })
+      .strict()
+      .optional(),
+    /** The owner wrote it. */
+    from_me: z.literal(true).optional(),
+    signals: z.array(z.enum(TRIAGE_SIGNALS)).max(TRIAGE_SIGNALS.length),
+    /** The question, in the sender's own words, on one line. */
+    ask: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[^\n\r]+$/)
+      .optional(),
+    deadline: z.union([z.iso.date(), isoInstant]).optional(),
+  })
+  .strict();
+export type TriageNote = z.output<typeof triageNoteSchema>;
+
 export interface ActRequest {
   readonly type: string;
   readonly target: string;
@@ -184,6 +229,12 @@ export interface Connector {
    * purged (its `raw` keys gone).
    */
   describe?(item: RawItem): ItemDescription | null;
+  /**
+   * What an item asks of the owner (F4), or null when it asks nothing, like a
+   * document. Pure and quick, as `describe`. Triage sees only items that are
+   * also described.
+   */
+  triage?(item: RawItem): TriageNote | null;
   /** Called only inside ApprovalGate.execute, with the approval that allowed it. */
   act?(req: ActRequest, approval: Approval, signal: AbortSignal): Promise<ActResult>;
 }
@@ -249,6 +300,9 @@ export function validateConnector(connector: Connector): void {
   }
   if (connector.describe !== undefined && typeof connector.describe !== "function") {
     throw new Error(`connector ${connector.id} has a describe that is not a function`);
+  }
+  if (connector.triage !== undefined && typeof connector.triage !== "function") {
+    throw new Error(`connector ${connector.id} has a triage that is not a function`);
   }
   if (connector.capabilities.includes("act") && typeof connector.act !== "function") {
     throw new Error(`connector ${connector.id} claims act but has no act()`);

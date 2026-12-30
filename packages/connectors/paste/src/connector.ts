@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { describeMail } from "@deskos/connector-mail";
+import { describeMail, triageMail } from "@deskos/connector-mail";
 import {
   type Clock,
   type Connector,
@@ -16,6 +16,8 @@ import {
   rawItemSchema,
   shortLine,
   systemClock,
+  type TriageNote,
+  triageChatMessage,
 } from "@deskos/core";
 import { z } from "zod";
 import { ITEM_KINDS, type PasteInput, type PasteKind, readPaste } from "./item.ts";
@@ -147,6 +149,13 @@ export class PasteConnector implements Connector {
   describe(item: RawItem): ItemDescription | null {
     if (item.kind === ITEM_KINDS.chat) return describeChatMessage(item, { provider: "Pasted" });
     if (item.kind === ITEM_KINDS.email) return describeMail(item, { provider: "Pasted" });
+    return null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    if (item.kind === ITEM_KINDS.chat) return triageChatMessage(item);
+    if (item.kind === ITEM_KINDS.email) return triageMail(item);
     return null;
   }
 

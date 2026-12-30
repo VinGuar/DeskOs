@@ -17,6 +17,8 @@ import {
   refuseRequest,
   shortLine,
   systemClock,
+  type TriageNote,
+  triageChatMessage,
 } from "@deskos/core";
 import { type SlackClient, SlackFailure } from "./client.ts";
 import { decodeCursor, MAX_OWED, type Round, type SlackCursor } from "./cursor.ts";
@@ -126,6 +128,17 @@ export class SlackConnector implements Connector {
       provider: "Slack",
       ...(typeof thread === "string" ? { reply: { type: MESSAGE, target: thread } } : {}),
     });
+  }
+
+  /**
+   * What it asks of the owner, for triage (F4). A direct conversation is one
+   * matter, also when parts of it are in threads: ids begin with the chat's.
+   */
+  triage(item: RawItem): TriageNote | null {
+    if (item.kind !== "chat.message") return null;
+    const { id, direct } = item.data as { id?: unknown; direct?: unknown };
+    const chat = direct === true && typeof id === "string" ? id.split(":")[0] : undefined;
+    return triageChatMessage(item, chat ? { conversation: chat } : {});
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

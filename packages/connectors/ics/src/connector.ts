@@ -10,6 +10,8 @@ import {
   type RawItem,
   SnapshotStore,
   systemClock,
+  type TriageNote,
+  triageCalendarEvent,
 } from "@deskos/core";
 import { z } from "zod";
 import { type IcsCalendar, type IcsWindow, readIcs } from "./calendar.ts";
@@ -90,6 +92,11 @@ export class IcsConnector implements Connector {
     return item.kind === "calendar.event"
       ? describeCalendarEvent(item, { provider: "Calendar feed" })
       : null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return item.kind === "calendar.event" ? triageCalendarEvent(item) : null;
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

@@ -9,6 +9,8 @@ import {
   type RawItem,
   SnapshotStore,
   systemClock,
+  type TriageNote,
+  triageCalendarEvent,
 } from "@deskos/core";
 import { type GraphClient, GraphFailure } from "./client.ts";
 import { type EventRange, endpoints } from "./endpoints.ts";
@@ -81,6 +83,11 @@ export class OutlookCalendarConnector implements Connector {
     return item.kind === "calendar.event"
       ? describeCalendarEvent(item, { provider: "Outlook calendar" })
       : null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return item.kind === "calendar.event" ? triageCalendarEvent(item) : null;
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

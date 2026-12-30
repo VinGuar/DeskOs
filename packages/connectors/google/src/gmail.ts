@@ -8,6 +8,7 @@ import {
   readReply,
   replyPreview,
   sourceId,
+  triageMail,
 } from "@deskos/connector-mail";
 import {
   type ActRequest,
@@ -24,6 +25,7 @@ import {
   type RawItem,
   refuseRequest,
   systemClock,
+  type TriageNote,
 } from "@deskos/core";
 import { isPageToken } from "./calendar-cursor.ts";
 import { type GoogleClient, GoogleFailure } from "./client.ts";
@@ -101,6 +103,11 @@ export class GmailConnector implements Connector {
     return item.kind === "email.message"
       ? describeMail(item, { provider: "Gmail", replies: true })
       : null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return item.kind === "email.message" ? triageMail(item) : null;
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

@@ -9,6 +9,8 @@ import {
   type Listing,
   type RawItem,
   systemClock,
+  type TriageNote,
+  triageCalendarEvent,
 } from "@deskos/core";
 import { z } from "zod";
 import {
@@ -88,6 +90,11 @@ export class GoogleCalendarConnector implements Connector {
     return item.kind === "calendar.event"
       ? describeCalendarEvent(item, { provider: "Google Calendar" })
       : null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return item.kind === "calendar.event" ? triageCalendarEvent(item) : null;
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

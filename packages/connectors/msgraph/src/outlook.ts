@@ -7,6 +7,7 @@ import {
   type ReplyToSend,
   readReply,
   replyPreview,
+  triageMail,
 } from "@deskos/connector-mail";
 import {
   type ActRequest,
@@ -23,6 +24,7 @@ import {
   refuseRequest,
   SnapshotStore,
   systemClock,
+  type TriageNote,
 } from "@deskos/core";
 import { type GraphClient, GraphFailure } from "./client.ts";
 import { endpoints, writes } from "./endpoints.ts";
@@ -98,6 +100,11 @@ export class OutlookConnector implements Connector {
     return item.kind === "email.message"
       ? describeMail(item, { provider: "Outlook", replies: true })
       : null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return item.kind === "email.message" ? triageMail(item) : null;
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

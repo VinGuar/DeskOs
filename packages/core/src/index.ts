@@ -205,6 +205,10 @@ export {
   listingSchema,
   type RawItem,
   rawItemSchema,
+  TRIAGE_SIGNALS,
+  type TriageNote,
+  type TriageSignal,
+  triageNoteSchema,
   validateConnector,
 } from "./connectors/connector.ts";
 export {
@@ -646,6 +650,19 @@ export {
   type TerminalRecord,
   type TerminalView,
 } from "./terminal/history.ts";
+export {
+  type TriageEvidence,
+  type TriageHost,
+  type TriageItem,
+  triageItemOf,
+} from "./triage/item.ts";
+export {
+  threadKey,
+  triageCalendarEvent,
+  triageChatMessage,
+  triageSender,
+} from "./triage/notes.ts";
+export { findQuestion } from "./triage/question.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
 export {

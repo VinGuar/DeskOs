@@ -23,3 +23,4 @@ export {
   readReply,
   replyPreview,
 } from "./reply.ts";
+export { triageMail } from "./triage.ts";

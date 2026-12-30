@@ -1354,3 +1354,15 @@
 - `yaml` 2.9.1 is current on npm with no dependencies. Source: `pnpm view yaml`, 2026-11-05.
 - zod <4.6.6 has GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on oversized constrained collections). Upgraded core and testkit to zod ^4.6.7. `pnpm audit --audit-level high` clean after. Source: local audit, 2026-11-05.
 - Node 20 end of life April 2026. Source: Node.js release schedule (from memory, not re-fetched this session).
+
+## 2026-12-30: What a triage item is (M5-T03, part 1a)
+- Who says what an item asks: its connector, as with `describe`. `Connector.triage(item)` (optional, pure) returns a `TriageNote`: `thread`, `sender`, `from_me`, `signals`, `ask`, `deadline`, or null when the item asks nothing. `ConnectorHost.triage` checks it with a strict schema. `triageItemOf` in core puts note and description together into a `TriageItem`. Alternative: packs read every source's shape. Rejected for mail, chat, and calendar, which no pack owns; the SPEC's pack signals can still add to these in M5-T04.
+- Signals are facts, never a rank: `direct` (a direct or group message), `names_me`, `one_recipient`, `question`, `invitation`, `bulk`, `handed_over`. `one_recipient` is mail to one address with nobody else on it. It is not called `direct` because the address can be a shared one, and DeskOS does not know the owner's addresses.
+- `ask` is always the sender's own words. An invitation has no `ask`: the signal says it, and the view will word it.
+- Questions are found by question marks only, so without English phrase lists. Of several the longest wins, since "How are you?" is seldom the one that matters. Quoted lines, code, signatures, and earlier or forwarded messages do not count; their headers are recognized in English only. A request without a question mark ("Please send it") has no `ask` until the AI pass of M5-T04.
+- Mail counts while it is in the inbox: taking it out means done with. A rule that files mail into a folder therefore also keeps it out of triage. Mail from files and pastes has no inbox, so all of it counts, also the owner's own mail in an export, which cannot be told apart yet.
+- The owner's own messages are kept as items with `from_me`: part 2 needs them to see that a thread was answered.
+- Threads: chat by thread, a direct Slack conversation as a whole, mail by the service's thread or else the first reference, calendar series as one.
+- Deadlines: only an invitation's start. Reading them out of text ("by Friday") is not done yet and needs the owner's time zone.
+- `evidence` is a list already, so that part 2 can put items of several sources into one (AC5).
+- Injected text cannot add a signal other than `question`, change the thread, the reply address, or the deadline: tested with the whole corpus (AC6, this part of it).

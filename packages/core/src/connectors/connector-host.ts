@@ -31,6 +31,8 @@ import {
   type ItemDescription,
   itemDescriptionSchema,
   type RawItem,
+  type TriageNote,
+  triageNoteSchema,
   validateConnector,
 } from "./connector.ts";
 
@@ -269,6 +271,28 @@ export class ConnectorHost {
       entry.connector.capabilities.includes("draft") &&
       entry.config.capabilities.includes("draft");
     return reply !== undefined && drafts ? { ...rest, reply } : rest;
+  }
+
+  /**
+   * What one of a connector's items asks of the owner, checked; null when the
+   * connector is gone, says nothing about triage, has reading off, or gives
+   * nothing usable.
+   */
+  triage(id: string, item: RawItem): TriageNote | null {
+    const entry = this.#entries.get(id);
+    if (!entry || typeof entry.connector.triage !== "function" || !readOn(entry)) return null;
+    try {
+      const raw = entry.connector.triage(item);
+      if (raw === null) return null;
+      const parsed = triageNoteSchema.safeParse(raw);
+      if (parsed.success) return parsed.data;
+      this.#report(
+        new ConnectorError(id, "malformed", "read an item for triage in a malformed way"),
+      );
+    } catch (err) {
+      this.#report(err);
+    }
+    return null;
   }
 
   /** Union of effective capabilities over this workspace's connectors of a kind. PackHost reads this. */

@@ -16,11 +16,13 @@ import {
   type RawItem,
   SnapshotStore,
   systemClock,
+  type TriageNote,
 } from "@deskos/core";
 import { z } from "zod";
 import { describeMail } from "./describe.ts";
 import { readMail } from "./mail-file.ts";
 import { MAX_MAIL_BYTES, readMbox } from "./mbox.ts";
+import { triageMail } from "./triage.ts";
 
 const LIMITS: FolderLimits = { files: 20_000, entries: 100_000 };
 /** Per call: a message can hold 20,000 characters. */
@@ -125,6 +127,11 @@ export class MailFilesConnector implements Connector {
   /** An item in words, for Ask (F13). */
   describe(item: RawItem): ItemDescription | null {
     return item.kind === "email.message" ? describeMail(item, { provider: "Mail files" }) : null;
+  }
+
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return item.kind === "email.message" ? triageMail(item) : null;
   }
 
   async health(signal: AbortSignal): Promise<HealthReport> {

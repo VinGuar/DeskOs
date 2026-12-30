@@ -56,7 +56,7 @@ function textOf(item: RawItem): string {
 
 describe("SlackConnector", () => {
   it("reads direct and group messages and selected channels, then only what is new", async () => {
-    const { slack, round, ts, clock, asked } = setup();
+    const { slack, connector, round, ts, clock, asked } = setup();
     slack.say("C01", { ts: ts(-DAY), text: "in general" });
     slack.say("C01", { ts: ts(-40 * DAY), text: "too old" });
     slack.say("C02", { ts: ts(-DAY), text: "not selected" });
@@ -68,6 +68,12 @@ describe("SlackConnector", () => {
       { channel: "general", from: { name: "Ann" } },
       { channel: "Ann", direct: true, from_me: true },
       { channel: "ann, bob, me", direct: true },
+    ]);
+    // For triage a direct conversation is one matter, a channel's message is its own.
+    expect(first.items.map((i) => connector.triage(i))).toMatchObject([
+      { thread: `C01:${ts(-DAY)}`, signals: [] },
+      { thread: "D01", from_me: true, signals: [] },
+      { thread: "G01", signals: ["direct"] },
     ]);
     expect(asked("conversations.history").map((c) => c.query.channel)).not.toContain("C02");
     expect(asked("users.info")).toHaveLength(2);

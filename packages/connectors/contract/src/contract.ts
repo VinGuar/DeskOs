@@ -6,6 +6,7 @@ import {
   ConnectorHost,
   type FetchPage,
   isRemoval,
+  triageItemOf,
   validateConnector,
 } from "@deskos/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -142,6 +143,28 @@ export function connectorContract(name: string, make: () => Promise<ContractWorl
           if (typeof written !== "string" || written.trim().length < 12) continue;
           // What was purged is not in the description any more.
           expect(host.describe(id, purged)?.text).not.toContain(written.trim());
+        }
+      }
+    });
+
+    it("reads what it brings in for triage, and quotes nothing that was purged", async (ctx) => {
+      const { world, host, id, pass } = await setup();
+      const { connector } = world;
+      if (!connector.triage) return ctx.skip("says nothing about triage");
+      await world.add();
+      const { items } = await pass(null);
+      for (const item of items.filter((i) => !isRemoval(i))) {
+        const note = host.triage(id, item);
+        // The host refuses a malformed note, so nothing may get lost on the way.
+        expect(note === null, item.source_id).toBe(connector.triage(item) === null);
+        if (note === null) continue;
+        expect(triageItemOf(host, id, item)?.thread).toBe(`${id}/${note.thread}`);
+        const data = { ...(item.data as Record<string, unknown>) };
+        for (const key of item.raw ?? []) delete data[key];
+        const purged = host.triage(id, { ...item, data });
+        expect(purged?.thread).toBe(note.thread);
+        if (item.raw?.includes("text") && purged?.ask !== undefined) {
+          expect(String((item.data as { subject?: unknown }).subject)).toContain(purged.ask);
         }
       }
     });
