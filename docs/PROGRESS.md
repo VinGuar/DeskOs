@@ -145,7 +145,8 @@
 - Then: M4-T08 part 2, a recorded public calendar feed (`58cf71d`, its fixture made to name example domains in `c2fc472`). M4-T09: Ask reads what connectors brought in, cites it, opens it, and drafts replies through the connector (DECISIONS.md "Ask reads what connectors brought in").
 - Verified by (M4-T09): `pnpm check` and `pnpm test:e2e` 31 passed.
 - Then: M4-T08 part 3, the `record` command with a deny-by-default scrubber, and replays of every recording.
-- Left off at: M4-T07 and M4-T09 wait for CI on all six; M4-T08 waits for the owner's recordings. Next: M5 once M4's exit is met.
+- CI run 52640038945 on `24205cf` green on all six: M4-T07 and M4-T09 done. On the way: daemon branch coverage fell under its floor (the record command's entry point), fixed in `24205cf`.
+- Left off at: M4-T08 waits for the owner's recordings (RUNBOOK "Recording a connector for tests"). Next: M5 once M4's exit is met.
 - Decisions: DECISIONS.md "Connectors gone from the config", "Sweeping what a source no longer has", "Purging what somebody wrote", "Connector contract tests". New internal package `@deskos/connector-contract`; no new outside dependencies.
 
 ### 2026-12-23 review session (owner-started, not the loop)
