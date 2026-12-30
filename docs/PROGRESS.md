@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-30, M5-T01 part 1)
+# Progress (last updated: 2026-12-30, M5-T01 part 2a)
 
 ## Status
-- Current milestone: M5 (T01 under way: part 1, the context provider contract and core's providers, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M5 (T01 under way: part 1, the context provider contract and core's providers, and part 2a, repository and job facts, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Repository and job facts about a work item (M5-T01 part 2a): `packages/pack-swe/src/git-context.test.ts` (real git), `packages/core/src/context/jobs-provider.test.ts`. Not used by the daemon or shown yet.
 - Context providers in core (M5-T01 part 1): `packages/core/src/context/*.test.ts`, on a fake connector. Not used by the daemon or shown yet.
 - Connecting and disconnecting GitHub, Slack, and calendar addresses in the Connectors view (M4-T07 part 3b-1): `packages/ui-core/src/shell/connectors.test.tsx`, `apps/web/e2e/connectors.spec.ts`, on a scripted GitHub. Not tried with a real token.
 - Connectors synced on a schedule by the daemon (M4-T07 part 2): `apps/daemon/src/sync-schedule.test.ts`, on the fake connector. No real service was synced yet, and nothing in the UI shows it.
@@ -139,6 +140,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 2
+- Did: M5-T01 part 2a (`c0049e3`): job facts in core, repository facts in `pack-swe`, `ctx.folder` for features, one way of running git (`git.ts`). Part 2 split; 2b is the pull request.
+- Verified by: lint, typecheck, boundary, em dash, secret scan, `pnpm test:coverage` (2770 passed, 80 skipped, floors met) on Windows. No UI or route touched, so no e2e run here. CI run 52689598651: ubuntu, Windows, e2e, gitleaks, audit green; macOS still queued for a runner when the docs were pushed.
+- Left off at: M5-T01 part 2b.
+- Decisions: DECISIONS.md "Repository and job facts (M5-T01, part 2a)". No new dependencies.
 
 ### 2026-12-30 overnight pass 1
 - Did: M5-T01 part 1 (`76f513b`): the context provider contract with `gatherContext`, core's conversations and events, `SyncedContextSource.related`.
