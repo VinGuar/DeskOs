@@ -1,6 +1,7 @@
 import { existsSync, watch as fsWatch, readdirSync } from "node:fs";
 import path from "node:path";
 import { type Clock, systemClock, type TimerHandle } from "../clock.ts";
+import { errorCode } from "../storage/atomic.ts";
 import type { Vault } from "../vault/vault.ts";
 import { emptyChanges, type IndexChanges, reconcileIndex, syncNote } from "./index-sync.ts";
 import type { NoteIndex } from "./note-index.ts";
@@ -22,6 +23,8 @@ const watchTree: WatchFn = (root, onEvent, onError) => {
   return w;
 };
 
+const vanished = (err: unknown): boolean => ["ENOENT", "ENOTDIR"].includes(errorCode(err));
+
 /**
  * The root alone, and each folder in it that holds notes with all below it.
  * Not one watch for everything: on Windows that makes each write below it
@@ -34,13 +37,15 @@ const watchVisible: WatchFn = (root, onEvent, onError) => {
     folders.get(name)?.close();
     folders.delete(name);
   };
-  const follow = (name: string) => {
+  const follow = (name: string, triesLeft = 3) => {
     const dir = path.join(root, name);
     try {
       const tree = watchTree(
         dir,
         (p) => onEvent(p === null ? name : `${name}/${p}`),
         (err) => {
+          // On Linux: something below came and went while Node looked at it. The watch goes on.
+          if (vanished(err) && existsSync(dir)) return onEvent(name);
           tree.close();
           if (folders.get(name) === tree) folders.delete(name);
           // A deleted folder ends its watch this way on Windows.
@@ -50,7 +55,9 @@ const watchVisible: WatchFn = (root, onEvent, onError) => {
       );
       folders.set(name, tree);
     } catch (err) {
-      if (existsSync(dir)) onError(err);
+      if (!existsSync(dir)) return;
+      if (vanished(err) && triesLeft > 0) follow(name, triesLeft - 1);
+      else onError(err);
     }
   };
   /** Names as they are on disk, so a folder renamed in case only is not watched under both. */
