@@ -1,0 +1,226 @@
+import type { TriageSignal } from "../connectors/connector.ts";
+import { wallClock } from "../scheduler/triggers.ts";
+import type { TriageItem } from "./item.ts";
+
+/**
+ * What an item is to the owner, the most pressing first. `can_wait` asks
+ * something that is not pressing or not clearly for the owner, `fyi` nothing.
+ */
+export const TRIAGE_PRIORITIES = [
+  "blocking_someone",
+  "needs_reply",
+  "can_wait",
+  "fyi",
+  "noise",
+] as const;
+export type TriagePriority = (typeof TRIAGE_PRIORITIES)[number];
+
+/**
+ * All that ranking adds points for. Within a priority the points decide, never
+ * across: no number of points makes noise pressing.
+ */
+export const TRIAGE_WEIGHTS = {
+  // What the connectors say.
+  review_asked: 40,
+  changes_asked: 30,
+  unresolved: 20,
+  question: 20,
+  names_me: 20,
+  direct: 20,
+  invitation: 15,
+  assigned: 15,
+  one_recipient: 10,
+  on_my_work: 10,
+  handed_over: 0,
+  bulk: 0,
+  // When it is due.
+  overdue: 25,
+  due_today: 20,
+  due_soon: 10,
+  due_later: 2,
+  // For each full day somebody waits, `MAX_WAITING_DAYS` at most.
+  waiting: 2,
+  // Nothing new for `OLD_DAYS`, and nothing says that it still holds.
+  old: 0,
+  // For each other place it came up in, `MAX_ALSO` at most.
+  elsewhere: 5,
+  nothing_asked: 0,
+} as const satisfies Record<TriageSignal, number> & Record<string, number>;
+export type TriageReasonCode = keyof typeof TRIAGE_WEIGHTS;
+
+export interface TriageReason {
+  readonly code: TriageReasonCode;
+  readonly points: number;
+  /** The item of `also` it is about. Without it, it is about the item itself. */
+  readonly item?: string;
+}
+
+export interface RankedTriageItem extends TriageItem {
+  readonly priority: TriagePriority;
+  /** The sum of the points in `reasons`. Compares within one priority only. */
+  readonly score: number;
+  /** Why it stands where it does, at least one, the weightiest first. */
+  readonly reasons: readonly TriageReason[];
+}
+
+const DAY_MS = 86_400_000;
+const SOON_DAYS = 3;
+/** A date that long ago no longer presses. */
+const PASSED_DAYS = 14;
+const MAX_WAITING_DAYS = 5;
+const OLD_DAYS = 30;
+const MAX_ALSO = 2;
+
+/** Of the owner in particular, by the source's own fields, not by what a text says. */
+const FOR_ME: readonly TriageSignal[] = [
+  "direct",
+  "names_me",
+  "one_recipient",
+  "on_my_work",
+  "assigned",
+  "handed_over",
+];
+/** Waits for the owner whatever else holds. */
+const OPEN_ASK: readonly TriageSignal[] = ["invitation", "changes_asked", "unresolved"];
+/** Perhaps a request, in words nothing here can read. */
+const MAY_ASK: readonly TriageSignal[] = ["names_me", "assigned", "on_my_work"];
+/** What a mailing does not have. A question and a date it can have. */
+const NOT_A_MAILING: readonly TriageSignal[] = [
+  "direct",
+  "names_me",
+  "review_asked",
+  "assigned",
+  "on_my_work",
+  ...OPEN_ASK,
+];
+
+interface Rank {
+  readonly priority: TriagePriority;
+  readonly score: number;
+  readonly reasons: readonly TriageReason[];
+}
+
+interface When {
+  readonly now: number;
+  /** The owner's day, as midnight UTC of its date. */
+  readonly today: number;
+}
+
+/**
+ * Each item with its priority and the reasons for it, the most pressing first
+ * (F4 AC1, AC2). Takes what `joinSources` gives. The same items at the same
+ * time give the same order, whatever order they come in.
+ *
+ * It reads signals and dates, nothing that was written (AC6). A date in a text
+ * is only its sender's claim: it can make a message a request, but only in a
+ * direct conversation, with a question, does it make one pressing. What is joined under an item
+ * lifts it to where that would stand by itself and a few points further, so a
+ * link to an item gains its sender next to nothing.
+ * `zone` is the owner's time zone (an IANA name): a whole day ends with theirs.
+ * Design: DECISIONS.md "Ranking (M5-T04, part 1)".
+ */
+export function rankTriage(
+  items: Iterable<TriageItem>,
+  { now, zone }: { readonly now: Date; readonly zone: string },
+): RankedTriageItem[] {
+  const today = Math.floor(wallClock(now.getTime(), zone) / DAY_MS) * DAY_MS;
+  const when = { now: now.getTime(), today };
+  return [...items].map((item) => ({ ...item, ...rankMatter(item, when) })).sort(byRank);
+}
+
+/** The item with what is joined under it. */
+function rankMatter(item: TriageItem, when: When): Rank {
+  let best: Rank = rankOne(item, when);
+  const others = (item.also ?? []).map((i) => ({ id: i.id, ...rankOne(i, when) }));
+  for (const { id, priority, score, reasons } of others) {
+    // On a tie the item's own reasons stay.
+    if (order(priority, best.priority) < 0 || (priority === best.priority && score > best.score)) {
+      best = { priority, score, reasons: reasons.map((r) => ({ ...r, item: id })) };
+    }
+  }
+  // Mail a service sends about the same thing says nothing new.
+  const places = Math.min(others.filter((i) => i.priority !== "noise").length, MAX_ALSO);
+  if (places === 0) return best;
+  const elsewhere = { code: "elsewhere", points: places * TRIAGE_WEIGHTS.elsewhere } as const;
+  return {
+    priority: best.priority,
+    score: best.score + elsewhere.points,
+    reasons: [...best.reasons, elsewhere].sort((a, b) => b.points - a.points),
+  };
+}
+
+function rankOne(item: TriageItem, { now, today }: When): Rank {
+  const has = (signals: readonly TriageSignal[]) => signals.some((s) => item.signals.includes(s));
+  const due = dueness(item.deadline, { now, today });
+  const age =
+    item.at === undefined ? 0 : Math.max(0, Math.floor((now - Date.parse(item.at)) / DAY_MS));
+  const old =
+    age >= OLD_DAYS && due === undefined && !has(["review_asked", "assigned", ...OPEN_ASK]);
+  const priority = priorityOf(has, due, old);
+
+  const reasons: TriageReason[] = [...new Set(item.signals)].map((code) => ({
+    code,
+    points: TRIAGE_WEIGHTS[code],
+  }));
+  if (due !== undefined) reasons.push({ code: due, points: TRIAGE_WEIGHTS[due] });
+  // Nobody waits for an answer to what asks nothing.
+  if (priority !== "fyi" && priority !== "noise") {
+    if (old) reasons.push({ code: "old", points: TRIAGE_WEIGHTS.old });
+    else if (age > 0) {
+      const points = Math.min(age, MAX_WAITING_DAYS) * TRIAGE_WEIGHTS.waiting;
+      reasons.push({ code: "waiting", points });
+    }
+  }
+  if (priority === "fyi") {
+    reasons.push({ code: "nothing_asked", points: TRIAGE_WEIGHTS.nothing_asked });
+  }
+  return {
+    priority,
+    score: reasons.reduce((sum, r) => sum + r.points, 0),
+    // Whatever order a connector names its signals in.
+    reasons: reasons.sort((a, b) => b.points - a.points || (a.code < b.code ? -1 : 1)),
+  };
+}
+
+type Due = "overdue" | "due_today" | "due_soon" | "due_later";
+
+function priorityOf(
+  has: (signals: readonly TriageSignal[]) => boolean,
+  due: Due | undefined,
+  old: boolean,
+): TriagePriority {
+  if (has(["bulk"]) && !has(NOT_A_MAILING)) return "noise";
+  if (has(["review_asked"])) return "blocking_someone";
+  const pressing = due === "overdue" || due === "due_today";
+  if (has(["direct"]) && has(["question"]) && pressing) return "blocking_someone";
+  if (has(OPEN_ASK)) return "needs_reply";
+  // "Please send it by Friday" asks too, without a question mark.
+  const asks = has(["question"]) || due !== undefined;
+  if (asks && has(FOR_ME) && !old) return "needs_reply";
+  return asks || has(MAY_ASK) ? "can_wait" : "fyi";
+}
+
+function dueness(deadline: string | undefined, { now, today }: When): Due | undefined {
+  if (deadline === undefined) return undefined;
+  const wholeDay = deadline.length === 10;
+  // Days from today for a day, from now for a moment.
+  const days = (Date.parse(deadline) - (wholeDay ? today : now)) / DAY_MS;
+  if (days < -PASSED_DAYS) return undefined;
+  if (days < 0) return "overdue";
+  if (wholeDay ? days === 0 : days <= 1) return "due_today";
+  return days <= SOON_DAYS ? "due_soon" : "due_later";
+}
+
+const order = (a: TriagePriority, b: TriagePriority): number =>
+  TRIAGE_PRIORITIES.indexOf(a) - TRIAGE_PRIORITIES.indexOf(b);
+
+/** Ties: the newest first, then by `thread`, which stays while a conversation goes on. */
+function byRank(a: RankedTriageItem, b: RankedTriageItem): number {
+  const time = (i: TriageItem) => (i.at === undefined ? 0 : Date.parse(i.at));
+  return (
+    order(a.priority, b.priority) ||
+    b.score - a.score ||
+    time(b) - time(a) ||
+    (a.thread < b.thread ? -1 : a.thread > b.thread ? 1 : 0)
+  );
+}

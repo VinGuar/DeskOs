@@ -4,6 +4,7 @@ import type { SyncedItemStore } from "../connectors/synced-items.ts";
 import { defineTopic } from "../events/bus.ts";
 import { type TriageHost, type TriageItem, triageItemOf } from "./item.ts";
 import { joinSources } from "./join.ts";
+import { type RankedTriageItem, rankTriage } from "./rank.ts";
 import { foldThreads } from "./thread.ts";
 
 /** What waits on the owner may have changed. Read the list again. */
@@ -30,9 +31,10 @@ interface Known {
 }
 
 /**
- * What waits on the owner in one workspace (F4), unranked, newest first. Kept
+ * What waits on the owner in one workspace (F4), the most pressing first. Kept
  * in memory and made from the synced items, so there is nothing to migrate or
- * to clean up. Folded at every read, because invitations pass with time.
+ * to clean up. Folded and ranked at every read, because invitations pass and
+ * dates come closer with time.
  * Design: DECISIONS.md "The daemon keeps the list (M5-T03, part 3)".
  */
 export class TriageList {
@@ -64,7 +66,7 @@ export class TriageList {
   }
 
   /** Reads only what changed since the last time. */
-  read(): Promise<TriageItem[]> {
+  read(): Promise<RankedTriageItem[]> {
     const next = this.#busy.catch(() => {}).then(() => this.#read());
     this.#busy = next;
     return next;
@@ -76,7 +78,7 @@ export class TriageList {
     this.#connectors.clear();
   }
 
-  async #read(): Promise<TriageItem[]> {
+  async #read(): Promise<RankedTriageItem[]> {
     // Before anything is read: a change from here on may not be in the answer.
     this.#told = false;
     const zone = this.#opts.zone();
@@ -90,7 +92,8 @@ export class TriageList {
     const all = [...this.#connectors]
       .filter(([id]) => still.has(id))
       .flatMap(([, known]) => [...known.items.values()]);
-    return joinSources(foldThreads(all, { now: new Date(this.#clock.now()) }));
+    const now = new Date(this.#clock.now());
+    return rankTriage(joinSources(foldThreads(all, { now })), { now, zone });
   }
 
   async #catchUp(id: string, zone: string): Promise<void> {

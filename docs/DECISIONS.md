@@ -1421,3 +1421,17 @@
 - A store that cannot be read fails the whole answer rather than leaving a source out silently.
 - `GET /api/workspaces/:ws/triage` gives `{ items, total }`, at most 500 items. `page`, `links`, and `reply` are left out, also inside `also`: only the daemon needs them. The cut is by date until M5-T04 ranks; ranking must come before it.
 - The follow-the-store logic resembles that of `SyncedContextSource`. Not shared: there the unit is a search index per connector, here a map, and a common base would be longer than either.
+
+## 2026-12-30: Ranking (M5-T04, part 1)
+- `rankTriage(items, { now, zone })` in `packages/core/src/triage/rank.ts` takes what `joinSources` gives and adds `priority`, `score`, and `reasons`. Pure. `TriageList.read()` gives the ranked list, so the cut at 500 now drops the least pressing.
+- The priority is decided by rules, the points (`TRIAGE_WEIGHTS`, one table) order items within it. Alternative: points only, with thresholds for the classes. Rejected: many small points could make a mailing pressing, and "why is this noise" would have no plain answer.
+- Order: `blocking_someone`, `needs_reply`, `can_wait`, `fyi`, `noise`. SPEC F4 lists `fyi` before `can_wait`, without calling it an order. What asks something stands above what asks nothing; the other way round a question added to a message would have moved it down.
+- `blocking_someone`: a review asked for, or a question in a direct conversation that is due today or overdue. `needs_reply`: an open invitation, changes asked, open remarks, and a request (a question or a date) that is for the owner by the source's own fields. `can_wait`: a request to nobody in particular, being named or assigned without one, and what is older than 30 days with nothing to say that it still holds. `noise`: mailings, unless the source's own fields say it is for the owner.
+- A date read from a text is its sender's claim. It makes a message a request, but `blocking_someone` only together with a question in a direct conversation, which text cannot fake. Mail never gets there by itself.
+- `handed_over` (pastes, mail files) counts as for the owner: they brought it in themselves. Old exports sink by age.
+- What is joined under an item: the matter stands where its highest part would stand by itself, plus 5 points for each other place, 10 at most. So a stranger's link gains nothing over a message without one (AC6), and joining hides nothing that presses. Mailings about it add nothing. A reason that comes from a joined item names it (`item`).
+- Waiting adds 2 points a day, 10 at most, only to what asks something. A date more than 14 days ago no longer counts.
+- Ties: newest first, then `thread`. Changed from the plan (by `thread` alone), which would have put items without points in the order of their ids.
+- Reasons are codes, not sentences: the view words them (M5-T05). Every item has at least one, and they add up to the score.
+- Tested as properties: no signal but `bulk` moves an item down, no date does, nor does a date that comes closer.
+- The weights are a first guess. The eval cases (M5-T07) and the owner's feedback (part 2) are what they are to be checked against. Failing checks, the signal the SWE pack is to add, are not in yet.

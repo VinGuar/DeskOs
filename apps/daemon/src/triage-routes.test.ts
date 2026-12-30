@@ -115,6 +115,12 @@ it("lists one item for a review and the message about it, in its workspace only"
     thread: "gh/octo/garden#12",
     sender: { name: "ana" },
     signals: ["review_asked"],
+    priority: "blocking_someone",
+    score: 45,
+    reasons: [
+      { code: "review_asked", points: 40 },
+      { code: "elsewhere", points: 5 },
+    ],
     also: [{ sender: { name: "Kim" }, ask: `Can you look at ${PULL} today?` }],
   });
   expect(items[0].evidence.map((e: Loose) => e.provider)).toEqual(["github", "paste"]);
@@ -129,6 +135,17 @@ it("lists one item for a review and the message about it, in its workspace only"
   expect((await s.list("b")).items).toMatchObject([{ ask: "Is the shed locked?" }]);
   expect((await s.list("a")).total).toBe(1);
   expect((await s.call("GET", "/workspaces/nope/triage")).status).toBe(404);
+});
+
+it("puts what presses above what is newer", async () => {
+  const s = await setup();
+  await s.a.setConnectorToken("gh", ["fake", "one", "value"].join("-"), OWNER);
+  await s.a.sync.sync("gh");
+  await s.paste("a", "The shed is painted.");
+  await s.paste("a", "Is the shed locked?");
+  const { items } = await s.list("a");
+  expect(items.map((i: Loose) => i.priority)).toEqual(["blocking_someone", "needs_reply", "fyi"]);
+  for (const i of items) expect(i.reasons.length).toBeGreaterThan(0);
 });
 
 it("shows nothing of a connector that is off or whose items are gone", async () => {

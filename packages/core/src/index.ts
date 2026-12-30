@@ -667,6 +667,15 @@ export {
   triageSender,
 } from "./triage/notes.ts";
 export { findQuestion } from "./triage/question.ts";
+export {
+  type RankedTriageItem,
+  rankTriage,
+  TRIAGE_PRIORITIES,
+  TRIAGE_WEIGHTS,
+  type TriagePriority,
+  type TriageReason,
+  type TriageReasonCode,
+} from "./triage/rank.ts";
 export { foldThreads, MAX_THREAD_EVIDENCE } from "./triage/thread.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";

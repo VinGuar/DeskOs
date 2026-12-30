@@ -137,6 +137,23 @@ describe("TriageList", () => {
     expect(await ids()).toEqual([]);
   });
 
+  it("ranks, and again as a date comes closer", async () => {
+    const { clock, items, list } = await setup();
+    await items.store("one", [
+      message("a", "Can you look by January 8?", { direct: true }),
+      message("b", "The plan is up."),
+    ]);
+    await items.store("two", [message("c", "Is it done?", { direct: true, mentions_me: true })]);
+    const order = async () => (await list.read()).map((i) => [i.id, i.priority]);
+    expect(await order()).toEqual([
+      ["two/message:c", "needs_reply"],
+      ["one/message:a", "needs_reply"],
+      ["one/message:b", "fyi"],
+    ]);
+    clock.setTime(Date.parse("2027-01-08T12:00:00Z"));
+    expect((await order())[0]).toEqual(["one/message:a", "blocking_someone"]);
+  });
+
   it("reads dates again in a new time zone", async () => {
     const { items, list, state } = await setup();
     await items.store("one", [message("a", "Can you look by tomorrow 5pm?")]);
