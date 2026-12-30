@@ -154,6 +154,12 @@
 
 ## Session log (newest first)
 
+### 2026-12-30 overnight pass 19
+- Did: M5-T03 part 1c (`09518df`): deadlines written in a message ("by Friday", "due January 8", "by 5pm tomorrow") are read from the message's own date in the owner's time zone. Not used by the app yet.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. All 205 vitest files in two parts at once (core and daemon with coverage, floors met; the rest): 3169 passed, none failed. Playwright not run locally (no UI or route touched). CI run 52745204561 on `09518df`: ubuntu (coverage floors too), Windows, e2e, gitleaks, audit green; macOS was still queued for a runner after about 9 minutes when the docs were pushed (capacity), so this part has not run on macOS yet: check that job in the docs push's run.
+- Left off at: M5-T03 part 2.
+- Decisions: DECISIONS.md "Deadlines in a text (M5-T03, part 1c)". No new dependencies.
+
 ### 2026-12-30 overnight pass 18
 - Did: M5-T03 part 1b (`81d720e`): GitHub items are marked with what they have to do with the owner, and triage reads from that: reviews asked for, assignments, mentions, reviews that want changes, unresolved comments. Not used by the app yet.
 - Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. All 204 vitest files in two parts at once (core and daemon with coverage, floors met; the rest): 3111 passed, none failed. After that a typing fix in `triage.ts`, with the GitHub and daemon connector tests run again. Playwright not run locally (no UI or route touched). CI run 52743244185 on `81d720e`: all six green, macOS included.
