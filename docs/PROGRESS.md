@@ -1,13 +1,14 @@
-# Progress (last updated: 2026-12-30, M5-T02 part 1a done)
+# Progress (last updated: 2026-12-30, M5-T02 part 2a done)
 
 ## Status
-- Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, and part 2a, the brief from facts alone with its routes, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Snapshots of work items in core (M5-T02 part 1a): `packages/core/src/context/snapshot-engine.test.ts`, on a real vault with scripted providers. Not used by the daemon or shown yet.
+- A work item's brief from facts alone, AI off (M5-T02 part 2a, F3 AC2): `packages/core/src/context/brief.test.ts`, and `apps/daemon/src/work-routes.test.ts` over a real daemon. Not shown in the app yet.
+- Snapshots of work items in core (M5-T02 part 1a): `packages/core/src/context/snapshot-engine.test.ts`, on a real vault with scripted providers. Run by the daemon (part 1b): `apps/daemon/src/snapshots.test.ts`.
 - Lines for bash, zsh, fish, and PowerShell profiles keep each command by themselves (M5-T01 part 3b-2): `apps/daemon/src/terminal/shell-lines.test.ts`, typed into the real shells. Not tried in a real profile or terminal window.
 - Running a command through DeskOS keeps it, and `record` keeps one from stdin (M5-T01 part 3b-1): `apps/daemon/src/terminal/*.test.ts`, with the real entry point in a process of its own. By hand on Windows: `npm --version`, and output cut off by `| head`. Ctrl+C was not tried.
 - Terminal history, opt-in, redacted before writing, and its facts about a work item (M5-T01 part 3a): `packages/core/src/{terminal/history,redact/terminal}.test.ts`, `packages/pack-swe/src/terminal-context.test.ts`, `apps/daemon/src/terminal.test.ts`.
@@ -91,7 +92,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M5-T02: part 1 done. Next: part 2, the brief from facts alone (HANDOFF.md "Next, in order").
+- M5-T02: parts 1 and 2a done. Next: part 2b, the brief in the UI (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -134,7 +135,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M5-T02 part 2 (the brief from facts alone), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
+1. M5-T02 part 2b (the brief in the UI), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -146,6 +147,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 10
+- Did: M5-T02 part 2a (`2d49cfe`): providers mark what a fact means for the work, core sorts a snapshot into a brief, two read-only routes, and the topic `work_item.changed`. Part 2 split; 2b is the UI.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows; Playwright 31 passed. Full coverage run: 2959 passed, 2 failed, one file lost to the known worker crash (oauth's `sign-in.test.ts`); the failures were the two known 20 s timeouts under load (`jobs.test.ts`, `push.test.ts`). All three files passed alone afterwards. No single full run was green, so the coverage floors were checked by CI only. CI run 52717284776 on `2d49cfe`: Windows, e2e, gitleaks, audit green; ubuntu failed only in the fish test of `shell-lines.test.ts`, which this change does not touch (see the gotcha); macOS was still queued. The docs push after it runs the same code: check that run.
+- Left off at: M5-T02 part 2b.
+- Decisions: DECISIONS.md "The brief from facts alone (M5-T02, part 2a)". No new dependencies.
 
 ### 2026-12-30 overnight pass 9
 - Did: M5-T02 part 1b (`c3798cd`, `b88c5b8`): the daemon runs the snapshot engine and, for the first time, a `VaultWatcher`, so notes edited by hand are seen while it runs. Config `context.update_within_seconds`. Found and fixed on the way: a recursive watch on Windows makes each write below it about three times as slow (120 syncs took 5.6 s instead of 2.6 s), so dot folders are left out; constant file events could put the watcher off for ever; a folder that cannot be watched would have failed the workspace's start.
