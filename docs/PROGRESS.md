@@ -98,7 +98,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M5-T03: parts 1a and 1b done. Next: part 1c, deadlines in a text (HANDOFF.md "Next, in order").
+- M5-T03: parts 1a, 1b, 1c, and 2a done. Next: part 2b, the same matter across sources (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -153,6 +153,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 20
+- Did: M5-T03 part 2a (`cd46a4b`): everything in one thread becomes one item, made of what still waits on the owner; their own later message answers what came before. Not used by the app yet.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run: 3183 passed, 2 timed out at 20 s, both known local flakes (`jobs.test.ts` three parallel jobs, `push.test.ts` exactly the approved commit); both files passed alone. Playwright not run locally (no UI or route touched). CI run 52747975581 on `cd46a4b`: all six green, macOS included.
+- Left off at: M5-T03 part 2b.
+- Decisions: DECISIONS.md "Folding a thread (M5-T03, part 2a)". No new dependencies.
 
 ### 2026-12-30 overnight pass 19
 - Did: M5-T03 part 1c (`09518df`): deadlines written in a message ("by Friday", "due January 8", "by 5pm tomorrow") are read from the message's own date in the owner's time zone. Not used by the app yet.
