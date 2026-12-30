@@ -105,6 +105,39 @@ describe("jobs about a work item", () => {
     expect(facts[0]?.observed_at).toBe("2026-12-30T09:00:02.000Z");
   });
 
+  it("says which of its jobs wait for the owner", async () => {
+    const s = setup();
+    const marks = async (title = "X") =>
+      (await s.provider.collect(subject(title))).map((f) => [f.activity, f.blocking, f.next]);
+    const work_item = "w1";
+    await s.job("One", { work_item }, { state: "failed", error: "no" });
+    expect(await marks()).toEqual([["item", true, "See why the job failed"]]);
+    // Tried again since: the failure is history.
+    await s.job("Two", { work_item }, { state: "interrupted" });
+    expect(await marks()).toEqual([
+      ["item", true, "Resume the job, or discard it"],
+      ["item", undefined, undefined],
+    ]);
+    await s.job("Three", { work_item }, { state: "review" });
+    await s.job("Four", { work_item }, { state: "needs_input" });
+    await s.job("Five", { work_item }, { state: "running" });
+    expect((await marks()).map((m) => m[2])).toEqual([
+      undefined,
+      "Answer the job's question",
+      "Review what the job did",
+      undefined,
+      undefined,
+    ]);
+    // One that only shares its words may be about something else.
+    const other = setup();
+    await other.job("Clean the filter", {}, { state: "review" });
+    const [alike] = await other.provider.collect(subject("Clean the filter"));
+    expect(alike?.label).toBe("Related job");
+    expect(alike).not.toHaveProperty("next");
+    expect(alike).not.toHaveProperty("blocking");
+    expect(alike).not.toHaveProperty("activity");
+  });
+
   it("tells of changes to this workspace's jobs, not of every log line", async () => {
     const s = setup();
     let calls = 0;

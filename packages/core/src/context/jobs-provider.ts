@@ -89,12 +89,36 @@ export class JobsContextProvider implements ContextProvider {
         Number(open(b.job)) - Number(open(a.job)) ||
         Date.parse(b.job.updated_at) - Date.parse(a.job.updated_at),
     );
+    // A failed one that was followed by another is history.
+    const latest = found
+      .filter((f) => f.linked)
+      .reduce<Job | null>(
+        (a, { job }) => (a && Date.parse(a.created_at) >= Date.parse(job.created_at) ? a : job),
+        null,
+      );
     return found.slice(0, MAX_JOBS).map(({ job, linked }) => ({
       label: linked ? "Linked job" : "Related job",
       value: `${oneLine(job.title)}: ${standing(job)}`,
       source_ref: factRef("job", job.id),
       observed_at: job.updated_at,
+      ...(linked ? { activity: "item" as const, ...waitsFor(job, job === latest) } : {}),
     }));
+  }
+}
+
+/** What the owner has to do before the job, and with it the work item, goes on. */
+function waitsFor(job: Job, isLatest: boolean): Pick<ProvidedFact, "blocking" | "next"> {
+  switch (job.state) {
+    case "needs_input":
+      return { blocking: true, next: "Answer the job's question" };
+    case "review":
+      return { blocking: true, next: "Review what the job did" };
+    case "interrupted":
+      return isLatest ? { blocking: true, next: "Resume the job, or discard it" } : {};
+    case "failed":
+      return isLatest ? { blocking: true, next: "See why the job failed" } : {};
+    default:
+      return {};
   }
 }
 

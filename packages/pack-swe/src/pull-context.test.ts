@@ -213,7 +213,35 @@ describe("reviews and checks", () => {
         "changes requested by sam; approved by kim; commented on by lee; waiting for ana, Growers",
       source_ref: "item:gh/review:13",
       observed_at: at(13),
+      blocking: true,
+      next: "Make the changes asked for on #1",
     });
+  });
+
+  it("says what is in the way and what to do, for one that is the item's", async () => {
+    const marks = async (stored: RawItem[], it = item) =>
+      (await (await setup(stored)).facts(it)).slice(1).map((f) => [f.blocking, f.next]);
+    const waited = { requested_reviewers: [{ login: "sam" }] };
+    const wanted = review(13, 1, "sam", "CHANGES_REQUESTED");
+    // Asked again after the changes: now the reviewer is waited for.
+    expect(await marks([pull(1, waited), wanted])).toEqual([[true, undefined]]);
+    expect(await marks([pull(1, waited)])).toEqual([[true, undefined]]);
+    expect(await marks([pull(1), review(13, 1, "sam", "APPROVED")])).toEqual([
+      [undefined, undefined],
+    ]);
+    const failed = run(20, "sha1", "Build", "failure");
+    expect(await marks([pull(1), failed])).toEqual([[true, "See to the checks of #1"]]);
+    expect(await marks([pull(1), run(20, "sha1", "Build", "running")])).toEqual([
+      [undefined, undefined],
+    ]);
+    // Only alike in its words.
+    const comments = threads(1, [{ path: "pump.ts", by: "kim" }]);
+    expect(
+      await marks(
+        [pull(1, { title: "Clean filter" }), wanted, failed, comments],
+        subject("Clean filter"),
+      ),
+    ).toEqual(Array(3).fill([undefined, undefined]));
   });
 
   it("gives the checks of the newest commit, the latest of each, the worst first", async () => {
@@ -268,6 +296,7 @@ describe("reviews and checks", () => {
           "4 (kim on pump.ts, someone on pipe.ts, ana on old.ts), 1 on code that changed since",
         source_ref: `item:gh/threads:${REPO}#1`,
         observed_at: at(40),
+        next: "Go through the unresolved comments of #1",
       },
     ]);
     await s.store.store("gh", [threads(1, [{ path: "pump.ts", by: "kim" }], { complete: false })]);

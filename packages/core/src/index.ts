@@ -268,6 +268,15 @@ export {
   unsentSchema,
 } from "./connectors/unsent-store.ts";
 export {
+  type Brief,
+  type BriefFact,
+  type BriefWorkItem,
+  briefOf,
+  listWorkItems,
+  readBrief,
+  workItemChangedTopic,
+} from "./context/brief.ts";
+export {
   EventsContextProvider,
   type RelatedItems,
   ThreadsContextProvider,

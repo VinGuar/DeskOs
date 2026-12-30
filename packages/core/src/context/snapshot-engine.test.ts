@@ -138,6 +138,41 @@ describe("snapshots of work items", () => {
     expect(s.errors).toEqual([]);
   });
 
+  it("tells which work item changed, and only when one did", async () => {
+    const told: (string | null)[] = [];
+    const source = new Source(says("one"));
+    const s = await setup([{ id: "core.a", provider: source }], {
+      onChange: (id) => told.push(id),
+    });
+    const { note, path: at } = await s.work.create({ title: "Plan the launch" });
+    s.engine.start();
+    await s.engine.idle();
+    expect(told.splice(0)).toEqual([note.id]);
+    s.engine.refresh();
+    await s.engine.idle();
+    expect(told).toEqual([]);
+    source.facts = says("two");
+    source.tell();
+    await s.engine.idle();
+    expect(told.splice(0)).toEqual([note.id]);
+
+    // The note itself, before any fact follows; then a plain note, which says nothing.
+    s.engine.notesChanged({ upserted: [at], removed: [] });
+    expect(told.splice(0)).toEqual([note.id]);
+    writeFileSync(path.join(s.dir, "plain.md"), "Milk");
+    await s.rescan();
+    expect(told).toEqual([]);
+    const other = await s.work.create({ title: "Book the hall" });
+    s.engine.notesChanged({ upserted: [at, other.path], removed: [] });
+    expect(told.splice(0)).toEqual([null]);
+    writeFileSync(path.join(s.dir, at), "---\ntype: work-item\n---\n");
+    await s.rescan();
+    expect(told.splice(0)).toEqual([null]);
+    rmSync(path.join(s.dir, other.path));
+    await s.rescan();
+    expect(told).toEqual([null]);
+  });
+
   it("writes nothing when nobody has anything to say", async () => {
     const s = await setup([{ id: "core.a", provider: new Source(() => []) }]);
     await s.work.create({ title: "Plan the launch" });

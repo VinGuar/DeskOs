@@ -96,10 +96,16 @@ describe("what the repository says about a work item", () => {
     );
     expect(facts.slice(0, 2)).toEqual([
       { label: "Branch", value: "fix/login-timeout (checked out)" },
-      { label: "Last commit", value: `Wait longer (${sha})`, observed_at: expect.any(String) },
+      {
+        label: "Last commit",
+        value: `Wait longer (${sha})`,
+        observed_at: expect.any(String),
+        activity: "item",
+      },
     ]);
     expect(Date.parse(facts[1]?.observed_at as string)).toBe(Date.parse(AT));
     expect(facts[2]?.label).toBe("Uncommitted changes");
+    expect(facts[2]?.next).toBe("Commit the uncommitted changes, or put them aside");
     expect(facts[2]?.value).toBe("3 files: login.ts, new name.ts, notes/");
     expect(facts).toHaveLength(3);
   });
@@ -162,6 +168,13 @@ describe("what the repository says about a work item", () => {
         f.value,
       ]);
     expect(await values("open")).toEqual([]);
+    // Whose changes these are nobody knows, so nothing is asked of the owner.
+    const all = await s.provider.collect(subject("Something", { status: "in_progress" }), signal);
+    expect(all.map((f) => [f.activity, f.next])).toEqual([
+      [undefined, undefined],
+      ["workspace", undefined],
+      [undefined, undefined],
+    ]);
     expect(await values("in_progress")).toEqual([
       ["Checked out now", "main (checked out)"],
       ["Last commit", `first (${s.first})`],

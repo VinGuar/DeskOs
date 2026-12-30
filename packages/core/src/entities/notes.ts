@@ -69,6 +69,12 @@ export const contextFactSchema = z.looseObject({
   observed_at: noteTimestampSchema.optional(),
   /** When it takes place, for something on a timeline. A date alone is a whole day. */
   occurs_at: noteTimestampSchema.optional(),
+  /** Work that was done at `observed_at`: on this work item, or only somewhere in the workspace. */
+  activity: z.enum(["item", "workspace"]).optional(),
+  /** The work item cannot go on until this changes. */
+  blocking: z.boolean().optional(),
+  /** What to do about it, for the owner. */
+  next: z.string().min(1).optional(),
 });
 export type ContextFact = z.output<typeof contextFactSchema>;
 

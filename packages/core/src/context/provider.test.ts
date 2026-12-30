@@ -171,6 +171,8 @@ describe("gathering facts", () => {
             { label: "Split", value: `used ${split} here` },
             { label: `Label ${secret}`, value: "x" },
             { label: "At the cut", value: `${pad} ${secret}` },
+            { label: "Step", value: "x", next: `Use\n${secret} ${"y".repeat(300)}` },
+            { label: "No step", value: "x", next: " ", blocking: true, activity: "item" },
           ),
         },
       ],
@@ -182,7 +184,17 @@ describe("gathering facts", () => {
       ["Split", "used [redacted] here"],
       ["Label [redacted]", "x"],
       ["At the cut", `${pad} [redacted]`],
+      ["Step", "x"],
+      ["No step", "x"],
     ]);
+    expect(got.facts[4]?.next).toBe(`Use [redacted] ${"y".repeat(185)}`);
+    expect(got.facts[5]).toEqual({
+      provider: "core.leaky",
+      label: "No step",
+      value: "x",
+      blocking: true,
+      activity: "item",
+    });
   });
 
   it("limits how many facts one provider gives and how long they are", async () => {

@@ -144,11 +144,13 @@ export class PullRequestContextProvider implements ContextProvider {
       if (!open(pull)) continue;
       const all = known.get(connector) as ReadonlyMap<string, Known>;
       const ref = (sourceId: string) => factRef("item", `${connector}/${sourceId}`);
-      facts.push(
+      const about = [
         ...reviewFact(pull, all, ref),
         ...threadsFact(pull, all, ref),
         ...checksFact(pull, all, ref),
-      );
+      ];
+      // What to do is told only for one that is surely the item's.
+      facts.push(...(linked ? about : about.map(({ blocking, next, ...fact }) => fact)));
     }
     return facts;
   }
@@ -258,12 +260,20 @@ function reviewFact(
   if (value === "") return [];
   const shown = by("changes_requested")[0] ?? by("approved")[0] ?? by("commented")[0];
   const at = shown?.at ?? pull.at;
+  // Who asked for changes and was asked for a review again is waited for.
+  const wanted = by("changes_requested").some((r) => !pull.asked.includes(r.by));
+  const standing = wanted
+    ? { blocking: true, next: `Make the changes asked for on #${pull.number}` }
+    : by("changes_requested").length > 0 || pull.asked.length > 0
+      ? { blocking: true }
+      : {};
   return [
     {
       label: `Reviews of #${pull.number}`,
       value,
       ...(shown === undefined ? {} : { source_ref: ref(shown.id) }),
       ...(at === undefined ? {} : { observed_at: at }),
+      ...standing,
     },
   ];
 }
@@ -290,6 +300,7 @@ function threadsFact(
         }`,
         source_ref: ref(id),
         ...(at === undefined ? {} : { observed_at: at }),
+        next: `Go through the unresolved comments of #${pull.number}`,
       },
     ];
   }
@@ -336,6 +347,9 @@ function checksFact(
         .join(", "),
       source_ref: ref(worst.id),
       ...(newest === undefined ? {} : { observed_at: newest }),
+      ...(worst.result === "failed" || worst.result === "needs action"
+        ? { blocking: true, next: `See to the checks of #${pull.number}` }
+        : {}),
     },
   ];
 }

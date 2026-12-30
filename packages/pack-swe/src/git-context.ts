@@ -89,8 +89,11 @@ export class GitContextProvider implements ContextProvider {
     for (const b of own) {
       const here = b.name === status.branch;
       facts.push({ label: "Branch", value: here ? checkedOut(b.name, status) : b.name });
-      facts.push(lastCommit(b, own.length > 1 ? ` on ${b.name}` : ""));
-      if (here) facts.push(...uncommitted(status));
+      facts.push(lastCommit(b, own.length > 1 ? ` on ${b.name}` : "", "item"));
+      if (here) {
+        const next = "Commit the uncommitted changes, or put them aside";
+        facts.push(...uncommitted(status).map((f) => ({ ...f, next })));
+      }
     }
     // A branch nobody made yet has no entry in the list, only a name.
     const unborn = status.sha === null && status.branch !== null && about(status.branch);
@@ -101,7 +104,7 @@ export class GitContextProvider implements ContextProvider {
     const name = status.branch ?? `no branch, at ${status.sha?.slice(0, 7) ?? "nothing"}`;
     facts.push({ label, value: checkedOut(name, status) });
     const current = branches.find((b) => b.name === status.branch);
-    if (current) facts.push(lastCommit(current, ""));
+    if (current) facts.push(lastCommit(current, "", "workspace"));
     facts.push(...uncommitted(status));
     return facts;
   }
@@ -247,7 +250,8 @@ function checkedOut(name: string, { ahead, behind }: GitStatus): string {
   return `${name} (${parts.join(", ")})`;
 }
 
-const lastCommit = (b: Branch, where: string): ProvidedFact => ({
+const lastCommit = (b: Branch, where: string, activity: "item" | "workspace"): ProvidedFact => ({
+  activity,
   label: "Last commit",
   value: `${oneLine(b.subject) || "(no message)"} (${b.sha.slice(0, 7)}${where})`,
   ...(b.committed_at === "" ? {} : { observed_at: b.committed_at }),

@@ -30,6 +30,7 @@ import {
   tokensEqual,
   WS_PROTOCOL,
 } from "./security.ts";
+import { registerWorkRoutes } from "./work-routes.ts";
 import { ApprovalBlockedError, type WorkspaceRuntime } from "./workspace-runtime.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -315,6 +316,7 @@ export class DaemonServer {
     registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerChatRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerNoteRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
+    registerWorkRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
     registerConnectorRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerModeRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody, this.#opts.modes);
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));

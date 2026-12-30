@@ -53,12 +53,14 @@ describe("what the terminal says about a work item", () => {
         label: "Command",
         value: "pnpm test (failed with code 1, in web)\nline 3\nline 4\nline 5\nline 6\nline 7",
         observed_at: AT,
+        activity: "item",
       },
-      { label: "Command", value: "ls (worked)", observed_at: AT },
+      { label: "Command", value: "ls (worked)", observed_at: AT, activity: "item" },
       {
         label: "Command",
         value: `pnpm build (failed with code 2)\n${"x".repeat(200)}...`,
         observed_at: AT,
+        activity: "item",
       },
     ]);
   });
@@ -66,7 +68,7 @@ describe("what the terminal says about a work item", () => {
   it("without one, tells an item in progress what ran last, and others nothing", async () => {
     const p = provider([record("pnpm lint", { checkout: "main" })]);
     expect(await p.collect(subject("Pond", "in_progress"))).toEqual([
-      { label: "Last command here", value: "pnpm lint", observed_at: AT },
+      { label: "Last command here", value: "pnpm lint", observed_at: AT, activity: "workspace" },
     ]);
     expect(await p.collect(subject("Pond"))).toEqual([]);
     expect(await provider([]).collect(subject("Pond", "in_progress"))).toEqual([]);

@@ -40,6 +40,15 @@ export interface ProvidedFact {
   observed_at?: string;
   /** When it takes place, for something on a timeline. A date alone is a whole day. */
   occurs_at?: string;
+  /**
+   * Work that was done at `observed_at`: on this work item, or, when nothing
+   * says on which, somewhere in the workspace. Not for what others wrote.
+   */
+  activity?: "item" | "workspace";
+  /** The work item cannot go on until this changes. Only for what is surely the item's. */
+  blocking?: boolean;
+  /** What the owner could do about it, as one short instruction. Only for what is surely the item's. */
+  next?: string;
 }
 
 export interface ContextProvider {
@@ -83,6 +92,7 @@ export const DEFAULT_PROVIDER_TIMEOUT_MS = 10_000;
 export const MAX_FACTS_PER_PROVIDER = 20;
 export const MAX_FACT_CHARS = 2000;
 const MAX_LABEL_CHARS = 80;
+const MAX_NEXT_CHARS = 200;
 
 const providedFactSchema = z.object({
   label: z.string(),
@@ -90,6 +100,9 @@ const providedFactSchema = z.object({
   source_ref: z.string().max(700).regex(FACT_REF).optional(),
   observed_at: noteTimestampSchema.optional(),
   occurs_at: noteTimestampSchema.optional(),
+  activity: z.enum(["item", "workspace"]).optional(),
+  blocking: z.boolean().optional(),
+  next: z.string().optional(),
 });
 
 export interface GatherOptions {
@@ -177,12 +190,14 @@ function checked(id: string, given: unknown, report: (err: unknown) => void): Co
       malformed++;
       continue;
     }
-    const { label, value, ...rest } = parsed.data;
+    const { label, value, next: step = "", ...rest } = parsed.data;
+    const next = cutText(redactSecrets(oneLine(step)).text, MAX_NEXT_CHARS);
     const fact = {
       ...rest,
       provider: id,
       label: cutText(redactSecrets(oneLine(label)).text, MAX_LABEL_CHARS),
       value: cutText(redactSecrets(tidyText(value)).text, MAX_FACT_CHARS),
+      ...(next === "" ? {} : { next }),
     };
     if (fact.label !== "" && fact.value !== "") out.push(fact);
   }

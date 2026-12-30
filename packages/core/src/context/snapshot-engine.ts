@@ -47,6 +47,8 @@ export interface SnapshotEngineOptions {
   refreshMs?: number;
   /** For each provider and work item. */
   providerTimeoutMs?: number;
+  /** A work item or its snapshot changed: its id, or null when it may be any or several. */
+  onChange?: (workItem: string | null) => void;
   onError?: (err: unknown) => void;
 }
 
@@ -66,6 +68,7 @@ export class SnapshotEngine {
   readonly #delayMs: number;
   readonly #refreshMs: number;
   readonly #providerTimeoutMs: number | undefined;
+  readonly #onChange: (workItem: string | null) => void;
   readonly #onError: (err: unknown) => void;
 
   /** Null: not started. */
@@ -93,6 +96,7 @@ export class SnapshotEngine {
     this.#delayMs = opts.delayMs ?? DEFAULT_SNAPSHOT_DELAY_MS;
     this.#refreshMs = opts.refreshMs ?? DEFAULT_SNAPSHOT_REFRESH_MS;
     this.#providerTimeoutMs = opts.providerTimeoutMs;
+    this.#onChange = opts.onChange ?? (() => {});
     this.#onError = opts.onError ?? (() => {});
   }
 
@@ -130,13 +134,22 @@ export class SnapshotEngine {
     if (!this.#stop) return;
     // What a removed note was is not known any more.
     if (changes.removed.length > 0) this.#everything = true;
+    const items = new Set<string | null>(changes.removed.length > 0 ? [null] : []);
     for (const path of changes.upserted) {
       const note = this.#index.get(path);
       // Plain notes are no provider's source, and are typed in all day.
       if (!note || note.status === "plain" || note.type === SNAPSHOT) continue;
-      if (note.type === WORK_ITEM && note.id !== undefined) this.#changed.add(note.id);
-      else this.#everything = true;
+      if (note.type === WORK_ITEM && note.id !== undefined) {
+        this.#changed.add(note.id);
+        items.add(note.id);
+      } else {
+        this.#everything = true;
+        // It may have been a work item until now.
+        if (note.status === "invalid") items.add(null);
+      }
     }
+    const [item = null] = items;
+    if (items.size > 0) this.#onChange(items.size === 1 ? item : null);
     if (this.#everything || this.#changed.size > 0) this.#soon();
   }
 
@@ -245,6 +258,7 @@ export class SnapshotEngine {
       if (canonicalJson(before.note.facts) === canonicalJson(facts)) return;
       await this.#vault.update(before.path, { captured_at, facts });
       await syncNote(this.#vault, this.#index, before.path);
+      this.#onChange(id);
     } else if (facts.length > 0) {
       const created = await this.#vault.create({
         type: SNAPSHOT,
@@ -254,6 +268,7 @@ export class SnapshotEngine {
         folder: DEFAULT_NOTE_FOLDERS[SNAPSHOT] as string,
       });
       await syncNote(this.#vault, this.#index, created.path);
+      this.#onChange(id);
     }
   }
 

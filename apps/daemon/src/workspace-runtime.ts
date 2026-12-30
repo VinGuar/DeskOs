@@ -71,6 +71,7 @@ import {
   VaultWatcher,
   WorkItemsContextSource,
   WorkspaceProposalActions,
+  workItemChangedTopic,
 } from "@deskos/core";
 import { z } from "zod";
 import {
@@ -622,6 +623,9 @@ export class WorkspaceRuntime {
         ...packs.contributions(contextProviderPoint).map((c) => ({ id: c.id, provider: c.value })),
       ],
       delayMs: Math.max(1, withinSeconds - NOTICE_AND_GATHER_SECONDS) * 1000,
+      onChange: (id) => {
+        bus.publish(workItemChangedTopic, { work_item: id }).catch(onError);
+      },
       onError,
       ...withClock,
     });

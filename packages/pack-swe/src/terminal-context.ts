@@ -35,13 +35,17 @@ export class TerminalContextProvider implements ContextProvider {
     const all = await this.#terminal.list();
     const about = branchMatcher(subject);
     const own = all.filter((r) => r.checkout !== null && about(r.checkout));
-    if (own.length > 0) return facts(own, "Command");
-    return subject.status === "in_progress" ? facts(all, "Last command here") : [];
+    if (own.length > 0) return facts(own, "Command", "item");
+    return subject.status === "in_progress" ? facts(all, "Last command here", "workspace") : [];
   }
 }
 
 /** Of a command run again and again, only the last time. */
-function facts(records: readonly TerminalRecord[], label: string): ProvidedFact[] {
+function facts(
+  records: readonly TerminalRecord[],
+  label: string,
+  activity: "item" | "workspace",
+): ProvidedFact[] {
   const latest = new Map<string, TerminalRecord>();
   for (const r of records) {
     const key = `${r.folder}\n${r.command}`;
@@ -52,6 +56,7 @@ function facts(records: readonly TerminalRecord[], label: string): ProvidedFact[
     label,
     value: told(r, i === 0),
     observed_at: r.ended_at,
+    activity,
   }));
 }
 
