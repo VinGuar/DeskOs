@@ -151,7 +151,7 @@
 
 ### 2026-12-30 overnight pass 11
 - Did: M5-T02 part 2b (`949c00d`): the work items view, the brief page, palette commands, and two client methods. Looked into two older CI failures and wrote them down as the next step.
-- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run: 2985 passed, 1 failed, the known 20 s timeout under load in `jobs.test.ts`, which passed alone (7). Playwright: 33 passed, run as two halves with a daemon each (one test listed the sidebar's items and needed the new one). CI: see the run of the push that carries `949c00d`.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run: 2985 passed, 1 failed, the known 20 s timeout under load in `jobs.test.ts`, which passed alone (7). Playwright: 33 passed, run as two halves with a daemon each (one test listed the sidebar's items and needed the new one). CI run 52721522510 on `6d50809` (carries `949c00d`): all six green, macOS included.
 - Left off at: the fish and EPIPE failures, then M5-T02 part 2c.
 - Decisions: DECISIONS.md "The brief in the app (M5-T02, part 2b)". No new dependencies.
 
