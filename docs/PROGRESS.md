@@ -1,13 +1,14 @@
-# Progress (last updated: 2026-12-30, M5-T02 part 3b-1 done, part 3b-2 next)
+# Progress (last updated: 2026-12-30, M5-T02 built, waiting for macOS CI; M5-T03 next)
 
 ## Status
-- Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, part 2b, the brief in the app, part 2c, restore with the matching mode, part 3a, the AI summary with its citation checker in core, and part 3b-1, summaries kept and served by the daemon, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, part 2b, the brief in the app, part 2c, restore with the matching mode, part 3a, the AI summary with its citation checker in core, and part 3b-1, summaries kept and served by the daemon, and part 3b-2, the summary on the brief page, done; T02 is ticked once macOS CI is green). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
-- Summaries of work items kept, checked again when the facts change, and served by the daemon (M5-T02 part 3b-1, F3 AC3): `packages/core/src/context/{summary-runs,snapshot-engine,brief}.test.ts`, `apps/daemon/src/work-routes.test.ts`, on a scripted model. No button in the app yet.
+- AI summaries on the brief page, asked for with a button, each sentence with its facts (M5-T02 part 3b-2, F3 AC3): `packages/ui-core/src/shell/work.test.tsx`, `apps/web/e2e/work.spec.ts`, on a scripted model. Not tried on a real model.
+- Summaries of work items kept, checked again when the facts change, and served by the daemon (M5-T02 part 3b-1, F3 AC3): `packages/core/src/context/{summary-runs,snapshot-engine,brief}.test.ts`, `apps/daemon/src/work-routes.test.ts`, on a scripted model.
 - An AI summary of a work item whose every sentence cites stored facts, in core only (M5-T02 part 3a, F3 AC3): `packages/core/src/context/summary.test.ts`, on a scripted model, with the injection corpus. Not used by the app yet, not tried on a real model.
 - Restore: a work item's brief opens the mode that belongs to it (M5-T02 part 2c, F3): `packages/ui-core/src/shell/work.test.tsx`, `apps/daemon/src/work-routes.test.ts`, `apps/web/e2e/work.spec.ts` on a fake desk. Not tried on a real desk.
 - Work items and "where I left off" in the app, AI off (M5-T02 part 2b, F3 AC2): `packages/ui-core/src/shell/work.test.tsx`, `apps/web/e2e/work.spec.ts` (a note written by hand shows up live). Screenshots in light and dark checked. Not tried with the owner's own work items.
@@ -96,7 +97,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M5-T02: parts 1 and 2 done. Next: part 3, the AI summary with its citation checker (HANDOFF.md "Next, in order").
+- M5-T02: all parts built; ticked once macOS CI is green. Next: M5-T03 (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -139,7 +140,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M5-T02 part 3 (the AI summary with its citation checker), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
+1. M5-T03 (triage ingestion, normalization, dedupe), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -151,6 +152,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 16
+- Did: M5-T02 part 3b-2 (`c56c122`): the brief page has a Summary part. Summarize has the model write it, Stop ends it, each sentence links to its facts, and the page says why when there is none.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run (`--maxWorkers=50%`): 3054 passed, none failed. Playwright: 36 passed, run as two halves. Screenshots in light and dark checked. No real model was called. CI run 52737687588 on `c56c122`: ubuntu (coverage floors too), Windows, e2e, gitleaks, audit green; macOS was still queued for a runner after about 8 minutes when the docs were pushed (capacity), so check that job in the docs push's run. The run on `dcbbca6` was cancelled by this push before macOS got a runner.
+- Left off at: M5-T03 part 1.
+- Decisions: DECISIONS.md "The summary on the brief page (M5-T02, part 3b-2)". No new dependencies.
 
 ### 2026-12-30 overnight pass 15
 - Did: M5-T02 part 3b-1 (`24221bd`): the daemon makes a summary of a work item when asked, keeps it in the snapshot note, and drops each sentence once its facts change. Part 3b was split; the button on the brief page is 3b-2.
