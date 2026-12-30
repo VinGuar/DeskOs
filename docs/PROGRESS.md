@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-30, fish and EPIPE fixes done, M5-T02 part 2c next)
+# Progress (last updated: 2026-12-30, M5-T02 part 2c done, part 3 next)
 
 ## Status
-- Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, and part 2b, the brief in the app, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, part 2b, the brief in the app, and part 2c, restore with the matching mode, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Restore: a work item's brief opens the mode that belongs to it (M5-T02 part 2c, F3): `packages/ui-core/src/shell/work.test.tsx`, `apps/daemon/src/work-routes.test.ts`, `apps/web/e2e/work.spec.ts` on a fake desk. Not tried on a real desk.
 - Work items and "where I left off" in the app, AI off (M5-T02 part 2b, F3 AC2): `packages/ui-core/src/shell/work.test.tsx`, `apps/web/e2e/work.spec.ts` (a note written by hand shows up live). Screenshots in light and dark checked. Not tried with the owner's own work items.
 - A work item's brief from facts alone, AI off (M5-T02 part 2a, F3 AC2): `packages/core/src/context/brief.test.ts`, and `apps/daemon/src/work-routes.test.ts` over a real daemon.
 - Snapshots of work items in core (M5-T02 part 1a): `packages/core/src/context/snapshot-engine.test.ts`, on a real vault with scripted providers. Run by the daemon (part 1b): `apps/daemon/src/snapshots.test.ts`.
@@ -93,7 +94,7 @@
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
 
 ## In progress
-- M5-T02: parts 1 and 2a done. Next: part 2b, the brief in the UI (HANDOFF.md "Next, in order").
+- M5-T02: parts 1 and 2 done. Next: part 3, the AI summary with its citation checker (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -136,7 +137,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M5-T02 part 2b (the brief in the UI), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
+1. M5-T02 part 3 (the AI summary with its citation checker), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -148,6 +149,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 13
+- Did: M5-T02 part 2c (`3923d96`): a work item's note names its mode, chosen on the brief page; Restore opens it, there and from the palette.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run: 2990 passed, 2 failed, the known 20 s timeouts under load in `jobs.test.ts` and `push.test.ts`, which passed alone (17). Daemon coverage floors met (branches 86.83%). Playwright: 34 passed, run as two halves. A light theme screenshot checked, dark not. CI run 52728787779 on `3923d96`: ubuntu (coverage floors too), Windows, e2e, gitleaks, audit green; macOS was still queued for a runner after 9 minutes when the docs were pushed (capacity), so check that job in the docs push's run.
+- Left off at: M5-T02 part 3.
+- Decisions: DECISIONS.md "Restore opens the matching mode (M5-T02, part 2c)". No new dependencies.
 
 ### 2026-12-30 overnight pass 12
 - Did: the fish lines keep the last command before the terminal closes, and leave a typed `exit` out (`42d2be6`, `18398d6`). The testkit's `spawnCapture` no longer ends in an unhandled EPIPE.
