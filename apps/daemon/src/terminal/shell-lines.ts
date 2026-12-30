@@ -111,11 +111,13 @@ const fishQuoted = (text: string) => `'${text.replace(/[\\']/g, String.raw`\$&`)
  * handler only under full job control, and only when the job starts with a
  * program, not with a builtin such as `printf`. So `sh` starts it. The text
  * goes over in the environment, because arguments can be read by other users.
+ * Only fish has the event for `exit` too: left out, as in the other shells.
  */
 function fish(recording: Recording): string {
   return String.raw`
 function _deskos_ran --on-event fish_postexec
   set -l code $status
+  string match -qr '^\s*exit(\s+\d+)?\s*$' -- $argv[1]; and return
   set -l mode full
   status is-interactive-job-control; and set mode interactive
   status is-no-job-control; and set mode none

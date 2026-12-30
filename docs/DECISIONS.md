@@ -1034,6 +1034,7 @@
 - Fix in the printed lines: `status job-control full` around the job, then back to the mode it was. That is not enough by itself: fish (3.7 and 4.0, `setup_group` in its source) gives a job a group of its own only when its first process is a program, and `printf` is a builtin. So `sh` starts the job and does the `printf`.
 - The text goes to `sh` in an exported variable that is local to the function. Not as an argument: other users can read those. Linux refuses a variable over 128 KB, so a longer command is not kept.
 - `setsid` was not used: macOS has none.
+- fish has the event for a typed `exit` too, and with the fix that was kept (CI run 52724658691). The lines leave a plain `exit` out, because bash and zsh never see it. `make; exit` is kept.
 - bash and zsh start theirs from a subshell, which has its own group. The test types into a real terminal, on Linux, for all three, with a stand-in recorder that is still waiting when the terminal closes. Not covered: `pwsh` on macOS and Linux, which starts the recorder in its own group and may lose the last command too. Windows has no hangup.
 - Lines printed before this keep the old behavior until they are printed again.
 - `spawnCapture` in the testkit takes a child that ends without reading its input (EPIPE). Every other place that writes to a child already did.
