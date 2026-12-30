@@ -294,6 +294,12 @@ export {
   tidyLink,
 } from "./context/references.ts";
 export {
+  DEFAULT_SNAPSHOT_DELAY_MS,
+  DEFAULT_SNAPSHOT_REFRESH_MS,
+  SnapshotEngine,
+  type SnapshotEngineOptions,
+} from "./context/snapshot-engine.ts";
+export {
   type CreateJobInput,
   JOB_LIMITS,
   JOB_STATES,

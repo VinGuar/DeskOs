@@ -73,6 +73,18 @@ describe("NotesContextSource", () => {
     expect(await source.search(q("what is it?"), signal)).toEqual([]);
   });
 
+  it("leaves out snapshots, which only repeat what other sources say", async () => {
+    const { vault, index, writeNote } = await setup();
+    await vault.create({
+      type: "context-snapshot",
+      title: "Billing migration",
+      fields: { work_item: "wi-1", captured_at: "2026-01-01", facts: [] },
+    });
+    await writeNote("billing.md", "# Billing\n\nMoves in March.\n");
+    const items = await new NotesContextSource({ vault, index }).search(q("billing"), signal);
+    expect(items.map((i) => i.id)).toEqual(["billing.md"]);
+  });
+
   it("caps a long body and skips a note removed since indexing", async () => {
     const { root, vault, index, writeNote } = await setup();
     await writeNote("long.md", `# Long\n\nfalcon ${"word ".repeat(3000)}`);

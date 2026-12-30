@@ -5,6 +5,7 @@ import type { ChatContextSource, ContextItem, ContextQuery, ContextTarget } from
 import { termOverlap } from "./context.ts";
 
 const WORK_ITEM = "work-item";
+const SNAPSHOT = "context-snapshot";
 const OPEN_STATES = new Set(["open", "in_progress", "blocked"]);
 /** Background items: at most this many open work items and recent jobs. */
 const RECENT_WORK_ITEMS = 30;
@@ -45,7 +46,10 @@ async function bodyOf(vault: Vault, notePath: string): Promise<string | null> {
   }
 }
 
-/** Notes in the vault that are not work items, found by the question's words. */
+/**
+ * Notes in the vault that are not work items, found by the question's words.
+ * Snapshots are left out: they only repeat what other sources say, later.
+ */
 export class NotesContextSource implements ChatContextSource {
   readonly label = "Notes";
   readonly kinds = ["note"] as const;
@@ -60,8 +64,9 @@ export class NotesContextSource implements ChatContextSource {
   async search(q: ContextQuery, signal: AbortSignal): Promise<ContextItem[]> {
     if (q.terms.length === 0) return [];
     const hits = this.#index
-      .search(q.terms.join(" "), { limit: q.limit * 3 })
-      .filter((h) => h.note.status !== "invalid" && h.note.type !== WORK_ITEM)
+      .search(q.terms.join(" "))
+      .filter((h) => h.note.status !== "invalid")
+      .filter((h) => h.note.type !== WORK_ITEM && h.note.type !== SNAPSHOT)
       .slice(0, q.limit);
     const best = hits[0]?.score ?? 0;
     const out: ContextItem[] = [];
