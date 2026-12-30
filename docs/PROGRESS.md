@@ -1,4 +1,4 @@
-# Progress (last updated: 2026-12-30, M5-T02 part 2b done)
+# Progress (last updated: 2026-12-30, fish and EPIPE fixes done, M5-T02 part 2c next)
 
 ## Status
 - Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, and part 2b, the brief in the app, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
@@ -148,6 +148,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 12
+- Did: the fish lines keep the last command before the terminal closes, and leave a typed `exit` out (`42d2be6`, `18398d6`). The testkit's `spawnCapture` no longer ends in an unhandled EPIPE.
+- Verified by: lint, typecheck, boundary, em dash, secret scan on Windows. Full vitest run in two halves: 2987 passed, none failed. The EPIPE test showed the unhandled error without the fix. Playwright not run here (no UI or route change). fish, zsh, and bash in a real terminal: CI's ubuntu only. CI run 52725547507 on `18398d6`: ubuntu (coverage floors too), Windows, e2e, gitleaks, audit green; macOS was still queued for a runner when the docs were pushed (capacity), so check that job in the docs push's run.
+- Left off at: M5-T02 part 2c.
+- Decisions: DECISIONS.md "A closing terminal no longer stops the recorder in fish (M5-T01, part 3b-2)". No new dependencies.
 
 ### 2026-12-30 overnight pass 11
 - Did: M5-T02 part 2b (`949c00d`): the work items view, the brief page, palette commands, and two client methods. Looked into two older CI failures and wrote them down as the next step.
