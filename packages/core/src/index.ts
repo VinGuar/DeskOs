@@ -309,6 +309,23 @@ export {
   type SnapshotEngineOptions,
 } from "./context/snapshot-engine.ts";
 export {
+  BriefSummarizer,
+  type BriefSummarizerOptions,
+  type BriefSummary,
+  briefSummarySchema,
+  checkClaims,
+  factId,
+  MAX_SUMMARY_CLAIMS,
+  SUMMARY_PROMPT_VERSION,
+  SUMMARY_SYSTEM_PROMPT,
+  type SummaryClaim,
+  type SummaryResult,
+  type SummarySource,
+  standingSummary,
+  summaryClaimSchema,
+  summarySources,
+} from "./context/summary.ts";
+export {
   type CreateJobInput,
   JOB_LIMITS,
   JOB_STATES,
