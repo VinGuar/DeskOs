@@ -60,13 +60,15 @@ function setup(shell: Shell) {
   // A shell that just ended can hold its folder for a moment on Windows.
   cleanups.push(t.cleanup);
   const dir = realpathSync(t.dir);
-  // Everything a shell could trip over in a path.
-  const odd = path.join(dir, windows ? "it's $HOME é" : "it's $HOME é \\ \"");
+  // What a shell could trip over in a path. No backslash: node loads no module from there.
+  const odd = path.join(dir, windows ? "it's $HOME é" : "it's $HOME é \"");
   mkdirSync(path.join(dir, "work", "sub"), { recursive: true });
   mkdirSync(odd);
   const stub = path.join(odd, "stub.mjs");
   copyFileSync(STUB, stub);
   const program = programs[shell] ?? "";
+
+  let printed = "";
 
   /** Types the lines, with `before` in the profile ahead of ours, and gives what was printed. */
   async function type(lines: string[], opts: { before?: string; main?: string } = {}) {
@@ -95,7 +97,8 @@ function setup(shell: Shell) {
         HISTFILE: "",
       },
     });
-    return ran.stdout + ran.stderr;
+    printed = ran.stdout + ran.stderr;
+    return printed;
   }
 
   const calls = (): Call[] =>
@@ -105,7 +108,9 @@ function setup(shell: Shell) {
 
   /** What was recorded, in the order of its text: the recorders run beside each other. */
   async function recorded(count: number) {
-    await expect.poll(() => calls().length, { timeout: 15_000 }).toBeGreaterThanOrEqual(count);
+    await expect
+      .poll(() => calls().length, { timeout: 15_000, message: printed })
+      .toBeGreaterThanOrEqual(count);
     // Time for one too many to show up.
     await new Promise((r) => setTimeout(r, 500));
     return calls()
@@ -226,6 +231,14 @@ describe("the lines", () => {
     const lines = shellLines("powershell", { node: "C:\\é\\node.exe", main: "C:\\it’s\\m.ts" });
     expect(/^[\n\x20-\x7e]*$/.test(lines)).toBe(true);
     expect(lines).toContain("('C:\\'+[char]233+'\\node.exe')");
+  });
+
+  it("quote what each shell would read in a path", () => {
+    const odd = { node: "/a b/n", main: "/it's \\ $x/m.ts" };
+    expect(shellLines("bash", odd)).toContain(String.raw` '/it'\''s \ $x/m.ts' record`);
+    expect(shellLines("zsh", odd)).toContain(String.raw` '/it'\''s \ $x/m.ts' record`);
+    expect(shellLines("fish", odd)).toContain(String.raw` '/it\'s \\ $x/m.ts' record`);
+    expect(shellLines("powershell", odd)).toContain(String.raw` "/it''s \ $x/m.ts" record')`);
   });
 
   it.each(["bash", "zsh", "fish", "powershell"] as const)(
