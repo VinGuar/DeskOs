@@ -652,6 +652,14 @@ export {
 } from "./terminal/history.ts";
 export { dueDate, findDue } from "./triage/deadline.ts";
 export {
+  FEEDBACK_WEIGHTS,
+  type FeedbackCode,
+  MAX_LEARNED_MARKS,
+  markTriage,
+  type TriageMark,
+  triageMarkSchema,
+} from "./triage/feedback.ts";
+export {
   type TriageEvidence,
   type TriageHost,
   type TriageItem,
@@ -666,13 +674,12 @@ export {
   triageChatMessage,
   triageSender,
 } from "./triage/notes.ts";
+export { TRIAGE_PRIORITIES, type TriagePriority } from "./triage/priority.ts";
 export { findQuestion } from "./triage/question.ts";
 export {
   type RankedTriageItem,
   rankTriage,
-  TRIAGE_PRIORITIES,
   TRIAGE_WEIGHTS,
-  type TriagePriority,
   type TriageReason,
   type TriageReasonCode,
 } from "./triage/rank.ts";

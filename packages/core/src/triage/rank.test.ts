@@ -3,7 +3,8 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { TRIAGE_SIGNALS, type TriageSignal } from "../connectors/connector.ts";
 import type { TriageItem } from "./item.ts";
-import { type RankedTriageItem, rankTriage, TRIAGE_PRIORITIES, TRIAGE_WEIGHTS } from "./rank.ts";
+import { TRIAGE_PRIORITIES } from "./priority.ts";
+import { type RankedTriageItem, rankTriage, TRIAGE_WEIGHTS } from "./rank.ts";
 
 /** Seven in the morning in New York. */
 const now = new Date("2026-12-29T12:00:00Z");

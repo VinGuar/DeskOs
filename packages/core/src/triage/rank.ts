@@ -1,23 +1,19 @@
 import type { TriageSignal } from "../connectors/connector.ts";
 import { wallClock } from "../scheduler/triggers.ts";
+import {
+  FEEDBACK_WEIGHTS,
+  type FeedbackCode,
+  markedPriority,
+  TriageFeedback,
+  type TriageMark,
+} from "./feedback.ts";
 import type { TriageItem } from "./item.ts";
+import { comparePriority, type TriagePriority } from "./priority.ts";
 
 /**
- * What an item is to the owner, the most pressing first. `can_wait` asks
- * something that is not pressing or not clearly for the owner, `fyi` nothing.
- */
-export const TRIAGE_PRIORITIES = [
-  "blocking_someone",
-  "needs_reply",
-  "can_wait",
-  "fyi",
-  "noise",
-] as const;
-export type TriagePriority = (typeof TRIAGE_PRIORITIES)[number];
-
-/**
- * All that ranking adds points for. Within a priority the points decide, never
- * across: no number of points makes noise pressing.
+ * All that ranking adds points for by itself; the owner's marks have
+ * `FEEDBACK_WEIGHTS`. Within a priority the points decide, never across: no
+ * number of points makes noise pressing.
  */
 export const TRIAGE_WEIGHTS = {
   // What the connectors say.
@@ -46,20 +42,24 @@ export const TRIAGE_WEIGHTS = {
   elsewhere: 5,
   nothing_asked: 0,
 } as const satisfies Record<TriageSignal, number> & Record<string, number>;
-export type TriageReasonCode = keyof typeof TRIAGE_WEIGHTS;
+export type TriageReasonCode = keyof typeof TRIAGE_WEIGHTS | FeedbackCode;
 
 export interface TriageReason {
   readonly code: TriageReasonCode;
   readonly points: number;
   /** The item of `also` it is about. Without it, it is about the item itself. */
   readonly item?: string;
+  /** With `marked_signal`: which one. */
+  readonly signal?: TriageSignal;
 }
 
 export interface RankedTriageItem extends TriageItem {
   readonly priority: TriagePriority;
+  /** Where the rules have it, when the owner put it where it stands. */
+  readonly by_rules?: TriagePriority;
   /** The sum of the points in `reasons`. Compares within one priority only. */
   readonly score: number;
-  /** Why it stands where it does, at least one, the weightiest first. */
+  /** Why it stands where it does, at least one: the owner's own mark, then the weightiest. */
   readonly reasons: readonly TriageReason[];
 }
 
@@ -96,6 +96,7 @@ const NOT_A_MAILING: readonly TriageSignal[] = [
 
 interface Rank {
   readonly priority: TriagePriority;
+  readonly by_rules?: TriagePriority;
   readonly score: number;
   readonly reasons: readonly TriageReason[];
 }
@@ -105,6 +106,9 @@ interface When {
   /** The owner's day, as midnight UTC of its date. */
   readonly today: number;
 }
+
+/** What the owner's marks say about an item by itself. */
+type Learned = (item: TriageItem) => readonly TriageReason[];
 
 /**
  * Each item with its priority and the reasons for it, the most pressing first
@@ -116,25 +120,51 @@ interface When {
  * direct conversation, with a question, does it make one pressing. What is joined under an item
  * lifts it to where that would stand by itself and a few points further, so a
  * link to an item gains its sender next to nothing.
+ * `marks` are the owner's "wrong priority": one decides where its own item
+ * stands, all of them together move others a few points (`TriageFeedback`).
  * `zone` is the owner's time zone (an IANA name): a whole day ends with theirs.
- * Design: DECISIONS.md "Ranking (M5-T04, part 1)".
+ * Design: DECISIONS.md "Ranking (M5-T04, part 1)" and "Feedback on the ranking
+ * (M5-T04, part 2a)".
  */
 export function rankTriage(
   items: Iterable<TriageItem>,
-  { now, zone }: { readonly now: Date; readonly zone: string },
+  {
+    now,
+    zone,
+    marks = [],
+  }: { readonly now: Date; readonly zone: string; readonly marks?: Iterable<TriageMark> },
 ): RankedTriageItem[] {
   const today = Math.floor(wallClock(now.getTime(), zone) / DAY_MS) * DAY_MS;
   const when = { now: now.getTime(), today };
-  return [...items].map((item) => ({ ...item, ...rankMatter(item, when) })).sort(byRank);
+  const feedback = new TriageFeedback(marks);
+  return [...items].map((item) => ({ ...item, ...rankMarked(item, when, feedback) })).sort(byRank);
+}
+
+function rankMarked(item: TriageItem, when: When, feedback: TriageFeedback): Rank {
+  const rank = rankMatter(item, when, (i) => feedback.reasonsFor(i));
+  const mark = feedback.markOn(item.thread);
+  const priority = mark && markedPriority(mark, item, rank.priority);
+  if (priority === undefined) return rank;
+  // Its own mark must not count twice.
+  const { score, reasons } = rankMatter(item, when, (i) => feedback.reasonsFor(i, mark));
+  return {
+    priority,
+    by_rules: rank.priority,
+    score,
+    reasons: [{ code: "marked", points: FEEDBACK_WEIGHTS.marked }, ...reasons],
+  };
 }
 
 /** The item with what is joined under it. */
-function rankMatter(item: TriageItem, when: When): Rank {
-  let best: Rank = rankOne(item, when);
-  const others = (item.also ?? []).map((i) => ({ id: i.id, ...rankOne(i, when) }));
+function rankMatter(item: TriageItem, when: When, learned: Learned): Rank {
+  let best: Rank = rankOne(item, when, learned);
+  const others = (item.also ?? []).map((i) => ({ id: i.id, ...rankOne(i, when, learned) }));
   for (const { id, priority, score, reasons } of others) {
     // On a tie the item's own reasons stay.
-    if (order(priority, best.priority) < 0 || (priority === best.priority && score > best.score)) {
+    if (
+      comparePriority(priority, best.priority) < 0 ||
+      (priority === best.priority && score > best.score)
+    ) {
       best = { priority, score, reasons: reasons.map((r) => ({ ...r, item: id })) };
     }
   }
@@ -149,7 +179,7 @@ function rankMatter(item: TriageItem, when: When): Rank {
   };
 }
 
-function rankOne(item: TriageItem, { now, today }: When): Rank {
+function rankOne(item: TriageItem, { now, today }: When, learned: Learned): Rank {
   const has = (signals: readonly TriageSignal[]) => signals.some((s) => item.signals.includes(s));
   const due = dueness(item.deadline, { now, today });
   const age =
@@ -174,13 +204,16 @@ function rankOne(item: TriageItem, { now, today }: When): Rank {
   if (priority === "fyi") {
     reasons.push({ code: "nothing_asked", points: TRIAGE_WEIGHTS.nothing_asked });
   }
+  reasons.push(...learned(item));
   return {
     priority,
     score: reasons.reduce((sum, r) => sum + r.points, 0),
     // Whatever order a connector names its signals in.
-    reasons: reasons.sort((a, b) => b.points - a.points || (a.code < b.code ? -1 : 1)),
+    reasons: reasons.sort((a, b) => b.points - a.points || (keyOf(a) < keyOf(b) ? -1 : 1)),
   };
 }
+
+const keyOf = (r: TriageReason): string => `${r.code} ${r.signal ?? ""}`;
 
 type Due = "overdue" | "due_today" | "due_soon" | "due_later";
 
@@ -211,14 +244,11 @@ function dueness(deadline: string | undefined, { now, today }: When): Due | unde
   return days <= SOON_DAYS ? "due_soon" : "due_later";
 }
 
-const order = (a: TriagePriority, b: TriagePriority): number =>
-  TRIAGE_PRIORITIES.indexOf(a) - TRIAGE_PRIORITIES.indexOf(b);
-
 /** Ties: the newest first, then by `thread`, which stays while a conversation goes on. */
 function byRank(a: RankedTriageItem, b: RankedTriageItem): number {
   const time = (i: TriageItem) => (i.at === undefined ? 0 : Date.parse(i.at));
   return (
-    order(a.priority, b.priority) ||
+    comparePriority(a.priority, b.priority) ||
     b.score - a.score ||
     time(b) - time(a) ||
     (a.thread < b.thread ? -1 : a.thread > b.thread ? 1 : 0)
