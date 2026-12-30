@@ -949,6 +949,7 @@
 ## 2026-12-23: Worktrees of one repository, one at a time
 - CI run 51359929065 (ubuntu, on a docs commit) failed in `jobs.test.ts`: one of three jobs started together ended as failed. Cause, reproduced with plain git (1 of 195 rounds of three): `git worktree add` fails with "failed to read .git/worktrees/<name>/commondir" when another one is half made. A bug the owner could have hit, not a flaky test.
 - `WorktreeSandboxProvider` now adds, lists, removes, and prunes worktrees one at a time per repository, over all workspaces. Agents still run in parallel; on a very large repository the checkouts wait for each other. Alternative: retry on that message; rejected, git's words can change.
+- 2026-12-30: the same test failed on ubuntu twice more (runs 52633391498 and 52696979235) for another reason, in the test tool: the three fake agents wrote their record through one shared temp file, and the one whose file was already renamed away ended with code 70. Reproduced on Windows (6 of 150). Each process now has its own temp file and waits when Windows refuses the rename. The first of those two runs named no reason, so that it was the same is likely, not certain.
 
 ## 2026-12-23: Review of the overnight loop's work (3bc4d92 to 0daa48f)
 - A full review of about 100 unreviewed commits, split by area: connectors, sign-in, the sync engine, routes and UI, approvals and sending, CI and tests. Real API shapes were checked against current official docs. Only verified faults were fixed, each with a test that failed first where one could be written.

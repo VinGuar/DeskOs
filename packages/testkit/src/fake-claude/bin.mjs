@@ -60,8 +60,20 @@ async function main() {
       systemPromptFile: systemFile ? readFileSync(systemFile, "utf8") : null,
     };
     // Tests kill this process at any moment: the record is there in full or not at all.
-    writeFileSync(`${recordPath}.tmp`, JSON.stringify(record, null, 2));
-    renameSync(`${recordPath}.tmp`, recordPath);
+    // Agents that run at once share the path, so each has a temp file of its own.
+    const temp = `${recordPath}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(record, null, 2));
+    for (let tries = 0; ; tries++) {
+      try {
+        renameSync(temp, recordPath);
+        break;
+      } catch (err) {
+        // Windows refuses while another one replaces or reads the same file.
+        const code = err && typeof err === "object" && "code" in err ? err.code : "";
+        if (tries >= 50 || !["EPERM", "EACCES", "EBUSY"].includes(String(code))) throw err;
+        await sleep(20);
+      }
+    }
   }
 
   for (const step of scenario.steps) {

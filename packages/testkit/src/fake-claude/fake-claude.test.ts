@@ -63,6 +63,19 @@ describe("fake claude binary", () => {
     expect(rec?.envKeys).toContain("FAKE_CLAUDE_SCENARIO");
   });
 
+  it("agents that run at once share one record without tripping over each other", async () => {
+    const h = prepareFakeClaude({ steps: [] }, tmp.dir);
+    for (let round = 0; round < 5; round++) {
+      const runs = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          spawnCapture(h.command, h.args, { env: h.env, cwd: tmp.dir, timeoutMs: 10_000 }),
+        ),
+      );
+      expect(runs.map((r) => [r.code, r.stderr])).toEqual(runs.map(() => [0, ""]));
+    }
+    expect(h.readRecord()).not.toBeNull();
+  });
+
   it("readRecord is null before the fake runs", () => {
     const h = prepareFakeClaude(fakeClaudeScenarios.success(), tmp.dir);
     expect(h.readRecord()).toBeNull();
