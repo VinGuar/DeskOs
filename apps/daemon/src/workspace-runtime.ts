@@ -27,6 +27,7 @@ import {
   ConversationStore,
   CorruptSecretsError,
   chatContextSourcePoint,
+  connectedItems,
   DEFAULT_CHAT_MODEL,
   type EventBus,
   JobManager,
@@ -487,6 +488,7 @@ export class WorkspaceRuntime {
     const packs = new PackHost({
       workspaceId,
       folder: config.path,
+      items: connectedItems(synced, connectors),
       catalog: opts.catalog,
       audit,
       bus: opts.bus,

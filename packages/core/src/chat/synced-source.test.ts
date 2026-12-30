@@ -302,7 +302,7 @@ describe("ConnectorHost.describe", () => {
   it("names only connectors that describe and may read", async () => {
     const s = await setup();
     await s.host.add(new FakeConnector({ id: "plain", kind: "docs" }));
-    expect(s.host.describing()).toEqual([{ id: "team-chat", provider: "Chatter" }]);
+    expect(s.host.describing()).toEqual([{ id: "team-chat", kind: "chat", provider: "Chatter" }]);
     await s.host.configure("team-chat", { enabled: false });
     expect(s.host.describing()).toEqual([]);
   });

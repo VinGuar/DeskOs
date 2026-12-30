@@ -174,6 +174,7 @@ export {
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
 export { checkActText, HIDDEN_CHARACTERS, refuseRequest } from "./connectors/act-text.ts";
 export type { ChatMessageData } from "./connectors/chat-message.ts";
+export { type ConnectedItems, connectedItems } from "./connectors/connected-items.ts";
 export {
   type ActRequest,
   type ActResult,

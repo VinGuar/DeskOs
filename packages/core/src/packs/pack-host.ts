@@ -13,6 +13,8 @@ import {
 import type { AuditActor, AuditEntry, AuditInput, AuditLog } from "../audit/audit-log.ts";
 import type { Capability } from "../capabilities.ts";
 import { type Clock, systemClock } from "../clock.ts";
+import type { ConnectedItems } from "../connectors/connected-items.ts";
+import type { SyncedItemsListener } from "../connectors/synced-items.ts";
 import {
   type BusEvent,
   type BusHandler,
@@ -117,6 +119,8 @@ export interface FeatureContext {
    * sandbox, or an approval. Null: the host was given none.
    */
   readonly folder: string | null;
+  /** What the workspace's connectors brought in, to look at. Null: the host was given none. */
+  readonly items: ConnectedItems | null;
   /** `{ type: "feature", id: "<pack>/<feature>" }`. */
   readonly actor: AuditActor;
   /** Aborts when the feature unloads. */
@@ -145,6 +149,8 @@ export interface PackHostOptions {
   workspaceId: string;
   /** The workspace folder, absolute. */
   folder?: string;
+  /** Must belong to the same workspace. */
+  items?: ConnectedItems;
   catalog: PackCatalog;
   /** Must belong to the same workspace. */
   audit: AuditLog;
@@ -214,6 +220,7 @@ interface EnabledPack {
 export class PackHost {
   readonly workspaceId: string;
   readonly #folder: string | null;
+  readonly #items: ConnectedItems | null;
   readonly #catalog: PackCatalog;
   readonly #audit: AuditLog;
   readonly #bus: WorkspaceBus | null;
@@ -237,6 +244,7 @@ export class PackHost {
     for (const [name, part] of [
       ["scheduler", opts.scheduler],
       ["approval gate", opts.approvals],
+      ["connected items", opts.items],
     ] as const) {
       if (part && part.workspaceId !== opts.workspaceId) {
         throw new Error(`${name} belongs to another workspace`);
@@ -244,6 +252,7 @@ export class PackHost {
     }
     this.workspaceId = opts.workspaceId;
     this.#folder = opts.folder ?? null;
+    this.#items = opts.items ?? null;
     this.#catalog = opts.catalog;
     this.#audit = opts.audit;
     this.#bus = opts.bus ? opts.bus.forWorkspace(opts.workspaceId) : null;
@@ -497,6 +506,7 @@ export class PackHost {
       packId,
       featureId,
       folder: this.#folder,
+      items: this.#items ? packItems(this.#items, unit) : null,
       actor,
       signal: unit.controller.signal,
       bus: this.#bus ? packBus(this.#bus, packId, unit) : null,
@@ -560,6 +570,31 @@ export class PackHost {
   #requireOpen(): void {
     if (this.#closed) throw new Error("pack host is closed");
   }
+}
+
+/** Nothing is read, and nobody is told of a change, after the feature unloaded. */
+function packItems(items: ConnectedItems, unit: FeatureUnit): ConnectedItems {
+  return Object.freeze({
+    workspaceId: items.workspaceId,
+    connectors(kind: string) {
+      unit.guard();
+      return items.connectors(kind);
+    },
+    async list(connectorId: string) {
+      unit.guard();
+      return items.list(connectorId);
+    },
+    async get(connectorId: string, sourceId: string) {
+      unit.guard();
+      return items.get(connectorId, sourceId);
+    },
+    subscribe(listener: SyncedItemsListener) {
+      unit.guard();
+      const stop = items.subscribe(listener);
+      unit.track(stop);
+      return stop;
+    },
+  });
 }
 
 function packBus(bus: WorkspaceBus, packId: string, unit: FeatureUnit): PackBus {

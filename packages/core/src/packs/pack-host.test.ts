@@ -5,7 +5,9 @@ import { z } from "zod";
 import { ApprovalDeniedError, ApprovalGate, NotPendingError } from "../approvals/approval-gate.ts";
 import { AuditLog } from "../audit/audit-log.ts";
 import type { Capability } from "../capabilities.ts";
+import { connectedItems } from "../connectors/connected-items.ts";
 import { ConnectorHost } from "../connectors/connector-host.ts";
+import { SyncedItemStore } from "../connectors/synced-items.ts";
 import { type BusEvent, defineTopic, EventBus } from "../events/bus.ts";
 import { Scheduler } from "../scheduler/scheduler.ts";
 import { defineNoteSchema, NoteSchemaRegistry } from "../vault/schema.ts";
@@ -836,10 +838,60 @@ describe("PackHost isolation", () => {
           approvals: one.approvals,
         }),
     ).toThrow(/approval gate/);
+    const items = connectedItems(
+      new SyncedItemStore({ internalDir: t.dir, workspaceId: "ws-1", clock }),
+      { describing: () => [] },
+    );
+    expect(() => new PackHost({ workspaceId: "ws-2", catalog, audit: otherAudit, items })).toThrow(
+      /connected items/,
+    );
     expect(() => new PackHost({ workspaceId: "", catalog, audit: otherAudit })).toThrow();
     expect(
       () => new PackHost({ workspaceId: "ws-2", catalog, audit: otherAudit, registerTimeoutMs: 0 }),
     ).toThrow(/registerTimeoutMs/);
+  });
+
+  it("lets a feature look at connected items until it unloads", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const clock = new FakeClock();
+    const audit = new AuditLog({ internalDir: t.dir, workspaceId: "ws-1", clock });
+    const store = new SyncedItemStore({ internalDir: t.dir, workspaceId: "ws-1", clock });
+    const seed = (n: number) =>
+      store.store("team", [{ source_id: `m${n}`, kind: "chat.message", data: { n } }]);
+    let ctx: FeatureContext | undefined;
+    const heard: unknown[] = [];
+    const host = new PackHost({
+      workspaceId: "ws-1",
+      audit,
+      items: connectedItems(store, { describing: () => [{ id: "team", kind: "chat" }] }),
+      catalog: new PackCatalog([
+        pack({ id: "garden" }, [
+          {
+            id: "a",
+            register(c) {
+              ctx = c;
+              c.items?.subscribe((_, ids) => heard.push(ids));
+            },
+          },
+        ]),
+      ]),
+    });
+    cleanups.push(() => host.close());
+    await host.enable("garden");
+    await seed(1);
+    const items = ctx?.items;
+    if (!items) throw new Error("no items");
+    expect(items.connectors("chat")).toEqual(["team"]);
+    expect(await items.list("team")).toMatchObject([{ source_id: "m1" }]);
+    expect(await items.get("team", "m1")).toMatchObject({ data: { n: 1 } });
+
+    await host.disable("garden");
+    await seed(2);
+    expect(heard).toEqual([["m1"]]);
+    expect(() => items.connectors("chat")).toThrow(/unloaded/);
+    await expect(items.list("team")).rejects.toThrow(/unloaded/);
+    await expect(items.get("team", "m1")).rejects.toThrow(/unloaded/);
   });
 
   it("a host with no bus, scheduler, gate, or notes gives features nulls and clear errors", async () => {

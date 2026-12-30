@@ -175,8 +175,13 @@ const SHARED = new Set(["main", "master", "develop", "development", "dev", "trun
 /**
  * Whether a branch is the work item's: the item names it, or it carries the
  * item's ticket key (`ABC-123`) or issue number (`12-fix-login`, `issue-12`).
+ * `repository` (`owner/name`) is where the branch is, when known: another
+ * repository's issue numbers then do not count.
  */
-function branchMatcher(subject: ContextSubject): (branch: string) => boolean {
+export function branchMatcher(
+  subject: ContextSubject,
+  repository?: string,
+): (branch: string) => boolean {
   const { source_ref: ref = "", links = [] } = subject.item;
   const text = [subject.title, ref, ...links, subject.body].join("\n");
   // Keys from what identifies the item. Its text may mention other tickets.
@@ -185,7 +190,9 @@ function branchMatcher(subject: ContextSubject): (branch: string) => boolean {
   );
   // The item's own issues, not every one its text mentions.
   const own = referencesOf({ ...subject, body: "" }).links;
-  const issues = own.flatMap((l) => /\/issues\/(\d{1,9})(?:[?#]|$)/.exec(l)?.[1] ?? []);
+  const issues = own
+    .filter((l) => !repository || l.toLowerCase().includes(`/${repository.toLowerCase()}/issues/`))
+    .flatMap((l) => /\/issues\/(\d{1,9})(?:[?#]|$)/.exec(l)?.[1] ?? []);
   const patterns = [
     ...keys.map((k) => new RegExp(`(?:^|[^a-z0-9])${k}(?![a-z0-9])`, "i")),
     ...issues.map((n) => new RegExp(`(?:^|/)(?:(?:issue|gh)[-_/]?)?${n}(?:[-_]|$)`, "i")),

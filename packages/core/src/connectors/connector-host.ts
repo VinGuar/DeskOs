@@ -230,10 +230,10 @@ export class ConnectorHost {
    * on in their config. A connector refused by its source still counts, since
    * what it brought in before is still here.
    */
-  describing(): { id: string; provider: string }[] {
+  describing(): { id: string; kind: string; provider: string }[] {
     return [...this.#entries.values()]
       .filter((e) => typeof e.connector.describe === "function" && readOn(e))
-      .map((e) => ({ id: e.connector.id, provider: e.connector.provider }));
+      .map(({ connector: { id, kind, provider } }) => ({ id, kind, provider }));
   }
 
   /**
