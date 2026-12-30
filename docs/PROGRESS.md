@@ -1,12 +1,13 @@
-# Progress (last updated: 2026-12-29, M4-T08 part 3)
+# Progress (last updated: 2026-12-30, M5-T01 part 1)
 
 ## Status
-- Current milestone: M4 (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
+- Current milestone: M5 (T01 under way: part 1, the context provider contract and core's providers, done). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
 - Owner-requested work outside TASKS.md (2026-12-22): Home is the assistant ("Make this a job", one-click Start, job chat while the agent works, Queue form removed), done and pushed in `3635ee6`. Then the UI redesign (sidebar, Home as the chat, safe markdown, readable job steps, job page with a status card and tabs), done in session 8; see DECISIONS.md "UI redesign".
 - CI: `.github/workflows/ci.yml` on `https://github.com/VinGuar/DeskOs` (public). Runs on push to main and on PRs.
 - Test summary: vitest 2509 tests pass and 38 are skipped locally on Windows (review session; the skips are opt-in desk tests and real-Mac and real-Linux tests off those OSes); Playwright e2e green locally (30, review session). Lint, typecheck, boundary, em dash, secret scan clean. Coverage floors (85%) enforced in CI on ubuntu. Mutation score 88.3% on the first three safety-critical modules (break at 85%); redaction alone 99.1%.
 
 ## What works (verified)
+- Context providers in core (M5-T01 part 1): `packages/core/src/context/*.test.ts`, on a fake connector. Not used by the daemon or shown yet.
 - Connecting and disconnecting GitHub, Slack, and calendar addresses in the Connectors view (M4-T07 part 3b-1): `packages/ui-core/src/shell/connectors.test.tsx`, `apps/web/e2e/connectors.spec.ts`, on a scripted GitHub. Not tried with a real token.
 - Connectors synced on a schedule by the daemon (M4-T07 part 2): `apps/daemon/src/sync-schedule.test.ts`, on the fake connector. No real service was synced yet, and nothing in the UI shows it.
 - Sync engine in core (M4-T07 part 1): `packages/core/src/connectors/connector-sync.test.ts`, on the fake connector.
@@ -126,7 +127,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M5-T01, then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
+1. M5-T01 part 2 (`pack-swe`'s providers), part 3 (terminal capture), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -138,6 +139,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 1
+- Did: M5-T01 part 1 (`76f513b`): the context provider contract with `gatherContext`, core's conversations and events, `SyncedContextSource.related`.
+- Verified by: lint, typecheck, boundary, em dash, secret scan, `pnpm test:coverage` (2755 passed, 80 skipped, floors met) on Windows. No UI or route touched, so no e2e run here. CI run 52686375546: ubuntu, Windows, e2e, gitleaks, audit green; macOS cancelled because no runner picked it up (capacity), so this code has not run on macOS yet: the next run covers it.
+- Left off at: M5-T01 part 2.
+- Decisions: DECISIONS.md "Context providers (M5-T01)". No new dependencies.
 
 ### 2026-12-30 short session (owner-started)
 - Did: decided M5 starts while M4-T08 waits on the owner (DECISIONS.md "Spec deviations"), pointed HANDOFF at M5-T01, restarted the overnight loop.
