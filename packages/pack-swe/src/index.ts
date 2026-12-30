@@ -11,7 +11,7 @@ import { TerminalContextProvider } from "./terminal-context.ts";
 import { WorktreeSandboxProvider } from "./worktree-provider.ts";
 
 export { GitError, type GitOptions } from "./git.ts";
-export { type GitContextOptions, GitContextProvider } from "./git-context.ts";
+export { checkedOutBranch, type GitContextOptions, GitContextProvider } from "./git-context.ts";
 export { PullRequestContextProvider } from "./pull-context.ts";
 export { TerminalContextProvider } from "./terminal-context.ts";
 export {

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { type Clock, systemClock, type TimerHandle } from "../clock.ts";
 import { redactSecrets } from "../redact/secrets.ts";
 import { lastLines, redactTerminal } from "../redact/terminal.ts";
-import { isInsideRoots } from "../sandbox/sandbox.ts";
+import { isInsideRoots, realOrResolved } from "../sandbox/sandbox.ts";
 import { CorruptRecordError, JsonStore } from "../storage/json-store.ts";
 import { cutText, oneLine, tidyText } from "../util/text.ts";
 import { randomShortId } from "../vault/naming.ts";
@@ -117,7 +117,13 @@ export class TerminalHistory implements TerminalView {
       id,
       workspace_id: this.workspaceId,
       command,
-      folder: clean(path.relative(this.#folder, path.resolve(input.cwd)).split(path.sep).join("/")),
+      // Both with links followed: a shell may name the folder another way than the config does.
+      folder: clean(
+        path
+          .relative(realOrResolved(this.#folder), realOrResolved(input.cwd))
+          .split(path.sep)
+          .join("/"),
+      ),
       checkout: input.checkout ? clean(input.checkout) || null : null,
       exit_code: input.exitCode ?? null,
       output: output === "" ? null : output,

@@ -1070,6 +1070,17 @@
 - The fact: "Unresolved comments of #12: 3 (kim on src/a.ts, ...), 1 on code that changed since". No words of a comment. Silence when there are none, since a refusal looks the same from here.
 - `MAX_PAGE_LINK` went from 900 to 600 characters so a cursor for 20 repositories with seven resources still fits the host's 4096. GitHub's links are under 300. A longer one in an old cursor only starts that sync over.
 
+## 2026-12-30: Recording commands (M5-T01, part 3b-1)
+- Part 3b was split: 3b-1 (this) is the recorder and the wrapper; 3b-2 is the lines for shell profiles.
+- `apps/daemon/src/terminal/terminal-main.ts`, a process of its own, no daemon and no token needed. `run -- <program> [arguments]` runs one command and keeps its text, exit code, and the end of its output. `record [--exit <code>]` keeps a command that already ran; the text comes on stdin, never as an argument. Started with `node <path>`, not through pnpm: `pnpm --filter` would change the folder, and the folder decides the workspace.
+- The innermost workspace holding the folder counts, and its setting alone: a command run in a workspace with this off never goes to one around it.
+- `run` starts the command at once and loads the recorder beside it, because loading the daemon's code takes 1 to 2 s (Node's compile cache did not help). So it learns only afterwards whether anything may be kept; until then the output is in memory only. For this, core has a second export, `@deskos/core/resolve-command`, which loads nothing else.
+- Whatever goes wrong with keeping, the command runs, its exit code is passed on (127 when it cannot be started, 128 and the signal's number when a signal ended it), and one line on stderr says why it was not kept.
+- The command sees a pipe, not a terminal, so many programs print no colors and full-screen ones do not work. The price of having no terminal emulation (part 3a).
+- `commandText` writes the arguments with a value quoted behind its name (`KEY='a b'`), because redaction finds a quoted value only there.
+- The branch is looked up when the command starts (`checkedOutBranch` in `pack-swe`), so a command that switches branches may count for either. Not noted when the repository holds more than the workspace folder.
+- `TerminalHistory` compares folders with links followed, or a workspace reached by a link (`/tmp` on macOS) got a folder like `../../x`.
+
 ## 2026-12-30: Terminal history (M5-T01, part 3a)
 - Part 3 was split: 3a (this) is the opt-in, the store, the redaction, and the facts; 3b is how commands get in. Until 3b nothing records anything, also with the setting on.
 - Off unless the workspace's config says `"terminal": { "capture": true }` (`keep_days` 1 to 30, default 7). With it off, the next start deletes what was kept and audits `terminal.forgotten` with the count.

@@ -169,6 +169,31 @@ export class GitContextProvider implements ContextProvider {
   }
 }
 
+/**
+ * The branch checked out where a command runs, for the terminal history. Null
+ * when there is none, git cannot say, or the repository holds more than
+ * `within` (the workspace folder).
+ */
+export async function checkedOutBranch(
+  cwd: string,
+  within: string,
+  opts: GitOptions = {},
+): Promise<string | null> {
+  const exec = gitRunner({ timeoutMs: 5000, ...opts });
+  const read = async (args: string[]) => {
+    const result = await exec([...READ_CONFIG, ...args], cwd, { env: READ_ONLY });
+    return result.code === 0 ? result.stdout.trim() : "";
+  };
+  try {
+    const top = await read(["rev-parse", "--show-toplevel"]);
+    if (top === "" || !isInsideRoots(top, [within])) return null;
+    return (await read(["symbolic-ref", "--short", "-q", "HEAD"])) || null;
+  } catch {
+    // No git on this machine.
+    return null;
+  }
+}
+
 /** Branches everybody works on: never one item's, whatever its text says. */
 const SHARED = new Set(["main", "master", "develop", "development", "dev", "trunk", "staging"]);
 

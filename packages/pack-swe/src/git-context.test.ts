@@ -13,7 +13,7 @@ import {
 import { makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseStatus } from "./git-context.ts";
-import { createSwePack, GitContextProvider } from "./index.ts";
+import { checkedOutBranch, createSwePack, GitContextProvider } from "./index.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -295,5 +295,30 @@ describe("parseStatus", () => {
       behind: 1,
       files: ["a file.txt", "to.txt", "both sides.txt", "new.txt"],
     });
+  });
+});
+
+describe("checkedOutBranch", () => {
+  it("names the branch, also in a folder below and before the first commit", async () => {
+    const s = await setup();
+    await git(["switch", "-q", "-c", "topic/one"], s.folder);
+    const below = path.join(s.folder, "a b");
+    mkdirSync(below);
+    expect(await checkedOutBranch(below, s.folder, { env })).toBe("topic/one");
+    const fresh = temp();
+    await git(["init", "-q", "-b", "start"], fresh);
+    expect(await checkedOutBranch(fresh, fresh, { env })).toBe("start");
+  });
+
+  it("is null without a branch, a repository of the workspace's own, or git", async () => {
+    const s = await setup();
+    const below = path.join(s.folder, "below");
+    mkdirSync(below);
+    expect(await checkedOutBranch(below, below, { env })).toBeNull();
+    expect(await checkedOutBranch(s.folder, s.folder, { git: "no-such-git-here" })).toBeNull();
+    await git(["checkout", "-q", "--detach"], s.folder);
+    expect(await checkedOutBranch(s.folder, s.folder, { env })).toBeNull();
+    const plain = temp();
+    expect(await checkedOutBranch(plain, plain, { env })).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { FakeClock, makeTempDir } from "@deskos/testkit";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,6 +36,21 @@ function setup(opts: Partial<TerminalHistoryOptions> = {}) {
 }
 
 describe("TerminalHistory", () => {
+  it("names the folder the same when the shell came by a link", async () => {
+    const s = setup();
+    const link = path.join(s.outside, "link");
+    try {
+      symlinkSync(s.folder, link, "junction");
+    } catch {
+      return; // Links not permitted for this user: nothing to test.
+    }
+    const cwd = path.join(link, "apps", "web");
+    expect((await s.history.add({ command: "ls", cwd }))?.folder).toBe("apps/web");
+    const configured = s.make({ folder: link });
+    const real = path.join(s.folder, "apps");
+    expect((await configured.add({ command: "ls", cwd: real }))?.folder).toBe("apps");
+  });
+
   it("keeps a command with where it ran and how it ended, the latest first", async () => {
     const s = setup();
     await s.history.add({ command: "ls", cwd: s.folder });

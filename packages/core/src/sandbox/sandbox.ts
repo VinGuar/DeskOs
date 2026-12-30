@@ -154,7 +154,8 @@ export function isInsideRoots(candidate: string, roots: readonly string[]): bool
   });
 }
 
-function realOrResolved(p: string): string {
+/** Links followed, when it exists. */
+export function realOrResolved(p: string): string {
   try {
     return realpathSync.native(path.resolve(p));
   } catch {
