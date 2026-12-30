@@ -20,6 +20,8 @@ export const workItemSchema = defineNoteSchema({
   owner: ref.optional(),
   due: noteTimestampSchema.optional(),
   priority: z.enum(PRIORITIES).optional(),
+  /** Id of the mode that opens the desk for it (F3 "restore"). */
+  mode: ref.optional(),
   tags: z.array(z.string()).optional(),
 });
 

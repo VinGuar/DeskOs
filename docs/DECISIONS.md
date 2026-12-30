@@ -1069,6 +1069,15 @@
 - Known gap: a job's own pull request is found by its branch only when the item's text names that branch; the link from job to pull request is not followed, as nothing sets a job's `work_item` yet.
 - For 2b-2, decided: ask GitHub's GraphQL API, only for this. Checked in the docs on 2026-12-30: the REST review comments carry nothing about being resolved; GraphQL has `PullRequest.reviewThreads` with `isResolved` and `isOutdated`; a user gets 5,000 points an hour and a call costs its connections' requests divided by 100, at least 1, so asking about the open pull requests each round is cheap. The earlier no to GraphQL (GitHub client) was about the whole sync and stands. Not confirmed: which permission a fine-grained token needs for `reviewThreads`, so a refusal must only mean "no such facts", never a failed sync.
 
+## 2026-12-30: Restore opens the matching mode (M5-T02, part 2c)
+- A work item's mode is a field of its own note: `mode: <mode id>` in the frontmatter, chosen on the brief page or typed by hand. Alternatives: a list of work items in the mode (config modes are read only, and one mode serves many items); a pack rule that picks a mode by what the item is about (nothing to go by yet, and a wrong guess rearranges the desk).
+- Which mode is "the matching one": the chosen one, else the workspace's only mode. Otherwise the button waits for a choice. A chosen mode that is gone is shown as gone and not swapped for another.
+- Restore opens the brief and the mode. On the brief page the brief is open already, so the button only opens the mode; in the palette `Restore: <title>` does both, for unfinished items with a matching mode. Finished work has no Restore.
+- Opening goes through the existing mode route, so it is audited, and only the owner's click starts it. Ask cannot set the field: a work item proposal takes a title, a due date, and a priority only.
+- `PUT work-items/mode` with `{ id, mode }` (null takes the choice back) is the only write among the work item routes. It is a local note, not a connector act, so it needs no approval; it is audited as `work_item.mode_set`. The mode must be one of the same workspace.
+- Known gaps: choosing a mode counts as a change of the note, so the item moves up in the list. There is no "restore context" hotkey yet (SPEC section 6 lists it), and a workspace has no default mode yet (F2).
+- No new dependencies.
+
 ## 2026-12-30: The brief in the app (M5-T02, part 2b)
 - A view of its own in the sidebar, after Home, named with the pack's word for `work_item` ("Work items", "Tickets" with pack-swe). Always there, also when empty: the empty view says how to get one. Alternative: a panel on Home; rejected, a brief needs the page.
 - Order of the parts: last thing done, in the way, next step, where it stands. SPEC F3 lists the state before what is in the way; the state is the longest part, so it goes last to keep the others on one screen.

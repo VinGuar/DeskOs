@@ -4,6 +4,8 @@ import {
   type BriefView,
   type DaemonClient,
   DaemonError,
+  type ModeEntryView,
+  type ModeView,
   type Vocabulary,
   type WorkItemView,
 } from "../api/client.ts";
@@ -11,6 +13,7 @@ import type { EventStream } from "../api/event-stream.ts";
 import { formatDay, formatRelative, formatTime } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import type { Tone } from "./job-state.ts";
+import { modeName } from "./modes.tsx";
 import { EmptyState, PageHeader, StatusDot } from "./ui.tsx";
 
 /**
@@ -48,10 +51,23 @@ const statusOf = (status: string): { label: string; tone: Tone } =>
 export const isFinished = (item: Pick<WorkItemView, "status">): boolean =>
   item.status === "done" || item.status === "cancelled";
 
+/**
+ * The mode "restore" opens for a work item: the one chosen for it, or the
+ * workspace's only one. Null: the owner has to choose, or the chosen one is gone.
+ */
+export function matchingMode(
+  item: Pick<WorkItemView, "mode">,
+  modes: readonly ModeEntryView[] | null,
+): ModeView | null {
+  if (item.mode !== undefined) return modes?.find((m) => m.mode.id === item.mode)?.mode ?? null;
+  return modes?.length === 1 ? (modes[0]?.mode ?? null) : null;
+}
+
 export function workErrorText(err: unknown): string {
   if (!(err instanceof DaemonError)) return "Request failed.";
   if (err.code === "network") return "The daemon did not answer. Is it running?";
   if (err.code === "unknown_work_item") return "This is no longer in the workspace.";
+  if (err.code === "unknown_mode") return "There is no such mode any more.";
   return `Request failed (${err.code}).`;
 }
 
@@ -67,6 +83,8 @@ export interface WorkState {
   /** Null: not known yet, or gone. */
   brief: BriefView | null;
   briefError: string | null;
+  /** The choice of a mode for the open one, while it is being saved. */
+  savingMode: { mode: string | null } | null;
 }
 
 const EMPTY: WorkState = {
@@ -76,6 +94,7 @@ const EMPTY: WorkState = {
   openId: null,
   brief: null,
   briefError: null,
+  savingMode: null,
 };
 
 export interface WorkController {
@@ -84,6 +103,8 @@ export interface WorkController {
   refresh: () => void;
   /** Opens one brief, or with null goes back to the list. */
   open: (id: string | null) => void;
+  /** Chooses the mode that belongs to the open one, or with null takes the choice back. */
+  chooseMode: (mode: string | null) => void;
 }
 
 /** Lives in the shell: the palette lists the items, and a look at a source leads back here. */
@@ -178,13 +199,37 @@ export function useWork(opts: {
   const open = useCallback(
     (id: string | null) => {
       shown.current = { ...shown.current, id };
-      patch({ openId: id, brief: null, briefError: null });
+      patch({ openId: id, brief: null, briefError: null, savingMode: null });
       loadBrief();
     },
     [patch, loadBrief],
   );
 
-  return { state, refresh, open };
+  const chooseMode = useCallback(
+    (mode: string | null) => {
+      const at = shown.current;
+      if (at.ws === null || at.id === null) return;
+      patch({ savingMode: { mode } });
+      client.setWorkItemMode(at.ws, at.id, mode).then(
+        () => {
+          if (shown.current !== at) return;
+          setState((s) => {
+            if (!s.brief) return { ...s, savingMode: null };
+            const { mode: _, ...item } = s.brief.work_item;
+            const work_item = mode === null ? item : { ...item, mode };
+            return { ...s, savingMode: null, briefError: null, brief: { ...s.brief, work_item } };
+          });
+          refresh();
+        },
+        (err: unknown) => {
+          if (shown.current === at) patch({ savingMode: null, briefError: explain(err) });
+        },
+      );
+    },
+    [client, patch, explain, refresh],
+  );
+
+  return { state, refresh, open, chooseMode };
 }
 
 export function WorkView(props: {
@@ -284,10 +329,23 @@ function Failure(props: { text: string }): ReactNode {
 
 export type BriefSource = NonNullable<BriefFactView["source"]>;
 
+/** What "restore" needs to know and can do (F3). */
+export interface RestoreControls {
+  /** Null: not known yet. */
+  modes: readonly ModeEntryView[] | null;
+  /** A choice being saved. */
+  saving: { mode: string | null } | null;
+  /** A mode is being opened. */
+  isOpening: boolean;
+  onChoose: (mode: string | null) => void;
+  onRestore: (mode: string) => void;
+}
+
 export function BriefPage(props: {
   brief: BriefView | null;
   error: string | null;
   labels: WorkLabels;
+  restore: RestoreControls;
   onBack: () => void;
   onOpenSource: (source: BriefSource) => void;
 }): ReactNode {
@@ -307,7 +365,12 @@ export function BriefPage(props: {
       <div className="dk-work">
         {error ? <Failure text={error} /> : null}
         {brief ? (
-          <BriefBody brief={brief} labels={props.labels} onOpenSource={onOpenSource} />
+          <BriefBody
+            brief={brief}
+            labels={props.labels}
+            restore={props.restore}
+            onOpenSource={onOpenSource}
+          />
         ) : error ? null : (
           <p className="dk-loading">Loading…</p>
         )}
@@ -319,6 +382,7 @@ export function BriefPage(props: {
 function BriefBody(props: {
   brief: BriefView;
   labels: WorkLabels;
+  restore: RestoreControls;
   onOpenSource: (source: BriefSource) => void;
 }): ReactNode {
   const { brief, onOpenSource } = props;
@@ -354,6 +418,7 @@ function BriefBody(props: {
           </button>
         }
       />
+      {isOpen ? <Restore item={item} {...props.restore} /> : null}
       {isGathered ? (
         <Part title="Last thing done">
           {last ? (
@@ -403,6 +468,47 @@ function BriefBody(props: {
         </Part>
       ) : null}
     </>
+  );
+}
+
+/** The mode of a work item, and the button that opens it. Left out where there is no mode at all. */
+function Restore(props: RestoreControls & { item: WorkItemView }): ReactNode {
+  const { item, modes, saving } = props;
+  if (modes === null || (modes.length === 0 && item.mode === undefined)) return null;
+  const chosen = saving ? (saving.mode ?? undefined) : item.mode;
+  const match = matchingMode(chosen === undefined ? {} : { mode: chosen }, modes);
+  const isGone = chosen !== undefined && match === null;
+  const only = modes.length === 1 ? modes[0] : undefined;
+  return (
+    <div className="dk-brief-restore">
+      <label className="dk-label" htmlFor="brief-mode">
+        Mode
+      </label>
+      <select
+        id="brief-mode"
+        className="dk-input dk-input-sm"
+        value={chosen ?? ""}
+        disabled={saving !== null}
+        onChange={(e) => props.onChoose(e.target.value === "" ? null : e.target.value)}
+      >
+        <option value="">{only ? `The only one: ${modeName(only.mode)}` : "None chosen"}</option>
+        {isGone ? <option value={chosen}>{`${chosen} (gone)`}</option> : null}
+        {modes.map(({ mode }) => (
+          <option key={mode.id} value={mode.id}>
+            {modeName(mode)}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className="dk-btn dk-btn-sm dk-btn-primary"
+        disabled={match === null || saving !== null || props.isOpening}
+        onClick={() => match && props.onRestore(match.id)}
+      >
+        <Icon name="layout" />
+        Restore
+      </button>
+    </div>
   );
 }
 

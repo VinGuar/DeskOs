@@ -1,7 +1,8 @@
 /** M5-T02 part 2a: work items and their briefs over a real daemon, with AI off (F3 AC2). */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type BusEvent, PackCatalog, workItemChangedTopic } from "@deskos/core";
+import { FakeOsAdapter } from "@deskos/os-fake";
 import { FakeChatModel, FakeKeychain, makeTempDir } from "@deskos/testkit";
 import { afterEach, expect, it } from "vitest";
 import { Daemon } from "./daemon.ts";
@@ -37,6 +38,7 @@ async function start(dir: string) {
     type,
     path: path.join(dir, id),
     context: { update_within_seconds: 20 },
+    modes: [{ id: `desk-${id}`, layout: [{ monitor: 1, open: [{ app: "Planner" }] }] }],
   });
   // AI is off in an employer workspace unless the config says otherwise.
   const workspaces = [workspace("a", "employer"), workspace("b", "personal")];
@@ -48,6 +50,7 @@ async function start(dir: string) {
     catalog: new PackCatalog([]),
     port: 0,
     chatModel: model,
+    os: new FakeOsAdapter(),
   });
   cleanups.push(() => daemon.stop(0));
   const events: BusEvent[] = [];
@@ -58,7 +61,15 @@ async function start(dir: string) {
     });
     return { status: res.status, json: (await res.json()) as Loose };
   };
-  return { get, events, model };
+  const chooseMode = async (ws: string, body: unknown) => {
+    const res = await fetch(`${daemon.url}/api/workspaces/${ws}/work-items/mode`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: (await res.json()) as Loose };
+  };
+  return { get, chooseMode, events, model };
 }
 
 it("lists work items and tells where one stands, without AI, in its own workspace", async () => {
@@ -88,6 +99,45 @@ it("lists work items and tells where one stands, without AI, in its own workspac
   expect(await brief("b")).toMatchObject({ status: 404, json: { error: "unknown_work_item" } });
   expect((await get("a/work-items/brief")).status).toBe(400);
   expect(model.calls).toHaveLength(0);
+}, 40_000);
+
+it("keeps the chosen mode in the work item's note, and nothing else changes there", async () => {
+  const s = await setup();
+  s.write("a/Work/Pond.md", "id: w1\ntype: work-item\ntitle: Repair the pond\nfish: 2");
+  const { get, chooseMode, events } = await start(s.dir);
+  const file = path.join(s.dir, "a/Work/Pond.md");
+  writeFileSync(file, `${readFileSync(file, "utf8")}My own words.\n`);
+  const mode = async () => (await get("a/work-items/brief?id=w1")).json.brief.work_item.mode;
+
+  expect(await chooseMode("a", { id: "w1", mode: "desk-a" })).toMatchObject({ status: 200 });
+  expect(await mode()).toBe("desk-a");
+  const text = readFileSync(file, "utf8");
+  expect(text).toContain("mode: desk-a");
+  expect(text).toContain("fish: 2");
+  expect(text).toContain("My own words.");
+  expect(events.map((e) => e.payload)).toContainEqual({ work_item: "w1" });
+  const { entries } = (await get("a/audit")).json;
+  expect(entries).toContainEqual(
+    expect.objectContaining({ action: "work_item.mode_set", target: "w1" }),
+  );
+
+  // Another workspace's mode, one nobody made, and a work item that is not there.
+  for (const wrong of ["desk-b", "nope", "../x"]) {
+    expect(await chooseMode("a", { id: "w1", mode: wrong })).toMatchObject({
+      status: 404,
+      json: { error: "unknown_mode" },
+    });
+  }
+  expect(await chooseMode("b", { id: "w1", mode: "desk-b" })).toMatchObject({
+    status: 404,
+    json: { error: "unknown_work_item" },
+  });
+  expect((await chooseMode("a", { id: "w1" })).status).toBe(400);
+  expect(await mode()).toBe("desk-a");
+
+  expect((await chooseMode("a", { id: "w1", mode: null })).status).toBe(200);
+  expect(await mode()).toBeUndefined();
+  expect(readFileSync(file, "utf8")).not.toContain("mode:");
 }, 40_000);
 
 it("cuts a very long list, and says how long it is", async () => {

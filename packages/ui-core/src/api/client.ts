@@ -298,6 +298,8 @@ export const workItemViewSchema = z.looseObject({
   path: z.string(),
   due: z.string().optional(),
   priority: z.string().optional(),
+  /** Id of the mode chosen for it. There may be no such mode any more. */
+  mode: z.string().optional(),
 });
 export type WorkItemView = z.output<typeof workItemViewSchema>;
 
@@ -942,6 +944,16 @@ export class DaemonClient {
       z.object({ brief: briefSchema }),
     );
     return r.brief;
+  }
+
+  /** Which mode "restore" opens for a work item. Null: none in particular. */
+  async setWorkItemMode(workspaceId: string, id: string, mode: string | null): Promise<void> {
+    await this.#call(
+      "PUT",
+      `${ws(workspaceId)}/work-items/mode`,
+      z.object({ mode: z.string().nullable() }),
+      { id, mode },
+    );
   }
 
   async modes(workspaceId: string): Promise<{ modes: ModeEntryView[]; desk: DeskView }> {

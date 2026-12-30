@@ -49,6 +49,35 @@ test("a brief tells where the owner left off, and follows along", async ({ page 
   expect(violations).toEqual([]);
 });
 
+test("restore opens the mode chosen for a work item, from its page and the palette", async ({
+  page,
+}) => {
+  const opened = async () => {
+    const res = await fetch(`${control}/desk`);
+    const { calls } = (await res.json()) as { calls: { op: string; target?: string }[] };
+    return calls.filter((c) => JSON.stringify(c).includes("Planner")).length;
+  };
+  await open(page);
+  await page.getByRole("button", { name: "Repair the pond" }).click();
+  await brief(page).getByRole("combobox", { name: "Mode" }).selectOption({ label: "Garden desk" });
+  const restore = brief(page).getByRole("button", { name: "Restore" });
+  await expect(restore).toBeEnabled();
+  const before = await opened();
+  await restore.click();
+  await expect.poll(opened).toBeGreaterThan(before);
+
+  // The choice is in the note, so it is there after a reload.
+  await page.reload();
+  await open(page);
+  await page.getByRole("button", { name: /^Approvals/ }).click();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("restore: repair");
+  const again = await opened();
+  await page.keyboard.press("Enter");
+  await expect(brief(page).getByRole("combobox", { name: "Mode" })).toHaveValue("garden-desk");
+  await expect.poll(opened).toBeGreaterThan(again);
+});
+
 test("the palette opens a brief, and another workspace shows none of it", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("table", { name: "Work items" })).toBeVisible();

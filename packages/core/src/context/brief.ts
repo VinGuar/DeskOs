@@ -26,6 +26,8 @@ export interface BriefWorkItem {
   path: string;
   due?: string;
   priority?: WorkItem["priority"];
+  /** The mode the owner chose for it. There may be no such mode any more. */
+  mode?: string;
 }
 
 /** Untrusted text: shown as it is, never as markup. */
@@ -130,7 +132,7 @@ export function listWorkItems(index: NoteIndex): BriefWorkItem[] {
 }
 
 function workItemView({ path, note }: Note<WorkItem>): BriefWorkItem {
-  const { id, title, status, due, priority } = note;
+  const { id, title, status, due, priority, mode } = note;
   return {
     id,
     title,
@@ -138,6 +140,7 @@ function workItemView({ path, note }: Note<WorkItem>): BriefWorkItem {
     path,
     ...(due === undefined ? {} : { due }),
     ...(priority === undefined ? {} : { priority }),
+    ...(mode === undefined ? {} : { mode }),
   };
 }
 

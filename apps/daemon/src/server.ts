@@ -316,7 +316,7 @@ export class DaemonServer {
     registerJobRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerChatRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerNoteRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
-    registerWorkRoutes(api, (c, fn) => this.#withWorkspace(c, fn));
+    registerWorkRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody, this.#opts.modes);
     registerConnectorRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody);
     registerModeRoutes(api, (c, fn) => this.#withWorkspace(c, fn), readBody, this.#opts.modes);
     api.get("/automation", (c) => c.json({ paused: this.#opts.automation.isPaused() }));

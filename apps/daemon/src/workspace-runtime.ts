@@ -42,6 +42,7 @@ import {
   ModeStore,
   modeSchema,
   type NoteIndex,
+  NoteRepository,
   NoteSchemaRegistry,
   NotesContextSource,
   type PackCatalog,
@@ -72,6 +73,7 @@ import {
   WorkItemsContextSource,
   WorkspaceProposalActions,
   workItemChangedTopic,
+  workItemSchema,
 } from "@deskos/core";
 import { z } from "zod";
 import {
@@ -884,6 +886,28 @@ export class WorkspaceRuntime {
       data: { paste: pasteId },
     });
     await this.#schedule.soon(id);
+    return true;
+  }
+
+  /**
+   * The owner's choice of the mode that belongs to a work item, kept in its
+   * note. Null takes it back. False: no such work item.
+   */
+  async setWorkItemMode(id: string, mode: string | null): Promise<boolean> {
+    const items = new NoteRepository(this.vault, this.index, "work-item", workItemSchema);
+    const item = await items.get(id);
+    if (!item) return false;
+    if (item.note.mode === (mode ?? undefined)) return true;
+    await items.update(id, { mode: mode ?? undefined });
+    await this.audit.record({
+      actor: OWNER,
+      action: "work_item.mode_set",
+      outcome: "ok",
+      target: id,
+      data: { mode },
+    });
+    // The index has it already, so the watcher will not tell.
+    this.snapshots.notesChanged({ upserted: [item.path], removed: [] });
     return true;
   }
 

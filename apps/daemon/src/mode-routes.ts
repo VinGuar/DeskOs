@@ -4,7 +4,7 @@ import { z } from "zod";
 import { ConfigModeError, type DeskModes } from "./desk-modes.ts";
 import type { WorkspaceRuntime } from "./workspace-runtime.ts";
 
-const MODE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const MODE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /** The mode is checked by the store, so zod's message reaches the UI as `detail`. */
 const saveBody = z
@@ -26,7 +26,8 @@ type WithWorkspace = (
   fn: (w: WorkspaceRuntime) => Response | Promise<Response>,
 ) => Promise<Response>;
 
-function refused(c: Context, err: unknown): Response {
+/** What a failed look at the modes, or change to them, answers. */
+export function modeRefusal(c: Context, err: unknown): Response {
   if (err instanceof ModeConflictError)
     return c.json({ error: err.code, detail: err.message }, 409);
   if (err instanceof ConfigModeError)
@@ -57,7 +58,7 @@ export function registerModeRoutes(
       try {
         return c.json({ modes: await modes.list(w), desk: modes.desk() });
       } catch (err) {
-        return refused(c, err);
+        return modeRefusal(c, err);
       }
     }),
   );
@@ -74,7 +75,7 @@ export function registerModeRoutes(
         const mode = await modes.save(w, parsed.data, body.value.replaces);
         return c.json({ mode }, body.value.replaces === undefined ? 201 : 200);
       } catch (err) {
-        return refused(c, err);
+        return modeRefusal(c, err);
       }
     }),
   );
@@ -86,7 +87,7 @@ export function registerModeRoutes(
       try {
         return c.json({ modes: await modes.reorder(w, body.value.ids) });
       } catch (err) {
-        return refused(c, err);
+        return modeRefusal(c, err);
       }
     }),
   );
@@ -107,7 +108,7 @@ export function registerModeRoutes(
         if (!(await modes.remove(w, id))) return c.json({ error: "unknown_mode" }, 404);
         return c.json({ deleted: id });
       } catch (err) {
-        return refused(c, err);
+        return modeRefusal(c, err);
       }
     }),
   );
@@ -123,7 +124,7 @@ export function registerModeRoutes(
         if (!result) return c.json({ error: "unknown_mode" }, 404);
         return c.json({ result });
       } catch (err) {
-        return refused(c, err);
+        return modeRefusal(c, err);
       }
     }),
   );

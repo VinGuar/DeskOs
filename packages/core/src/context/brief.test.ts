@@ -137,7 +137,7 @@ describe("work items of a vault", () => {
     const index = await vault({
       "a.md": item("done", "done", 9),
       "b.md": item("old", "open", 1),
-      "c.md": `${item("new", "open", 5)}\ndue: 2026-12-31\npriority: high`,
+      "c.md": `${item("new", "open", 5)}\ndue: 2026-12-31\npriority: high\nmode: desk`,
       "d.md": item("stuck", "blocked", 1),
       "e.md": item("now", "in_progress", 1),
       "f (copy).md": item("new", "in_progress", 5),
@@ -152,6 +152,7 @@ describe("work items of a vault", () => {
       path: "c.md",
       due: "2026-12-31",
       priority: "high",
+      mode: "desk",
     });
   });
 

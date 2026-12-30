@@ -5,12 +5,21 @@ import {
   type BriefView,
   DaemonClient,
   DaemonError,
+  type ModeEntryView,
   type WorkItemView,
 } from "../api/client.ts";
 import { PanelRegistry } from "../panels/registry.ts";
 import { App, type AppProps } from "./App.tsx";
 import { formatDay } from "./format.ts";
-import { BriefPage, firstLine, WorkView, workErrorText, workLabels } from "./work.tsx";
+import {
+  BriefPage,
+  firstLine,
+  matchingMode,
+  type RestoreControls,
+  WorkView,
+  workErrorText,
+  workLabels,
+} from "./work.tsx";
 
 const labels = workLabels(null);
 const nothing = () => {};
@@ -40,9 +49,33 @@ const brief = (more: Partial<BriefView> = {}): BriefView => ({
   ...more,
 });
 
-const page = (b: BriefView | null, error: string | null = null) =>
+const mode = (id: string, name: string): ModeEntryView => ({
+  mode: { id, name, layout: [] },
+  source: "saved",
+  hotkey: null,
+});
+
+const page = (
+  b: BriefView | null,
+  error: string | null = null,
+  restore: Partial<RestoreControls> = {},
+) =>
   renderToString(
-    <BriefPage brief={b} error={error} labels={labels} onBack={nothing} onOpenSource={nothing} />,
+    <BriefPage
+      brief={b}
+      error={error}
+      labels={labels}
+      restore={{
+        modes: [],
+        saving: null,
+        isOpening: false,
+        onChoose: nothing,
+        onRestore: nothing,
+        ...restore,
+      }}
+      onBack={nothing}
+      onOpenSource={nothing}
+    />,
   );
 
 const list = (state: Partial<Parameters<typeof WorkView>[0]["state"]>) =>
@@ -55,6 +88,7 @@ const list = (state: Partial<Parameters<typeof WorkView>[0]["state"]>) =>
         openId: null,
         brief: null,
         briefError: null,
+        savingMode: null,
         ...state,
       }}
       labels={labels}
@@ -151,6 +185,47 @@ describe("the brief", () => {
   });
 });
 
+describe("restore", () => {
+  const two = [mode("desk", "Garden desk"), mode("write", "Writing")];
+  /** The button's tag, and the option that is picked. */
+  const button = (html: string) => html.match(/<button[^>]*dk-btn-primary[^>]*>/)?.[0] ?? null;
+  const picked = (html: string) => html.match(/<option[^>]*selected=""[^>]*>([^<]*)/)?.[1];
+
+  it("opens the chosen mode, else the only one, else none", () => {
+    expect(matchingMode({ mode: "write" }, two)?.id).toBe("write");
+    expect(matchingMode({}, two)).toBeNull();
+    expect(matchingMode({}, two.slice(0, 1))?.id).toBe("desk");
+    // One that is gone is not swapped for another.
+    expect(matchingMode({ mode: "gone" }, two.slice(0, 1))).toBeNull();
+    expect(matchingMode({ mode: "desk" }, null)).toBeNull();
+  });
+
+  it("shows the choice, and can be pressed only when it leads somewhere", () => {
+    const chosen = brief({ work_item: item({ mode: "write" }) });
+    expect(picked(page(chosen, null, { modes: two }))).toBe("Writing");
+    expect(button(page(chosen, null, { modes: two }))).not.toContain("disabled");
+    expect(button(page(brief(), null, { modes: two }))).toContain("disabled");
+    expect(picked(page(brief(), null, { modes: two.slice(0, 1) }))).toBe(
+      "The only one: Garden desk",
+    );
+    const gone = page(brief({ work_item: item({ mode: "old" }) }), null, { modes: two });
+    expect(picked(gone)).toBe("old (gone)");
+    expect(button(gone)).toContain("disabled");
+    // While a choice is saved, and while a mode opens.
+    const saving = page(chosen, null, { modes: two, saving: { mode: "desk" } });
+    expect(picked(saving)).toBe("Garden desk");
+    expect(button(saving)).toContain("disabled");
+    expect(button(page(chosen, null, { modes: two, isOpening: true }))).toContain("disabled");
+  });
+
+  it("is left out without modes, before they are known, and for finished work", () => {
+    expect(button(page(brief()))).toBeNull();
+    expect(button(page(brief(), null, { modes: null }))).toBeNull();
+    const done = brief({ work_item: item({ status: "done", mode: "desk" }) });
+    expect(button(page(done, null, { modes: two }))).toBeNull();
+  });
+});
+
 it("cuts a long first line, and reads a day as that day", () => {
   expect(firstLine("\none\r\ntwo")).toBe("one");
   expect(firstLine("x".repeat(101))).toBe(`${"x".repeat(97)}...`);
@@ -192,6 +267,14 @@ describe("in the shell", () => {
     expect(html).toContain("Go to Chores");
     expect(html).toContain("Chore: Repair the pond");
     expect(html).not.toContain("Paint the fence");
+  });
+
+  it("offers to restore an item whose mode is known", () => {
+    const items = [item({ mode: "desk" }), item({ id: "w2", title: "Mow" })];
+    const modes = { modes: [mode("desk", "Garden desk"), mode("write", "Writing")] };
+    const html = app({ view: "home", paletteOpen: true, work: { items, total: 2 }, modes });
+    expect(html).toContain("Restore: Repair the pond");
+    expect(html).not.toContain("Restore: Mow");
   });
 
   it("shows the list, or the open brief", () => {

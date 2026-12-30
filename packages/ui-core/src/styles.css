@@ -3721,6 +3721,19 @@ select.dk-input {
   gap: 4px 16px;
 }
 
+.dk-brief-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dk-brief-restore .dk-input {
+  flex: 0 1 260px;
+  width: auto;
+  min-width: 0;
+}
+
 .dk-brief-part {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

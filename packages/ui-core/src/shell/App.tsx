@@ -53,7 +53,15 @@ import { type PastesState, PastesView, usePastes } from "./pastes.tsx";
 import { type NavItem, type NavView, Sidebar, type Theme } from "./sidebar.tsx";
 import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
-import { BriefPage, isFinished, useWork, type WorkState, WorkView, workLabels } from "./work.tsx";
+import {
+  BriefPage,
+  isFinished,
+  matchingMode,
+  useWork,
+  type WorkState,
+  WorkView,
+  workLabels,
+} from "./work.tsx";
 
 export type { NavView, Theme } from "./sidebar.tsx";
 
@@ -660,6 +668,18 @@ export function App(props: AppProps): ReactNode {
         keywords: ["where i left off", "brief", "resume"],
         run: () => openBrief(item.id),
       });
+      const mode = matchingMode(item, modes.state.modes);
+      if (!mode) continue;
+      list.push({
+        id: `work.restore.${item.id}`,
+        title: `Restore: ${item.title}`,
+        hint: modeName(mode),
+        keywords: ["where i left off", "resume", "mode", "desk"],
+        run: () => {
+          openBrief(item.id);
+          return modes.activate(mode.id);
+        },
+      });
     }
     return list;
   }, [
@@ -792,6 +812,13 @@ export function App(props: AppProps): ReactNode {
           brief={work.state.brief}
           error={work.state.briefError}
           labels={itemLabels}
+          restore={{
+            modes: modes.state.modes,
+            saving: work.state.savingMode,
+            isOpening: modes.state.busy?.startsWith("open:") ?? false,
+            onChoose: work.chooseMode,
+            onRestore: (id) => void modes.activate(id),
+          }}
           onBack={() => work.open(null)}
           onOpenSource={(src) => void openSource(src)}
         />
