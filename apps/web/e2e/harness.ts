@@ -152,12 +152,23 @@ writeFileSync(
         ],
       },
       {
-        // What waits on the owner (F4), pasted below. No other spec uses it.
+        // What waits on the owner (F4), pasted below, and a pull request that
+        // can be answered. No other spec uses it.
         id: "desk",
         name: "Front desk",
         type: "side-project",
         path: path.join(root, "desk"),
-        connectors: [{ id: "notes", kind: "chat", provider: "paste", capabilities: ["read"] }],
+        connectors: [
+          { id: "notes", kind: "chat", provider: "paste", capabilities: ["read"] },
+          {
+            id: "yard-gh",
+            kind: "vcs",
+            provider: "github",
+            repositories: ["acme/yard"],
+            capabilities: ["read", "draft", "act"],
+            act_types: ["comment"],
+          },
+        ],
       },
     ],
   }),
@@ -295,6 +306,26 @@ const ISSUE = {
   user: { login: "octo", id: 1 },
 };
 
+/** Waits for the owner's review, in the repository of the front desk. */
+const PULL = {
+  id: 900,
+  number: 12,
+  state: "open",
+  title: "New roof for the shed",
+  body: "",
+  html_url: "https://github.com/acme/yard/pull/12",
+  user: { login: "ana", id: 4 },
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  closed_at: null,
+  merged_at: null,
+  requested_reviewers: [{ login: "octo", id: 1 }],
+  head: { ref: "roof", sha: PUSHED },
+  base: { ref: "main", sha: "b".repeat(40) },
+};
+/** Comments that were sent. */
+const comments: { path: string; body: unknown }[] = [];
+
 /** A scratch folder whose work can be "pushed": nothing leaves, it only says so. */
 class ShedProvider extends ScratchSandboxProvider {
   deliveryModes(_sandbox: unknown, scope: DeliveryScope = {}) {
@@ -322,15 +353,22 @@ const github = async (href: string, init: RequestInit) => {
     const none = { nodes: [] };
     return Response.json({ data: { repository: { open: none, closed: none } } });
   }
+  if (init.method === "POST" && new URL(href).pathname.endsWith("/comments")) {
+    comments.push({ path: new URL(href).pathname, body: JSON.parse(String(init.body)) });
+    return Response.json({ id: 77, html_url: `${PULL.html_url}#c77` }, { status: 201 });
+  }
   if (init.method === "POST") {
     const made = { number: 7, html_url: "https://github.com/acme/garden/pull/7" };
     return Response.json(made, { status: 201 });
   }
   const { pathname } = new URL(href);
   if (pathname.includes("/git/ref/")) return Response.json({ object: { sha: PUSHED } });
+  if (pathname === "/repos/acme/yard/pulls") return Response.json([PULL]);
+  if (pathname === "/repos/acme/yard/issues") return Response.json([]);
   if (pathname.endsWith("/issues")) return Response.json([ISSUE]);
   if (pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [] });
-  if (/\/(pulls|commits|deployments)$/.test(pathname)) return Response.json([]);
+  if (pathname.endsWith("/check-runs")) return Response.json({ check_runs: [] });
+  if (/\/(pulls|reviews|comments|commits|deployments)$/.test(pathname)) return Response.json([]);
   return Response.json({ login: "octo", id: 1 });
 };
 
@@ -489,6 +527,7 @@ const daemon = await Daemon.start({
 });
 
 await daemon.workspace("home")?.setConnectorToken("gh", "token", OWNER);
+await daemon.workspace("desk")?.setConnectorToken("yard-gh", "token", OWNER);
 
 for (const text of [
   "The bench is painted.",
@@ -510,6 +549,10 @@ const control = createServer((req, res) => {
     } catch {
       reply(400, { error: "bad combo" });
     }
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/comments") {
+    reply(200, comments);
     return;
   }
   if (req.method === "GET" && url.pathname === "/desk") {

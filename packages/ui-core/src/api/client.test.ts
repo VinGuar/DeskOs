@@ -383,6 +383,26 @@ describe("DaemonClient", () => {
     );
   });
 
+  it("puts a reply in Approvals with the ids in the body, and gives the request", async () => {
+    let answer: { status: number; body: unknown } = { status: 201, body: { request: "r1" } };
+    const { fetchImpl, seen } = fakeFetch(() => answer);
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    const item = { thread: "a/t", id: "a/1" };
+    expect(await client.replyToTriage("w", item, "Yes.")).toBe("r1");
+    expect(seen[0]?.init.method).toBe("POST");
+    expect(seen[0]?.url).toBe("/api/workspaces/w/triage/reply");
+    expect(JSON.parse(String(seen[0]?.init.body))).toEqual({
+      thread: "a/t",
+      item: "a/1",
+      text: "Yes.",
+    });
+    answer = { status: 409, body: { error: "reply_not_possible", detail: "locked" } };
+    await expect(client.replyToTriage("w", item, "Yes.")).rejects.toMatchObject({
+      code: "reply_not_possible",
+      detail: "locked",
+    });
+  });
+
   it("asks for a summary and stops it, with the id in the body", async () => {
     const { fetchImpl, seen } = fakeFetch((url) =>
       url.endsWith("/cancel")

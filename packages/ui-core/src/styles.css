@@ -3904,6 +3904,23 @@ select.dk-input {
   overflow-wrap: anywhere;
 }
 
+.dk-triage-use {
+  margin-top: 8px;
+}
+
+.dk-triage-gaps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12.5px;
+}
+
+.dk-triage-gaps button {
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .dk-triage-move {
   display: flex;
   flex-wrap: wrap;

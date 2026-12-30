@@ -22,7 +22,8 @@ import { AI_OFF, Failure, workErrorText } from "./work.tsx";
  * asks were written by others: they are shown as plain text, never as markdown.
  */
 
-const CHANGED = "triage.changed";
+/** A reply decided on in Approvals no longer waits there. */
+const TOPICS = ["triage.changed", "approval.*"];
 /** Changes come in bursts while a source is read: they are read once. */
 const SETTLE_MS = 200;
 const DAY_MS = 86_400_000;
@@ -48,6 +49,13 @@ export const pressing = (items: readonly TriageItemView[] | null): number =>
   (items ?? []).filter((i) => i.priority === "blocking_someone" || i.priority === "needs_reply")
     .length;
 
+/** A reply the owner is writing. */
+export interface ReplyDraft {
+  text: string;
+  /** Id of the item it was begun for: a newer message in the thread gives it another. */
+  item: string;
+}
+
 export interface TriageState {
   /** The most pressing first. Null: not known yet. */
   items: TriageItemView[] | null;
@@ -61,6 +69,10 @@ export interface TriageState {
   place: number;
   /** How the last marking went, or why no suggestion was begun. */
   notice: { text: string; failed: boolean } | null;
+  /** Replies begun and not handed in, by thread. */
+  drafts: Readonly<Record<string, ReplyDraft>>;
+  /** Thread of the reply being handed in. */
+  replying: string | null;
 }
 
 const EMPTY: TriageState = {
@@ -70,6 +82,8 @@ const EMPTY: TriageState = {
   selected: null,
   place: 0,
   notice: null,
+  drafts: {},
+  replying: null,
 };
 
 export interface TriageActions {
@@ -79,6 +93,12 @@ export interface TriageActions {
   /** Has a model say what an item asks, and write a reply to start from. */
   suggest: (item: TriageItemView) => void;
   stopSuggesting: (item: TriageItemView) => void;
+  /** Begins a reply, in place of the one begun before. */
+  beginReply: (item: TriageItemView, text: string) => void;
+  writeReply: (thread: string, text: string) => void;
+  dropReply: (thread: string) => void;
+  /** Puts the reply in Approvals. Sends nothing. */
+  submitReply: (item: TriageItemView) => void;
 }
 
 export interface TriageController extends TriageActions {
@@ -124,7 +144,32 @@ export function stepFrom(state: TriageState, by: 1 | -1): TriageItemView | undef
 export const canMark = (item: TriageItemView, priority: string | null): boolean =>
   priority === null ? item.by_rules !== undefined : priority !== item.priority;
 
-type KeyAction = { move: 1 | -1 } | { mark: string | null } | { open: true } | { suggest: true };
+/** The reply begun in a thread. Threads are named by their source: any name can come. */
+export const draftOf = (state: Pick<TriageState, "drafts">, thread: string) =>
+  Object.hasOwn(state.drafts, thread) ? state.drafts[thread] : undefined;
+
+export function withDraft(state: TriageState, thread: string, draft: ReplyDraft | null) {
+  const others = Object.entries(state.drafts).filter(([t]) => t !== thread);
+  return {
+    ...state,
+    drafts: Object.fromEntries(draft === null ? others : [...others, [thread, draft]]),
+  };
+}
+
+/** Whether a reply can be begun: its connector drafts, and none waits for a decision. */
+export const canBeginReply = (item: TriageItemView): boolean =>
+  item.can_reply === true && !item.reply_request;
+
+/** What is still to be filled in, such as "[your answer]". Links and check boxes are none. */
+export const gapsIn = (text: string): { at: number; text: string }[] =>
+  [...text.matchAll(/\[[^[\]\n]{2,}\](?!\()/g)].map((m) => ({ at: m.index, text: m[0] }));
+
+type KeyAction =
+  | { move: 1 | -1 }
+  | { mark: string | null }
+  | { open: true }
+  | { suggest: true }
+  | { reply: true };
 
 /** What a key does in the list. */
 export function keyAction(key: string): KeyAction | null {
@@ -144,6 +189,9 @@ export function keyAction(key: string): KeyAction | null {
     case "s":
     case "S":
       return { suggest: true };
+    case "r":
+    case "R":
+      return { reply: true };
   }
   const group = /^[1-9]$/.test(key) ? GROUPS[Number(key) - 1] : undefined;
   return group ? { mark: group.id } : null;
@@ -158,6 +206,20 @@ function failureText(not: string, err: unknown): string {
     }
   }
   return `${not}. ${workErrorText(err)}`;
+}
+
+/** Why a reply is not in Approvals. */
+export function replyFailureText(err: unknown): string {
+  const not = "Not put in Approvals";
+  if (err instanceof DaemonError) {
+    if (err.code === "reply_waiting") return `${not}: another reply to this waits there already.`;
+    if (err.code === "reply_not_possible") {
+      return `${not}: ${err.detail ?? "this cannot be answered from DeskOS"}`;
+    }
+    // Nothing else can be wrong with what is sent.
+    if (err.code === "bad_request") return `${not}: the reply is too long.`;
+  }
+  return failureText(not, err);
 }
 
 /** Why the last suggestion asked for is not there. */
@@ -193,6 +255,7 @@ export function useTriage(opts: {
   const visit = useRef(0);
   const marking = useRef(false);
   const asking = useRef(false);
+  const replying = useRef(false);
 
   const refresh = useCallback(() => {
     latest.current += 1;
@@ -215,6 +278,7 @@ export function useTriage(opts: {
     visit.current += 1;
     marking.current = false;
     asking.current = false;
+    replying.current = false;
     setState(EMPTY);
     refresh();
     if (workspaceId === null || !stream) return;
@@ -225,7 +289,7 @@ export function useTriage(opts: {
         refresh();
       }, SETTLE_MS);
     };
-    const unsubscribe = stream.subscribe(workspaceId, [CHANGED], soon);
+    const unsubscribe = stream.subscribe(workspaceId, TOPICS, soon);
     // Nothing tells what changed while the connection was down.
     const unwatch = stream.watchStatus((status) => {
       if (status === "open") soon();
@@ -301,7 +365,58 @@ export function useTriage(opts: {
     [ask, client],
   );
 
-  return { state, refresh, select, mark, suggest, stopSuggesting };
+  const beginReply = useCallback((item: TriageItemView, text: string) => {
+    setState((s) => ({ ...withDraft(s, item.thread, { text, item: item.id }), notice: null }));
+  }, []);
+  const writeReply = useCallback((thread: string, text: string) => {
+    setState((s) => {
+      const draft = draftOf(s, thread);
+      return draft ? withDraft(s, thread, { ...draft, text }) : s;
+    });
+  }, []);
+  const dropReply = useCallback((thread: string) => {
+    setState((s) => withDraft(s, thread, null));
+  }, []);
+  const submitReply = useCallback(
+    (item: TriageItemView) => {
+      const text = draftOf(state, item.thread)?.text ?? "";
+      if (workspaceId === null || replying.current || text.trim() === "") return;
+      const mine = visit.current;
+      replying.current = true;
+      setState((s) => ({ ...s, replying: item.thread, notice: null }));
+      const done = (sent: boolean, words: string) => {
+        if (visit.current !== mine) return;
+        replying.current = false;
+        setState((s) => ({
+          ...(sent ? withDraft(s, item.thread, null) : s),
+          replying: null,
+          notice: { text: words, failed: !sent },
+        }));
+        refresh();
+      };
+      client.replyToTriage(workspaceId, item, text).then(
+        () => done(true, "Your reply is in Approvals. It is sent once you approve it there."),
+        (err: unknown) => {
+          if (err instanceof DaemonError && err.status === 401) onUnauthorized(err);
+          done(false, replyFailureText(err));
+        },
+      );
+    },
+    [client, workspaceId, state, onUnauthorized, refresh],
+  );
+
+  return {
+    state,
+    refresh,
+    select,
+    mark,
+    suggest,
+    stopSuggesting,
+    beginReply,
+    writeReply,
+    dropReply,
+    submitReply,
+  };
 }
 
 /** What a signal says, as a sentence about the item. */
@@ -380,9 +495,15 @@ const TAKES_KEYS =
 /** Whether AI is on here, and where it sends. Null: not known yet. */
 type Ai = Pick<ChatStatusView, "enabled" | "reason" | "to"> | null;
 
-/** What an item needs to be opened, selected, marked, and asked about. */
-interface ItemActions extends TriageActions {
+/** What an item needs to be opened, selected, marked, asked about, and answered. */
+interface ItemActions
+  extends Pick<TriageActions, "select" | "mark" | "suggest" | "stopSuggesting"> {
   ai: Ai;
+  /** Begins a reply and goes to its field. */
+  onReply: (item: TriageItemView, text?: string) => void;
+  /** The reply begun in a thread, and what its editor does. */
+  editorOf: (item: TriageItemView) => ReplyEditorProps | null;
+  onOpenApprovals: () => void;
   /** Opens one synced item, by the id a source has. */
   onOpen: (id: string) => void;
 }
@@ -394,14 +515,54 @@ export function TriageView(props: {
   /** False while something else takes the keys. */
   keys: boolean;
   onOpen: (id: string) => void;
+  onOpenApprovals: () => void;
 }): ReactNode {
-  const { state, ai, keys, onOpen } = props;
+  const { state, ai, keys, onOpen, onOpenApprovals } = props;
   const { select, mark, suggest, stopSuggesting } = props.actions;
+  const { beginReply, writeReply, dropReply, submitReply } = props.actions;
   const { items, total, error, notice } = state;
   const groups = groupsOf(items ?? []);
-  const actions: ItemActions = { select, mark, suggest, stopSuggesting, ai, onOpen };
   const page = useRef<HTMLElement | null>(null);
   const selected = items?.find((i) => i.thread === state.selected);
+  /** Whether the reply's field is to be gone to once it is there. */
+  const toField = useRef(false);
+
+  const onReply = useCallback(
+    (item: TriageItemView, text?: string) => {
+      const field = fieldOf(page.current);
+      // One begun already goes on, unless there is a text to take its place.
+      if (field && text === undefined) return field.focus();
+      toField.current = true;
+      beginReply(item, text ?? "");
+    },
+    [beginReply],
+  );
+  const editorOf = (item: TriageItemView): ReplyEditorProps | null => {
+    const { thread } = item;
+    const draft = draftOf(state, thread);
+    return draft
+      ? {
+          item,
+          draft,
+          busy: state.replying !== null,
+          onWrite: (text) => writeReply(thread, text),
+          onDrop: () => dropReply(thread),
+          onSubmit: () => submitReply(item),
+          onLeave: () => titleOf(page.current, thread)?.focus(),
+        }
+      : null;
+  };
+  const actions: ItemActions = {
+    select,
+    mark,
+    suggest,
+    stopSuggesting,
+    ai,
+    onReply,
+    editorOf,
+    onOpen,
+    onOpenApprovals,
+  };
 
   useEffect(() => {
     if (!keys) return;
@@ -421,6 +582,11 @@ export function TriageView(props: {
         else if ("suggest" in action) {
           // With AI off, the item says so next to its button.
           if (ai?.enabled && !selected.suggestion_run?.running) suggest(selected);
+        } else if ("reply" in action) {
+          if (!canBeginReply(selected) && !draftOf(state, selected.thread)) return;
+          // Or the letter would be typed into the field.
+          e.preventDefault();
+          onReply(selected);
         }
         // On a button or a link, Enter is that one's own.
         else if (e.target === document.body) onOpen(selected.id);
@@ -428,7 +594,7 @@ export function TriageView(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keys, state, selected, ai, select, mark, suggest, onOpen]);
+  }, [keys, state, selected, ai, select, mark, suggest, onReply, onOpen]);
 
   // Coming back to the list, and when the selected item moves to another group.
   const thread = selected?.thread;
@@ -440,6 +606,19 @@ export function TriageView(props: {
     // Only focus that was lost is taken: it may be in the chat panel.
     if (document.activeElement === document.body) title?.focus({ preventScroll: true });
   }, [thread, priority]);
+
+  const { drafts } = state;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the field comes and goes with the drafts
+  useEffect(() => {
+    if (toField.current) {
+      toField.current = false;
+      const field = fieldOf(page.current);
+      if (field) selectGap(field, gapsIn(field.value)[0]);
+    } else if (thread !== undefined && document.activeElement === document.body) {
+      // The field went, and focus with it.
+      titleOf(page.current, thread)?.focus({ preventScroll: true });
+    }
+  }, [drafts]);
 
   return (
     <section className="dk-page dk-page-narrow" aria-labelledby="triage-title" ref={page}>
@@ -482,6 +661,17 @@ export function TriageView(props: {
 const titleOf = (page: HTMLElement | null, thread: string): HTMLElement | null =>
   page?.querySelector<HTMLElement>(`[data-thread="${CSS.escape(thread)}"]`) ?? null;
 
+/** The field of the reply on the selected item. */
+const fieldOf = (page: HTMLElement | null): HTMLTextAreaElement | null =>
+  page?.querySelector<HTMLTextAreaElement>("textarea[data-reply]") ?? null;
+
+/** Goes to a gap, so that typing fills it. Without one: to the end. */
+function selectGap(field: HTMLTextAreaElement, gap: { at: number; text: string } | undefined) {
+  const at = gap?.at ?? field.value.length;
+  field.focus();
+  field.setSelectionRange(at, at + (gap?.text.length ?? 0));
+}
+
 function KeyHelp(): ReactNode {
   const keys: [string[], string][] = [
     [["J", "K"], "or a click selects"],
@@ -489,6 +679,7 @@ function KeyHelp(): ReactNode {
     [["1", "to", String(GROUPS.length)], "moves"],
     [["0"], "back to the rules"],
     [["S"], "suggests"],
+    [["R"], "replies"],
   ];
   return (
     <p className="dk-triage-keys">
@@ -580,6 +771,11 @@ function Item(props: { item: TriageItemView; selected: boolean; actions: ItemAct
             {dated.due ? ` ("${dated.due}")` : null}
           </span>
         ) : null}
+        {selected ? null : item.reply_request ? (
+          <span>Reply waits in Approvals</span>
+        ) : actions.editorOf(item) ? (
+          <span>Reply begun</span>
+        ) : null}
       </p>
       {asking ? (
         <p className="dk-triage-ask">
@@ -591,6 +787,7 @@ function Item(props: { item: TriageItemView; selected: boolean; actions: ItemAct
       {selected ? (
         <>
           <Suggestion item={item} actions={actions} />
+          <Reply item={item} actions={actions} />
           <Priorities item={item} onMark={actions.mark} />
         </>
       ) : null}
@@ -603,6 +800,9 @@ function Suggestion(props: { item: TriageItemView; actions: ItemActions }): Reac
   const { item, actions } = props;
   const { ai } = actions;
   const { suggestion: made, suggestion_run: run } = item;
+  const editor = actions.editorOf(item);
+  // Nothing typed is lost without being told so.
+  const written = editor !== null && editor.draft.text.trim() !== "";
   const hint = useId();
   return (
     <section className="dk-triage-suggestion" aria-label="AI suggestion">
@@ -633,6 +833,16 @@ function Suggestion(props: { item: TriageItemView; actions: ItemActions }): Reac
               <blockquote className="dk-triage-reply" aria-label="Suggested reply">
                 {made.reply}
               </blockquote>
+              {canBeginReply(item) ? (
+                <button
+                  type="button"
+                  className="dk-btn dk-btn-sm dk-triage-use"
+                  disabled={editor?.busy || editor?.draft.text === made.reply}
+                  onClick={() => actions.onReply(item, made.reply ?? "")}
+                >
+                  {written ? "Replace your reply with this" : "Start from this"}
+                </button>
+              ) : null}
             </div>
           ) : made.reply_dropped ? (
             <p className="dk-muted dk-small">
@@ -694,6 +904,139 @@ function Suggestion(props: { item: TriageItemView; actions: ItemActions }): Reac
         )}
       </div>
     </section>
+  );
+}
+
+/** Written by the owner, with or without AI. It goes to Approvals and nowhere else. */
+function Reply(props: { item: TriageItemView; actions: ItemActions }): ReactNode {
+  const { item, actions } = props;
+  const editor = actions.editorOf(item);
+  if (!editor && !item.reply_request && !item.can_reply) return null;
+  return (
+    <section className="dk-triage-suggestion" aria-label="Reply">
+      {item.reply_request ? (
+        <div className="dk-brief-ask">
+          <button type="button" className="dk-btn dk-btn-sm" onClick={actions.onOpenApprovals}>
+            Open Approvals
+          </button>
+          <span className="dk-muted dk-small">
+            A reply to this waits there for your OK. It is not sent yet.
+          </span>
+        </div>
+      ) : null}
+      {editor ? (
+        <ReplyEditor {...editor} />
+      ) : item.reply_request ? null : (
+        <div className="dk-brief-ask">
+          <button
+            type="button"
+            className="dk-btn dk-btn-sm"
+            aria-label="Reply"
+            aria-keyshortcuts="R"
+            onClick={() => actions.onReply(item)}
+          >
+            <kbd className="dk-kbd">R</kbd>
+            Reply
+          </button>
+          <span className="dk-muted dk-small">Goes to Approvals first. Works without AI.</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface ReplyEditorProps {
+  item: TriageItemView;
+  draft: ReplyDraft;
+  /** One is being handed in. */
+  busy: boolean;
+  onWrite: (text: string) => void;
+  onDrop: () => void;
+  onSubmit: () => void;
+  /** Back to the list, with the draft kept. */
+  onLeave: () => void;
+}
+
+function ReplyEditor(props: ReplyEditorProps): ReactNode {
+  const { item, draft, busy, onWrite, onDrop, onSubmit, onLeave } = props;
+  const field = useRef<HTMLTextAreaElement | null>(null);
+  const hint = useId();
+  const gaps = gapsIn(draft.text);
+  const ready = !busy && canBeginReply(item) && draft.text.trim() !== "";
+  return (
+    <>
+      <label className="dk-field">
+        <span className="dk-label">Your reply</span>
+        <textarea
+          ref={field}
+          data-reply=""
+          className="dk-input"
+          rows={5}
+          value={draft.text}
+          readOnly={busy}
+          aria-describedby={hint}
+          onChange={(e) => onWrite(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape") {
+              // The chat panel would close on it too.
+              e.preventDefault();
+              onLeave();
+            } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              if (ready && !e.repeat) onSubmit();
+            }
+          }}
+        />
+      </label>
+      {gaps.length > 0 ? (
+        <p className="dk-triage-gaps">
+          Still to fill in:
+          {gaps.map((gap) => (
+            <button
+              key={gap.at}
+              type="button"
+              className="dk-link"
+              onClick={() => field.current && selectGap(field.current, gap)}
+            >
+              {gap.text}
+            </button>
+          ))}
+        </p>
+      ) : null}
+      {draft.item !== item.id ? (
+        <p className="dk-callout" data-tone="warn" role="status">
+          <Icon name="alert" />
+          <span>Something new came in after you began this reply. Read it first.</span>
+        </p>
+      ) : null}
+      <div className="dk-brief-ask">
+        <button
+          type="button"
+          className="dk-btn dk-btn-sm dk-btn-primary"
+          aria-keyshortcuts="Control+Enter"
+          disabled={!ready}
+          onClick={onSubmit}
+        >
+          Put in Approvals
+        </button>
+        <button
+          type="button"
+          className="dk-btn dk-btn-sm dk-btn-ghost"
+          disabled={busy}
+          onClick={onDrop}
+        >
+          Discard
+        </button>
+        <span className="dk-muted dk-small" id={hint}>
+          {item.reply_request
+            ? "Decide on the one in Approvals first."
+            : item.can_reply
+              ? "Nothing is sent until you approve it in Approvals. Ctrl+Enter puts it there, Escape leaves the field."
+              : "This cannot be answered from DeskOS now."}
+        </span>
+      </div>
+    </>
   );
 }
 

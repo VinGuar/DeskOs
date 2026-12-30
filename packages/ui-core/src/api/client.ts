@@ -356,6 +356,8 @@ export const triageItemSchema = triageMatterSchema.extend({
   also: z.array(triageMatterSchema).optional(),
   /** Whether its connector drafts replies to it. */
   can_reply: z.boolean().optional(),
+  /** The reply that waits in Approvals, by id. */
+  reply_request: z.string().nullable().optional(),
   /** Both only once the owner asked for one. */
   suggestion: triageSuggestionSchema.optional(),
   suggestion_run: aiRunSchema.optional(),
@@ -1054,6 +1056,21 @@ export class DaemonClient {
       z.object({ cancelled: z.boolean() }),
       { thread: item.thread, item: item.id },
     );
+  }
+
+  /** Puts a reply in Approvals, which sends it once approved there. Gives the request's id. */
+  async replyToTriage(
+    workspaceId: string,
+    item: { thread: string; id: string },
+    text: string,
+  ): Promise<string> {
+    const r = await this.#call(
+      "POST",
+      `${ws(workspaceId)}/triage/reply`,
+      z.object({ request: z.string() }),
+      { thread: item.thread, item: item.id, text },
+    );
+    return r.request;
   }
 
   /** Work items, unfinished first. `total` can be more than what came. */

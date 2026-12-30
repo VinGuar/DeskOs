@@ -1531,3 +1531,14 @@
 - The client type of a run is shared with the work item summary, so it is called `AiRunView` now (was `SummaryRunView`).
 - Not covered by a browser test: a suggested reply on screen (the harness only has pasted chat, which cannot be answered). Unit tests cover it; 3b needs a connector there that drafts.
 - No new dependencies.
+
+## 2026-12-30: Replies in the app (M5-T05, part 3b)
+- The selected item has a part "Reply" where its connector drafts (`can_reply`): R or the button opens a field, from nothing, so it works with AI off (F4 AC3). "Start from this" next to a suggested reply takes that text. When something is written already the button says "Replace your reply with this": it is replaced without a second question.
+- It goes to Approvals and nowhere else, and the page says so before and after. Ctrl+Enter hands it in, plain Enter is a new line. Alternative: Enter hands in, as in the chat box. Rejected: replies have more than one line, and a half-written one should not go anywhere by habit.
+- Gaps in square brackets are listed under the field; a click selects one, and starting from a suggestion selects the first. They do not stop the reply: a text may need brackets, and the owner reads it once more in Approvals. Links in markdown and check boxes are not taken for gaps.
+- Drafts are kept in the shell by thread, so they survive a new list, another selection, and opening a source. Known limit: they are in memory only, and go when the workspace is switched or the page is reloaded, like a paste begun.
+- A draft remembers the item it was begun for. When a newer message came in since, the editor says so and still allows it: the reply goes to the thread as it is now.
+- While a reply waits in Approvals the item says so and leads there; a draft next to it stays but cannot be handed in. The list is read again on `approval.*` too, because a decision frees the place.
+- Refusals are worded in the bar at the end of the page, `reply_not_possible` with the connector's own words. The draft stays.
+- The e2e harness has a scripted GitHub in "Front desk" (`yard-gh`, one pull request waiting for a review); its control server gives the comments that were sent at `/comments`. The browser test goes from the suggestion to the sent comment, and checks that nothing was sent before the approval.
+- No new dependencies.

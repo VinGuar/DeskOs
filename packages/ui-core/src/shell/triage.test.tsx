@@ -1,18 +1,23 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DaemonClient, type TriageItemView } from "../api/client.ts";
+import { DaemonClient, DaemonError, type TriageItemView } from "../api/client.ts";
 import { PanelRegistry } from "../panels/registry.ts";
 import { App } from "./App.tsx";
 import { formatDay } from "./format.ts";
 import {
+  canBeginReply,
   canMark,
+  draftOf,
+  gapsIn,
   keyAction,
   pressing,
   reasonText,
+  replyFailureText,
   stepFrom,
   suggestionProblemText,
   type TriageState,
   TriageView,
+  withDraft,
   withList,
 } from "./triage.tsx";
 
@@ -37,6 +42,8 @@ const stateOf = (state: Partial<TriageState>): TriageState => ({
   selected: null,
   place: 0,
   notice: null,
+  drafts: {},
+  replying: null,
   ...state,
 });
 const AI = { enabled: true, reason: null, to: "Claude" };
@@ -49,10 +56,15 @@ const view = (state: Partial<TriageState>, ai: typeof AI | OffAi | null = AI) =>
         mark: () => {},
         suggest: () => {},
         stopSuggesting: () => {},
+        beginReply: () => {},
+        writeReply: () => {},
+        dropReply: () => {},
+        submitReply: () => {},
       }}
       ai={ai}
       keys={true}
       onOpen={() => {}}
+      onOpenApprovals={() => {}}
     />,
   );
 const show = (...items: TriageItemView[]) => view({ items, total: items.length });
@@ -215,6 +227,7 @@ describe("selecting and moving", () => {
     expect(["k", "K", "ArrowUp"].map(keyAction)).toEqual(Array(3).fill({ move: -1 }));
     expect(keyAction("Enter")).toEqual({ open: true });
     expect(["s", "S"].map(keyAction)).toEqual(Array(2).fill({ suggest: true }));
+    expect(["r", "R"].map(keyAction)).toEqual(Array(2).fill({ reply: true }));
     expect(["6", "9", "x", "Escape", "Tab", " "].map(keyAction)).toEqual(Array(6).fill(null));
   });
 
@@ -321,6 +334,110 @@ describe("suggestions", () => {
     );
     expect(new Set(said).size).toBe(5);
     expect(said.filter((s) => s.includes("unknown error"))).toHaveLength(1);
+  });
+});
+
+describe("replies", () => {
+  const one = item("a", { can_reply: true });
+  const draft = (text: string, of = one.id) => ({ [one.thread]: { text, item: of } });
+  const page = (more: Partial<TriageItemView>, state: Partial<TriageState> = {}) =>
+    view({ items: [{ ...one, ...more }, item("b")], total: 2, selected: one.thread, ...state });
+  /** The reply's part: its button has the same name, and more after it. */
+  const part = (...args: Parameters<typeof page>) =>
+    page(...args)
+      .split('aria-label="Reply">')[1]
+      ?.split("</section>")[0] ?? "";
+  /** The button that puts it in Approvals. */
+  const submit = (html: string) => html.match(/<button[^>]*>Put in Approvals/)?.[0] ?? "";
+
+  it("offers one where the connector drafts, with AI off too, and nowhere else", () => {
+    expect(part({})).toContain('aria-keyshortcuts="R"');
+    expect(part({})).toContain("Goes to Approvals first.");
+    expect(page({ can_reply: false })).not.toContain('aria-label="Reply"');
+    expect(show(one)).not.toContain('aria-label="Reply"');
+    const off = view(
+      { items: [one], total: 1, selected: one.thread },
+      { enabled: false, reason: null, to: "" },
+    );
+    expect(off).toContain('aria-label="Reply"');
+  });
+
+  it("shows what was written as text, and says that nothing is sent yet", () => {
+    const html = part({}, { drafts: draft("Fine by <b>me</b>") });
+    expect(html).toContain("Fine by &lt;b&gt;me&lt;/b&gt;</textarea>");
+    expect(html).toContain("Nothing is sent until you approve it");
+    expect(submit(html)).not.toContain("disabled");
+    expect(html).not.toContain("Still to fill in");
+    expect(html).not.toContain("Something new came in");
+  });
+
+  it("cannot be handed in empty, twice, next to one that waits, or without a way", () => {
+    const disabled = (...args: Parameters<typeof page>) => submit(part(...args));
+    expect(disabled({}, { drafts: draft(" ") })).toContain("disabled");
+    const drafts = draft("Yes");
+    expect(disabled({}, { drafts, replying: one.thread })).toContain("disabled");
+    expect(disabled({ reply_request: "r1" }, { drafts })).toContain("disabled");
+    expect(disabled({ can_reply: false }, { drafts })).toContain("disabled");
+    // What was written stays in sight.
+    expect(part({ can_reply: false }, { drafts })).toContain("Yes</textarea>");
+  });
+
+  it("points at the gaps, and at a message newer than the draft", () => {
+    const html = part({}, { drafts: draft("Hi, [your answer] by [day].", "talk/older") });
+    expect(html).toContain(">[your answer]</button>");
+    expect(html).toContain(">[day]</button>");
+    expect(html).toContain("Something new came in");
+    expect(gapsIn("a [day] b")).toEqual([{ at: 2, text: "[day]" }]);
+    expect(gapsIn("[x] done, [ ] not, see [this](https://example.com), a[0]")).toEqual([]);
+  });
+
+  it("leads to the one that waits, and marks both kinds on items not selected", () => {
+    const html = part({ reply_request: "r1" });
+    expect(html).toContain("Open Approvals");
+    expect(html).not.toContain('aria-keyshortcuts="R"');
+    expect(show({ ...one, reply_request: "r1" })).toContain("Reply waits in Approvals");
+    expect(view({ items: [one], total: 1, drafts: draft("Yes") })).toContain("Reply begun");
+    expect(canBeginReply(one)).toBe(true);
+    expect(canBeginReply({ ...one, reply_request: "r1" })).toBe(false);
+    expect(canBeginReply(item("b"))).toBe(false);
+  });
+
+  it("starts from the suggested one, and says so when that takes the place of another", () => {
+    const suggestion = {
+      ask: { text: "Kim asks.", sources: [] },
+      reply: "Hi Kim, [your answer]",
+      reply_dropped: false,
+      model: "fake-model",
+      generated_at: "2026-03-10T11:00:00Z",
+    };
+    expect(page({ suggestion })).toContain("Start from this");
+    expect(page({ suggestion }, { drafts: draft("Yes") })).toContain("Replace your reply with");
+    expect(page({ suggestion, can_reply: false })).not.toContain("Start from this");
+    expect(page({ suggestion, reply_request: "r1" })).not.toContain("Start from this");
+  });
+
+  it("keeps each draft by its thread, through a new list", () => {
+    let state = stateOf({ items: [one], total: 1 });
+    state = withDraft(state, one.thread, { text: "Yes", item: one.id });
+    state = withDraft(state, "constructor", { text: "No", item: "talk/z" });
+    state = withList(state, { items: [], total: 0 });
+    expect(draftOf(state, one.thread)?.text).toBe("Yes");
+    state = withDraft(state, one.thread, null);
+    expect(draftOf(state, one.thread)).toBeUndefined();
+    expect(draftOf(state, "constructor")?.text).toBe("No");
+    expect(draftOf(state, "toString")).toBeUndefined();
+  });
+
+  it("says why one did not get there, in the connector's words where it has some", () => {
+    const say = (code: string, detail?: string) =>
+      replyFailureText(new DaemonError(409, code, detail));
+    expect(say("reply_waiting")).toContain("waits there already");
+    expect(say("reply_not_possible", "the talk is locked")).toContain("the talk is locked");
+    expect(say("reply_not_possible")).toContain("cannot be answered");
+    expect(say("bad_request", "zod says")).toBe("Not put in Approvals: the reply is too long.");
+    expect(say("triage_item_changed")).toContain("something new came in");
+    expect(say("unknown_triage_item")).toContain("no longer waits on you");
+    expect(replyFailureText(new Error("x"))).toBe("Not put in Approvals. Request failed.");
   });
 });
 

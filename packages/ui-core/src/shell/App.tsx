@@ -841,6 +841,7 @@ export function App(props: AppProps): ReactNode {
         ai={chat.state.status}
         keys={!palette.open}
         onOpen={(id) => void openTarget({ view: "item", id })}
+        onOpenApprovals={() => goTo("approvals")}
       />
     );
   } else if (view === "work") {

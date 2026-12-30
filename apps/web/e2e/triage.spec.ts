@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 /** What waits on the owner (F4), out of pasted chat. */
 
 const token = process.env.DESKOS_E2E_TOKEN as string;
+const port = Number(process.env.DESKOS_E2E_PORT);
 const views = (page: Page) => page.getByRole("navigation", { name: "Views" });
 
 test("the triage list tells what waits, why, and where from, and follows along", async ({
@@ -159,4 +160,67 @@ test("a suggestion can be stopped", async ({ page }) => {
   await expect(suggestion.getByRole("button", { name: "Suggest" })).toBeEnabled();
   await expect(suggestion).not.toContainText("Written by AI");
   await expect(suggestion.getByRole("status")).toHaveCount(0);
+});
+
+test("a reply starts from the suggested one, waits in Approvals, and is sent from there", async ({
+  page,
+}) => {
+  await page.goto(`/#token=${token}`);
+  await page.getByRole("combobox", { name: "Workspace" }).selectOption({ label: "Front desk" });
+  await views(page).getByRole("button", { name: "Triage", exact: true }).click();
+  const triage = page.getByRole("region", { name: "Triage", exact: true });
+  const mine = triage.locator("li.dk-triage-item").filter({ hasText: "New roof for the shed" });
+  await expect(mine).toBeVisible({ timeout: 20_000 });
+  await mine.getByRole("list", { name: "Why it is here" }).click();
+  const reply = mine.getByRole("region", { name: "Reply" });
+  const field = reply.getByRole("textbox", { name: "Your reply" });
+
+  // From nothing, by key: the letter is not typed, and digits are text here.
+  await page.keyboard.press("r");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await page.keyboard.type("5 days");
+  await expect(field).toHaveValue("5 days");
+  await page.keyboard.press("Escape");
+  await expect(field).not.toBeFocused();
+
+  // It is still there after a look at the source.
+  await page.keyboard.press("s");
+  const suggestion = mine.getByRole("region", { name: "AI suggestion" });
+  await expect(suggestion.getByLabel("Suggested reply")).toHaveText("Hello, [your answer].");
+  await mine
+    .getByRole("list", { name: "Sources" })
+    .getByRole("button", { name: /^Open / })
+    .first()
+    .click();
+  await page.getByRole("region", { name: "Source" }).getByRole("button", { name: "Back" }).click();
+  await expect(field).toHaveValue("5 days");
+
+  // The suggested one takes its place, with its gap selected: typing fills it.
+  await suggestion.getByRole("button", { name: "Replace your reply with this" }).click();
+  await expect(field).toBeFocused();
+  await expect(reply).toContainText("Still to fill in");
+  await page.keyboard.type("the roof is fine");
+  await expect(field).toHaveValue("Hello, the roof is fine.");
+  await expect(reply).not.toContainText("Still to fill in");
+  await page.keyboard.press("Control+Enter");
+  await expect(triage.getByRole("status")).toContainText("Your reply is in Approvals.");
+  await expect(field).toHaveCount(0);
+
+  const comments = async () =>
+    (await page.request.get(`http://127.0.0.1:${port + 1}/comments`)).json();
+  expect(await comments()).toEqual([]);
+  await reply.getByRole("button", { name: "Open Approvals" }).click();
+  const request = page.locator("li.dk-approval").filter({ hasText: "New roof for the shed" });
+  await expect(request).toContainText("Hello, the roof is fine.");
+  await request.getByRole("button", { name: "Approve" }).click();
+  await expect(request).toHaveCount(0);
+  await expect
+    .poll(comments, { timeout: 10_000 })
+    .toEqual([
+      { path: "/repos/acme/yard/issues/12/comments", body: { body: "Hello, the roof is fine." } },
+    ]);
+  // Nothing waits any more, so another can be begun.
+  await views(page).getByRole("button", { name: "Triage", exact: true }).click();
+  await expect(reply.getByRole("button", { name: "Reply" })).toBeVisible({ timeout: 10_000 });
 });
