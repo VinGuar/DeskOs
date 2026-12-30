@@ -100,3 +100,6 @@ Exit: F9, F10, F12 AC met. Startup and idle budgets met.
 - [ ] M8-T04 `docs/PACK_AUTHORING.md`.
 - [ ] M8-T05 Role-adaptation review doc.
 Exit: pack-general works end to end with zero core edits. Two workspaces of different types run side by side with verified isolation.
+
+## M9
+- [ ] M9-T01 do rigorous testing and thinking to ensure its ready to go and that its secure and that its just perfect. then, write down a bunch of ideas / suggestions i can go over that u think we can improve it with like new features or chanigng things etc. rmbr i need this to help me when im working a 9-5 as a swe or ai engineer or whatever i end up doing.
