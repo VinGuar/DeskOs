@@ -139,6 +139,7 @@ test("the kill switch pauses and resumes automation", async ({ page }) => {
   // Counts sit beside the names, so match the start.
   await expect(views.getByRole("button")).toHaveText([
     /^Home$/,
+    /^Work items$/,
     /^Jobs/,
     /^Approvals/,
     /^Modes$/,

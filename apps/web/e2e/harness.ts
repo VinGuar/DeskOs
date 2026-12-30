@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   ClaudeCodeRunner,
+  contextProviderPoint,
   type DeliveryScope,
   definePack,
   PackCatalog,
@@ -70,6 +71,8 @@ writeFileSync(
         type: "employer",
         path: path.join(root, "work"),
         packs: ["garden"],
+        // Facts about work items follow a change within a second or so (F3).
+        context: { update_within_seconds: 20 },
         // Places to paste (M4-T02): one of each kind. The other workspace has none.
         connectors: [
           { id: "team-chat", kind: "chat", provider: "paste", capabilities: ["read"] },
@@ -158,6 +161,30 @@ writeFileSync(
   path.join(root, "home", "Budget.md"),
   "# Budget plan\n\nThe budget is due Friday. Sam has the numbers.\n",
 );
+
+/** A note the owner wrote. */
+function writeNote(workspace: string, name: string, lines: string[]): void {
+  const file = path.join(root, workspace, name);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const at = "2026-01-01T09:00:00Z";
+  const fields = [`created_at: ${at}`, `updated_at: ${at}`, ...lines];
+  writeFileSync(file, `---\n${fields.join("\n")}\n---\n`);
+}
+
+// Work items for the briefs (F3): one the garden pack knows about, one that is done.
+writeNote("work", "Work/Pond.md", [
+  "id: pond",
+  "type: work-item",
+  "title: Repair the pond",
+  "status: in_progress",
+  "due: 2026-03-04",
+]);
+writeNote("work", "Work/Fence.md", [
+  "id: fence",
+  "type: work-item",
+  "title: Paint the fence",
+  "status: done",
+]);
 
 // An approved reply that an earlier run could not send.
 const unsentDir = path.join(root, "work", ".deskos", "unsent");
@@ -317,6 +344,31 @@ const garden = definePack({
         ctx.contribute(panelPoint, "weather", { title: "Weather", component: "garden.weather" });
       },
     },
+    {
+      id: "context",
+      register(ctx) {
+        ctx.contribute(contextProviderPoint, "diary", {
+          label: "Garden diary",
+          collect: async ({ id }) =>
+            id !== "pond"
+              ? []
+              : [
+                  {
+                    label: "Diary",
+                    value: "Drained the <b>pond</b>",
+                    observed_at: "2026-01-02T09:00:00Z",
+                    activity: "item",
+                  },
+                  {
+                    label: "Delivery",
+                    value: "The liner has not come",
+                    blocking: true,
+                    next: "Call the shop about the liner",
+                  },
+                ],
+        });
+      },
+    },
   ],
 });
 
@@ -414,6 +466,18 @@ const control = createServer((req, res) => {
     // Placement off is what an OS DeskOS cannot drive yet looks like.
     desk.caps = { ...desk.caps, windowLayout: url.searchParams.get("place") !== "0" };
     reply(200, { capabilities: desk.capabilities() });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/thread") {
+    // A note about the pond, written by hand outside DeskOS.
+    const title = url.searchParams.get("title") ?? "Untitled";
+    writeNote("work", `Threads/${title}.md`, [
+      `id: thread-${title.length}`,
+      "type: thread",
+      `title: ${title}`,
+      "work_item: pond",
+    ]);
+    reply(200, {});
     return;
   }
   if (req.method !== "POST" || url.pathname !== "/seed") {

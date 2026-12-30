@@ -3690,3 +3690,96 @@ select.dk-input {
   gap: 8px;
   max-width: 50%;
 }
+
+/* Work items and their briefs */
+.dk-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.dk-work .dk-page-head {
+  margin-bottom: 4px;
+}
+
+.dk-work .dk-page-title {
+  overflow-wrap: anywhere;
+}
+
+.dk-table tr[data-work-item] {
+  cursor: pointer;
+}
+
+.dk-table tr[data-work-item]:hover td {
+  background: var(--dk-hover);
+}
+
+.dk-brief-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+
+.dk-brief-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.dk-brief-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+}
+
+.dk-brief-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 10px 16px;
+}
+
+.dk-brief-fact + .dk-brief-fact {
+  border-top: 1px solid var(--dk-border);
+}
+
+.dk-brief-fact-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--dk-text-3);
+  font-size: 12.5px;
+}
+
+.dk-brief-fact-head .dk-link {
+  margin-left: auto;
+}
+
+.dk-brief-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dk-brief-value {
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.dk-brief-next {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  overflow-wrap: anywhere;
+}
+
+.dk-brief-next-text {
+  font-size: 15px;
+  font-weight: 600;
+}

@@ -53,6 +53,7 @@ import { type PastesState, PastesView, usePastes } from "./pastes.tsx";
 import { type NavItem, type NavView, Sidebar, type Theme } from "./sidebar.tsx";
 import { EmptyState } from "./ui.tsx";
 import { ApprovalsList, AuditTable, CommandPaletteView } from "./views.tsx";
+import { BriefPage, isFinished, useWork, type WorkState, WorkView, workLabels } from "./work.tsx";
 
 export type { NavView, Theme } from "./sidebar.tsx";
 
@@ -109,6 +110,7 @@ export interface AppProps {
     modes: Partial<ModesState>;
     pastes: Partial<PastesState>;
     connectors: Partial<ConnectorsState>;
+    work: Partial<WorkState>;
   }>;
 }
 
@@ -189,6 +191,14 @@ export function App(props: AppProps): ReactNode {
     paused,
     onUnauthorized: fail,
     ...(init.connectors ? { initial: init.connectors } : {}),
+  });
+
+  const work = useWork({
+    client,
+    stream,
+    workspaceId: current,
+    onUnauthorized: fail,
+    ...(init.work ? { initial: init.work } : {}),
   });
 
   const loadPending = useCallback(
@@ -283,13 +293,17 @@ export function App(props: AppProps): ReactNode {
   const goTo = useCallback(
     (v: NavView) => {
       if (v === "jobs") openReview(null);
+      if (v === "work") {
+        work.open(null);
+        work.refresh();
+      }
       if (v === "pastes") pastes.refresh();
       if (v === "connectors") connectors.refresh();
       // A connector may have been signed in since the list was loaded.
       if (v === "approvals" && current !== null) void loadPending(current);
       setView(v);
     },
-    [openReview, pastes.refresh, connectors.refresh, current, loadPending],
+    [openReview, work.open, work.refresh, pastes.refresh, connectors.refresh, current, loadPending],
   );
 
   const openJobPage = useCallback(
@@ -298,6 +312,14 @@ export function App(props: AppProps): ReactNode {
       setView("jobs");
     },
     [openReview],
+  );
+
+  const openBrief = useCallback(
+    (id: string) => {
+      work.open(id);
+      setView("work");
+    },
+    [work.open],
   );
 
   /** Home with a conversation (or a new one), its box ready to type in. */
@@ -531,12 +553,14 @@ export function App(props: AppProps): ReactNode {
 
   const labels = jobLabels(vocabulary);
   const askLabels = chatLabels(vocabulary);
+  const itemLabels = workLabels(vocabulary);
   const waitingJobs = jobs.filter((j) => needsOwner(j.state)).length;
   // Only where it is set up, or open: most workspaces never need it.
   const hasPastes =
     view === "pastes" || (pastes.state.places ?? []).length > 0 || pastes.state.problems.length > 0;
   const nav: NavItem[] = [
     { id: "home", label: "Home", icon: "home" },
+    { id: "work", label: itemLabels.plural, icon: "task" },
     {
       id: "jobs",
       label: labels.job.plural,
@@ -563,10 +587,12 @@ export function App(props: AppProps): ReactNode {
     { id: "audit", label: "Audit log", icon: "log" },
   ];
   const jobsWord = labels.job.plural;
+  const { singular: itemWord, plural: itemsWord } = itemLabels;
 
   const commands = useMemo<PaletteCommand[]>(() => {
     const views: [NavView, string][] = [
       ["home", "Home"],
+      ["work", itemsWord],
       ["jobs", jobsWord],
       ["approvals", "Approvals"],
       ["modes", "Modes"],
@@ -625,6 +651,16 @@ export function App(props: AppProps): ReactNode {
     for (const t of ["light", "dark", "system"] as const) {
       list.push({ id: `theme.${t}`, title: `Theme: ${t}`, run: () => chooseTheme(t) });
     }
+    // Last, so a long list does not push the rest out of sight.
+    for (const item of work.state.items ?? []) {
+      if (isFinished(item)) continue;
+      list.push({
+        id: `work.${item.id}`,
+        title: `${itemWord}: ${item.title}`,
+        keywords: ["where i left off", "brief", "resume"],
+        run: () => openBrief(item.id),
+      });
+    }
     return list;
   }, [
     workspaces,
@@ -634,6 +670,10 @@ export function App(props: AppProps): ReactNode {
     toggleChatPanel,
     openChat,
     goTo,
+    openBrief,
+    itemWord,
+    itemsWord,
+    work.state.items,
     jobsWord,
     modes.state.modes,
     modes.state.desk,
@@ -743,6 +783,20 @@ export function App(props: AppProps): ReactNode {
         <p className="dk-loading">Loading…</p>
       ) : (
         <JobsView jobs={jobs} labels={labels} onOpen={openJobPage} onHome={() => openChat(null)} />
+      );
+  } else if (view === "work") {
+    content =
+      work.state.openId !== null ? (
+        <BriefPage
+          key={work.state.openId}
+          brief={work.state.brief}
+          error={work.state.briefError}
+          labels={itemLabels}
+          onBack={() => work.open(null)}
+          onOpenSource={(src) => void openSource(src)}
+        />
+      ) : (
+        <WorkView state={work.state} labels={itemLabels} onOpen={openBrief} />
       );
   } else if (view === "source") {
     content = source.item ? (

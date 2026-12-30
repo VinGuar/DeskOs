@@ -304,6 +304,29 @@ describe("DaemonClient", () => {
     ]);
   });
 
+  it("reads work items and a brief, with the id in the query", async () => {
+    const item = { id: "w/1 ?", title: "Pond", status: "open", path: "Pond.md" };
+    const brief = {
+      work_item: item,
+      captured_at: null,
+      last: null,
+      state: [],
+      blocking: [],
+      next: null,
+    };
+    const { fetchImpl, seen } = fakeFetch((url) => ({
+      status: 200,
+      body: url.includes("/brief") ? { brief } : { work_items: [item], total: 7 },
+    }));
+    const client = new DaemonClient({ baseUrl: "", token, fetch: fetchImpl });
+    expect(await client.workItems("w")).toEqual({ items: [item], total: 7 });
+    expect(await client.workItemBrief("w", "w/1 ?")).toEqual(brief);
+    expect(seen.map((s) => s.url)).toEqual([
+      "/api/workspaces/w/work-items",
+      "/api/workspaces/w/work-items/brief?id=w%2F1+%3F",
+    ]);
+  });
+
   it("puts source and note ids in the query, where paths are safe", async () => {
     const { fetchImpl, seen } = fakeFetch((url) =>
       url.includes("/chat/source")

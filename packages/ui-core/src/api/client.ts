@@ -291,6 +291,40 @@ export const syncedItemViewSchema = z.looseObject({
 });
 export type SyncedItemView = z.output<typeof syncedItemViewSchema>;
 
+export const workItemViewSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  status: z.string(),
+  path: z.string(),
+  due: z.string().optional(),
+  priority: z.string().optional(),
+});
+export type WorkItemView = z.output<typeof workItemViewSchema>;
+
+/** Something known about a work item. Gathered from outside: untrusted text. */
+export const briefFactSchema = z.looseObject({
+  provider: z.string(),
+  label: z.string(),
+  value: z.string(),
+  /** Opens like a citation. */
+  source: z.looseObject({ kind: z.string(), id: z.string() }).optional(),
+  observed_at: z.string().optional(),
+  occurs_at: z.string().optional(),
+});
+export type BriefFactView = z.output<typeof briefFactSchema>;
+
+/** Where the owner left off with a work item (F3). */
+export const briefSchema = z.looseObject({
+  work_item: workItemViewSchema,
+  /** When the facts last changed. Null: nothing was gathered yet. */
+  captured_at: z.string().nullable(),
+  last: briefFactSchema.nullable(),
+  state: z.array(briefFactSchema),
+  blocking: z.array(briefFactSchema),
+  next: z.looseObject({ text: z.string(), because: briefFactSchema }).nullable(),
+});
+export type BriefView = z.output<typeof briefSchema>;
+
 const zoneViewSchema = z.union([
   z.string(),
   z.looseObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
@@ -887,6 +921,27 @@ export class DaemonClient {
       z.object({ note: noteViewSchema }),
     );
     return r.note;
+  }
+
+  /** Work items, unfinished first. `total` can be more than what came. */
+  async workItems(workspaceId: string): Promise<{ items: WorkItemView[]; total: number }> {
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/work-items`,
+      z.object({ work_items: z.array(workItemViewSchema), total: z.number() }),
+    );
+    return { items: r.work_items, total: r.total };
+  }
+
+  /** Fails with `unknown_work_item` once it is gone. */
+  async workItemBrief(workspaceId: string, id: string): Promise<BriefView> {
+    const query = new URLSearchParams({ id });
+    const r = await this.#call(
+      "GET",
+      `${ws(workspaceId)}/work-items/brief?${query.toString()}`,
+      z.object({ brief: briefSchema }),
+    );
+    return r.brief;
   }
 
   async modes(workspaceId: string): Promise<{ modes: ModeEntryView[]; desk: DeskView }> {

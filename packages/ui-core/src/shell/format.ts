@@ -63,3 +63,15 @@ export function formatUntil(iso: string, now: number = Date.now()): string {
   const d = Math.round(h / 24);
   return d === 1 ? "tomorrow" : `in ${d} days`;
 }
+
+/**
+ * A day in the owner's locale, with the time when asked and there is one. A
+ * date alone is that day everywhere: read as an instant it would be the day
+ * before, west of Greenwich.
+ */
+export function formatDay(iso: string, withTime = false): string {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  const d = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])) : new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return withTime && !day ? d.toLocaleString() : d.toLocaleDateString();
+}

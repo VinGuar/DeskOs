@@ -1059,6 +1059,17 @@
 - Known gap: a job's own pull request is found by its branch only when the item's text names that branch; the link from job to pull request is not followed, as nothing sets a job's `work_item` yet.
 - For 2b-2, decided: ask GitHub's GraphQL API, only for this. Checked in the docs on 2026-12-30: the REST review comments carry nothing about being resolved; GraphQL has `PullRequest.reviewThreads` with `isResolved` and `isOutdated`; a user gets 5,000 points an hour and a call costs its connections' requests divided by 100, at least 1, so asking about the open pull requests each round is cheap. The earlier no to GraphQL (GitHub client) was about the whole sync and stands. Not confirmed: which permission a fine-grained token needs for `reviewThreads`, so a refusal must only mean "no such facts", never a failed sync.
 
+## 2026-12-30: The brief in the app (M5-T02, part 2b)
+- A view of its own in the sidebar, after Home, named with the pack's word for `work_item` ("Work items", "Tickets" with pack-swe). Always there, also when empty: the empty view says how to get one. Alternative: a panel on Home; rejected, a brief needs the page.
+- Order of the parts: last thing done, in the way, next step, where it stands. SPEC F3 lists the state before what is in the way; the state is the longest part, so it goes last to keep the others on one screen.
+- Finished work leaves out "In the way" and "Next step". Nothing gathered yet is told apart from nothing known. Status `blocked` without a blocking fact says that no fact tells by what.
+- The next step names the fact it follows from. A fact with a source has an Open button that goes through `chat/source`, like a citation; back returns to the brief.
+- Facts are plain text. One with line breaks is shown preformatted.
+- `useWork` lives in the shell. It reads the list and the open brief again on every `work_item.changed`, 200 ms after the first of a burst, and when the live connection comes back, since nothing tells what was missed. A failed read keeps what was on screen, except when the item is gone.
+- The palette has one command per unfinished work item, last in the list so many of them do not hide the rest.
+- A date alone is shown as that day in every time zone (`formatDay`).
+- "Restore" with the matching mode is not in this part (2c). No new dependencies.
+
 ## 2026-12-30: The brief from facts alone (M5-T02, part 2a)
 - Part 2 was split: 2a (this) is the brief in core, its routes, and a live event; 2b is the UI.
 - Core cannot tell from a label what a fact means for the work, and must not know a pack's words. So a provider may mark its facts, all optional: `activity` (work done at `observed_at`: `item`, or `workspace` when nothing says on which item), `blocking`, and `next` (one short instruction). They are stored in the snapshot and cleaned like the rest of a fact. Alternative: core matching on provider ids and labels; rejected, each pack would need a change in core.
