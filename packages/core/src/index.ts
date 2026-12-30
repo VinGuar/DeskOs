@@ -664,6 +664,7 @@ export {
   triageSender,
 } from "./triage/notes.ts";
 export { findQuestion } from "./triage/question.ts";
+export { foldThreads, MAX_THREAD_EVIDENCE } from "./triage/thread.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
 export {

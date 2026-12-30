@@ -1387,3 +1387,14 @@
 - The first deadline wins, the question's own before the rest. Mail: the text before the subject.
 - GitHub: reviews and open comments. An item of open comments has the date of its newest comment, so words from an older one are not used. Descriptions of pull requests and issues are not read for deadlines: their item date is that of the last change.
 - A deadline in a text is the sender's claim. It is a date and nothing else (AC6), but anybody can write "by today": M5-T04 must not let it alone lift an item to the top.
+
+## 2026-12-30: Folding a thread (M5-T03, part 2a)
+- `foldThreads(items, { now })` in `packages/core/src/triage/thread.ts` gives one `TriageItem` per thread, made of what in it still waits on the owner. No new type: a folded item is a triage item with more evidence. Pure, and the same for any order of the input (AC1).
+- The owner's own later message answers everything before it in that thread. Same moment or no time: still open, rather one too many than one missed. A thread with nothing open gives no item.
+- States outlast an own message: `review_asked`, `assigned`, `unresolved`, and two more than the plan had. `changes_asked`: GitHub marks it done itself (a later verdict, or asked to look again), and a comment by the owner does not. `invitation`: only an answer in the calendar ends it. An item with a state stays whole, its question included.
+- An invitation to something that has begun is dropped, a whole day once it is over everywhere (UTC-12). That needs the time, so `now` is an option here and `triageItemOf` stays free of it. The list must therefore be folded again as time passes: fold when it is read. Any other deadline that has passed stays: it is overdue.
+- Shown as (id, title, sender, ask): the newest item that asks something, else the newest with a signal, else the newest. `at` is that of the newest open item. A calendar series is its next date. `id` changes as a thread goes on, `thread` does not: feedback and "done" marks (M5-T04, T05) must be kept by `thread`.
+- Deadline: a person's later date replaces their earlier one; of several people's dates the earliest counts. Alternative: always the earliest. Rejected: "Friday is fine too" would never count.
+- Signals are those of all open items together, except `bulk`, which needs all of them: one answer by hand makes a mailing's thread a conversation.
+- At most 20 items of evidence, the one shown first. Part 2b must put both sources' links in front of that cut.
+- Known limit: "@login" in the description of a pull request (`names_me` alone) can come back after the owner's own review, because the item's time is that of the last change.
