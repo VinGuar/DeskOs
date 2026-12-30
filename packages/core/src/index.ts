@@ -168,6 +168,7 @@ export {
 export {
   type DescribedItem,
   type ItemDescriber,
+  type RelatedItem,
   SyncedContextSource,
 } from "./chat/synced-source.ts";
 export { type Clock, systemClock, type TimerHandle } from "./clock.ts";
@@ -265,6 +266,31 @@ export {
   type UnsentStoreOptions,
   unsentSchema,
 } from "./connectors/unsent-store.ts";
+export {
+  EventsContextProvider,
+  type RelatedItems,
+  ThreadsContextProvider,
+} from "./context/core-providers.ts";
+export {
+  type ContextProvider,
+  type ContextSubject,
+  contextProviderPoint,
+  DEFAULT_PROVIDER_TIMEOUT_MS,
+  factRef,
+  type GatheredContext,
+  type GatherOptions,
+  gatherContext,
+  MAX_FACT_CHARS,
+  MAX_FACTS_PER_PROVIDER,
+  type ProvidedFact,
+  parseFactRef,
+} from "./context/provider.ts";
+export {
+  type References,
+  referencesOf,
+  textHasLink,
+  tidyLink,
+} from "./context/references.ts";
 export {
   type CreateJobInput,
   JOB_LIMITS,

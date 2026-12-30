@@ -67,6 +67,8 @@ export const contextFactSchema = z.looseObject({
   value: z.string(),
   source_ref: z.string().min(1).optional(),
   observed_at: noteTimestampSchema.optional(),
+  /** When it takes place, for something on a timeline. A date alone is a whole day. */
+  occurs_at: noteTimestampSchema.optional(),
 });
 export type ContextFact = z.output<typeof contextFactSchema>;
 

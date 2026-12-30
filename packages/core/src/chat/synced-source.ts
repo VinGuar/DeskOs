@@ -7,7 +7,9 @@ import {
   type ItemDescription,
   type RawItem,
 } from "../connectors/connector.ts";
+import { record, text } from "../connectors/describe.ts";
 import type { SyncedItem, SyncedItemStore } from "../connectors/synced-items.ts";
+import { type References, textHasLink, tidyLink } from "../context/references.ts";
 import {
   type ChatContextSource,
   type ContextItem,
@@ -40,6 +42,26 @@ export interface DescribedItem extends ItemDescription {
   occurred_at?: string;
 }
 
+/** An item that has to do with something, as `related` finds it. */
+export interface RelatedItem {
+  /** `<connector id>/<source id>`. */
+  id: string;
+  kind: DescribedKind;
+  title: string;
+  /** Named by id or address, or in a conversation where one is. Otherwise only the words fit. */
+  linked: boolean;
+  /** When it happened, epoch ms. */
+  at?: number;
+  /** The same for every message of one conversation. */
+  thread?: string;
+  /** Events: a moment, or a date for a whole day. */
+  starts?: string;
+  ends?: string;
+}
+
+/** Items read to see whether they hold an address, per connector and address. */
+const LINK_CANDIDATES = 50;
+
 /** Background items when nothing else would be sent: what is coming up and what just came in. */
 const RECENT_ITEMS = 10;
 const EVENTS_BEHIND_MS = 2 * 3600_000;
@@ -55,8 +77,15 @@ interface Doc {
 
 interface Known {
   kind: DescribedKind;
+  title: string;
   /** When it happened, epoch ms. */
   at: number | undefined;
+  /** Its own address, tidied. */
+  link: string | undefined;
+  /** Messages and mail: the conversation, within the connector. */
+  thread: string | undefined;
+  starts: string | undefined;
+  ends: string | undefined;
 }
 
 class ConnectorIndex {
@@ -206,6 +235,93 @@ export class SyncedContextSource implements ChatContextSource {
     };
   }
 
+  /**
+   * Items of these kinds that have to do with something: those it names by id
+   * or address, those that hold an address it names, those with every word of
+   * its title, and the rest of their conversations. In no useful order.
+   */
+  async related(
+    refs: Omit<References, "notes">,
+    kinds: readonly DescribedKind[],
+    signal: AbortSignal,
+  ): Promise<RelatedItem[]> {
+    const out: RelatedItem[] = [];
+    for (const { id: connector, provider } of this.#connectors()) {
+      const index = await this.#ready(connector, provider);
+      if (signal.aborted) return out;
+      /** Source id to whether it is linked. */
+      const found = new Map<string, boolean>();
+      const wanted = (sourceId: string): boolean => {
+        const known = index.known.get(sourceId);
+        return known !== undefined && kinds.includes(known.kind);
+      };
+
+      const words = refs.words.join(" ");
+      if (words !== "") {
+        for (const sourceId of allWords(index, words)) {
+          if (wanted(sourceId)) found.set(sourceId, false);
+        }
+      }
+      for (const id of refs.ids) {
+        const parts = splitId(id);
+        if (parts?.connector === connector && wanted(parts.sourceId))
+          found.set(parts.sourceId, true);
+      }
+      if (refs.links.length > 0) {
+        for (const [sourceId, { link }] of index.known) {
+          if (link !== undefined && refs.links.includes(link) && wanted(sourceId))
+            found.set(sourceId, true);
+        }
+      }
+      for (const link of refs.links) {
+        const candidates = allWords(index, link.slice("https://".length), true)
+          .filter((sourceId) => wanted(sourceId) && found.get(sourceId) !== true)
+          .sort((a, b) => (index.known.get(b)?.at ?? 0) - (index.known.get(a)?.at ?? 0))
+          .slice(0, LINK_CANDIDATES);
+        for (const sourceId of candidates) {
+          if (signal.aborted) return out;
+          const read = await this.#describe(connector, sourceId);
+          if (read && textHasLink(read.description.text, link)) found.set(sourceId, true);
+        }
+      }
+
+      const threads = new Map<string, boolean>();
+      for (const [sourceId, linked] of found) {
+        const thread = index.known.get(sourceId)?.thread;
+        if (thread !== undefined) threads.set(thread, linked || threads.get(thread) === true);
+      }
+      if (threads.size > 0) {
+        for (const [sourceId, { thread }] of index.known) {
+          const linked = thread === undefined ? undefined : threads.get(thread);
+          if (linked !== undefined && wanted(sourceId)) found.set(sourceId, linked);
+        }
+      }
+
+      for (const [sourceId, linked] of found) {
+        const known = index.known.get(sourceId);
+        // Gone while the candidates were read.
+        if (!known) continue;
+        const { kind, title, at, thread, starts, ends } = known;
+        out.push({
+          id: `${connector}/${sourceId}`,
+          kind,
+          title,
+          linked,
+          ...(at === undefined ? {} : { at }),
+          ...(thread === undefined ? {} : { thread: `${connector}/${thread}` }),
+          ...(starts === undefined ? {} : { starts }),
+          ...(ends === undefined ? {} : { ends }),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Hears of every change to what the connectors brought in. Returns the way to stop. */
+  watch(changed: () => void): () => void {
+    return this.#items.subscribe(() => changed());
+  }
+
   #connectors(): readonly { id: string; provider: string }[] {
     const connectors = this.#host.describing();
     const ids = new Set(connectors.map((c) => c.id));
@@ -290,9 +406,38 @@ export class SyncedContextSource implements ChatContextSource {
     const at = item.occurred_at === undefined ? Number.NaN : Date.parse(item.occurred_at);
     index.known.set(sourceId, {
       kind: description.kind,
+      title: description.title,
       at: Number.isFinite(at) ? at : undefined,
+      link: description.link === undefined ? undefined : (tidyLink(description.link) ?? undefined),
+      ...placeOf(description.kind, item),
     });
   }
+}
+
+/** Which conversation an item is in, or when an event is, from the shapes the connectors share. */
+function placeOf(kind: DescribedKind, item: RawItem): Pick<Known, "thread" | "starts" | "ends"> {
+  const data = record(item.data);
+  const none = { thread: undefined, starts: undefined, ends: undefined };
+  if (kind === "message" || kind === "email") {
+    // The message that starts a chat thread has no `thread_id`: its own id is the thread's.
+    return { ...none, thread: text(data?.thread_id) ?? text(data?.id) };
+  }
+  if (kind !== "event") return none;
+  const end = record(data?.end);
+  const endsAt = text(end?.dateTime);
+  return {
+    ...none,
+    starts: item.occurred_at ?? text(record(data?.start)?.date),
+    // Some calendars give a time without its offset: not a moment.
+    ends: endsAt && /(?:Z|[+-]\d{2}:\d{2})$/i.test(endsAt) ? endsAt : text(end?.date),
+  };
+}
+
+/** Source ids of items with all of these words, whole ones, or with `prefix` their beginnings too. */
+function allWords(index: ConnectorIndex, words: string, prefix = false): string[] {
+  return index.search
+    .search(words, { fields: ["title", "text"], combineWith: "AND", fuzzy: false, prefix })
+    .map((hit) => String(hit.id));
 }
 
 function splitId(id: string): { connector: string; sourceId: string } | null {
