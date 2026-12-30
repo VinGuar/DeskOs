@@ -425,6 +425,35 @@ export {
   type TestRunResult,
 } from "./jobs/test-run.ts";
 export {
+  ACTION_ITEM_FLAGS,
+  ACTION_ITEMS_PROMPT_VERSION,
+  ACTION_ITEMS_SYSTEM_PROMPT,
+  type ActionItem,
+  type ActionItemFlag,
+  actionItemSchema,
+  type ExtractionResult,
+  MAX_ACTION_ITEMS,
+  MAX_MEETING_CHARS,
+  type Meeting,
+  type MeetingEvent,
+  MeetingExtractor,
+  type MeetingExtractorOptions,
+  type MeetingItems,
+  type MeetingText,
+  meetingEvent,
+  meetingItemsSchema,
+  prepareMeeting,
+  readActionItems,
+} from "./meetings/action-items.ts";
+export {
+  type MeetingPerson,
+  matchPerson,
+  meetingPersonSchema,
+  peopleListed,
+  readTranscript,
+  speakersIn,
+} from "./meetings/people.ts";
+export {
   type ActivationItem,
   type ActivationItemStatus,
   type ActivationResult,

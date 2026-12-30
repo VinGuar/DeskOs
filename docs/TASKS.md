@@ -73,7 +73,7 @@ Exit: connectors sync into a workspace, health visible, no writes possible witho
 - [x] M5-T03 Triage ingestion, normalization, dedupe. Part 1a done: the triage item, from mail, chat, and invitations. Part 1b done: GitHub. Part 1c done: deadlines in text. Part 2a done: one item per thread. Part 2b done: joining across sources. Part 3 done: the daemon keeps the list and serves it. Green on all six in CI run 52765077502 (`9f5f204`).
 - [x] M5-T04 Deterministic ranking and reasons, feedback weights, AI ask-extraction and draft replies. Part 1 done: ranking with reasons. Part 2a done: the owner's "wrong priority" marks in the ranking (core). Part 2b done: the marks are kept, and a daemon route sets them. Part 3a done: the AI pass in core, a traceable ask and a reply to start from. Part 3b done: the daemon makes one when asked, and serves it with its item. Part 3c done: a reply is drafted into Approvals and sent once approved, with a test over every send path (AC4). Part 4 done: failing checks as a signal from the SWE pack, through an extension point. CI run 52780308336 (`3fa07b4`).
 - [x] M5-T05 Triage UI with keyboard-first flow. Part 1: the list, reading only. Part 2: the keyboard flow and marking a priority. Part 3a: suggestions. Part 3b: replies.
-- [ ] M5-T06 Meeting to agents: extraction, review list, WorkItem and Job creation.
+- [ ] M5-T06 Meeting to agents: extraction, review list, WorkItem and Job creation. Part 1: extraction in core. Part 2: in the daemon. Part 3: the review list. Part 4: repositories (pack-swe).
 - [ ] M5-T07 Eval harness with fixtures for F3, F4, F5.
 - [ ] M5-T08 Ask (F13) sources for meetings (transcripts, decisions, action items) and triage items.
 Exit: F3, F4, F5 AC met. v1 usable product. Owner dogfoods for a week.

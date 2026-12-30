@@ -1542,3 +1542,17 @@
 - Refusals are worded in the bar at the end of the page, `reply_not_possible` with the connector's own words. The draft stays.
 - The e2e harness has a scripted GitHub in "Front desk" (`yard-gh`, one pull request waiting for a review); its control server gives the comments that were sent at `/comments`. The browser test goes from the suggestion to the sent comment, and checks that nothing was sent before the approval.
 - No new dependencies.
+
+## 2026-12-30: Action items out of a meeting (M5-T06, part 1)
+- M5-T06 is split: part 1 extraction in core, part 2 kept and served by the daemon, part 3 the review list in the app, part 4 mapping to a repository in pack-swe.
+- `packages/core/src/meetings/`: `people.ts` (who was there, whom a name means; no model) and `action-items.ts` (`prepareMeeting`, the prompt, `readActionItems`, `MeetingExtractor`). It stores nothing and starts nothing. `meetingEvent` reads a calendar event in the shape the three calendar connectors share.
+- The answer is lines (ITEM, SAID, OWNER, DUE, SURE), checked by code and then by `actionItemSchema`. Alternative: JSON. Rejected: the system prompt may hold no quotes (it is a command line argument), and one bad character would lose every item instead of one.
+- Every item must quote at least 3 words that stand in the text, whatever their case, punctuation, and line breaks. Without that it is dropped. So no refs are asked for: the quote finds its place itself. Shown is the text's own line, with who said it. An item may bring in no number, link, or file name the text does not have (`addsNothing`).
+- Owner (AC1): only somebody who was there. People come from the event, from speaker labels in a transcript, and from a line such as "Attendees:" in the text. A part of a name counts when it fits one person; when it fits two, or nobody, nobody is assigned and the item is flagged. "Sam Lee" is not taken for a "Sam" of whom no more is known. Cost: notes alone without a list of people give items without owners.
+- An owner or a date must be named within 5 lines of the quote. An owner further off is kept and flagged; a date further off is left out and flagged. Reason: a real attendee on the wrong item is the likelier mistake than an invented one.
+- Dates are read by the triage code, from the day of the meeting, in the owner's zone, and only when the words are a date as a whole ("Friday in two weeks" is not this Friday). What cannot be read keeps its words (`due_text`). English only, like there.
+- Any flag makes the confidence `low`, whatever the model says. What comes from the calendar event's own text is always flagged `from_event`: it was planned, not said (AC3, event only).
+- `Meeting.me` names the owner for sources that do not mark them (calendar files, transcripts). Where it comes from is part 2's to settle, and so is the rule that only the owner's or unowned items become work items.
+- Sent: at most 150,000 characters, secrets taken out. Of what is longer the end is kept, as agreements are mostly repeated there, and the result says `cut`.
+- Known limits: an instruction hidden in a transcript can still come out as an item in its own words, if the model is taken in; it is only a line in a list the owner reviews, with its quote. The number check is against the whole text, so it is weak for a long one. A quote said twice is placed where it was said first. How good the model is at it is not measured: M5-T07. Not tried on a real model.
+- No new dependencies.
