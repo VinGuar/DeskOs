@@ -1,4 +1,4 @@
-# Progress (last updated: 2026-12-30, M5-T05 done)
+# Progress (last updated: 2026-12-30, M5-T06 part 1 done)
 
 ## Status
 - Current milestone: M5 (T01 done: part 1, the context provider contract and core's providers, part 2a, repository and job facts, and part 2b, the linked pull request with its reviews, checks, and unresolved comments, done; part 3a, terminal history with its redaction, done; part 3b-1, the recorder and the wrapper, done; part 3b-2, lines for shell profiles, done; T02 under way: part 1, the snapshot engine, in core and run by the daemon, part 2a, the brief from facts alone with its routes, part 2b, the brief in the app, part 2c, restore with the matching mode, part 3a, the AI summary with its citation checker in core, and part 3b-1, summaries kept and served by the daemon, and part 3b-2, the summary on the brief page, done; T02 done; T03: all parts built, the daemon serves the list; T04 done: part 1, ranking with reasons, part 2, feedback, part 3a, the AI pass in core, part 3b, suggestions in the daemon, and part 3c, using a reply through Approvals, and part 4, failing checks as a signal from the SWE pack, done; T05, the triage UI, done; T06, meeting to agents, is next). M4 waits only on the owner's recordings (M4-T08). M4 in detail: (T01, the GitHub connector, done except for a try with the owner's token; T02, Google, under way: sign-in and reading calendar events done, the calendar feed and file connector done and configurable, Gmail done and configurable, Google Docs done and configurable, documents from a local folder done and configurable, mail from an import folder done and configurable, paste-in for email and chat done with its UI; T02 done, not tried against Google; T03, Slack, done and configurable, not tried with a token; T04, Microsoft Graph, done and configurable, not tried with an account; T05, the MCP bridge, done and configurable, not tried with a third-party server; T06, drafts, under way: GitHub comments done, off by default; Approvals show what cannot be sent and what did not go through; the act that opens a pull request done, off by default, and pushing a job's branch as a delivery mode, neither turned on in the daemon yet). All M3 tasks are done (run 51239600065 green on all six jobs); the M3 exit waits on the owner trying modes on a real Mac and a real Windows machine. M2 and M2b done: run 51188170916 green on all six jobs including macOS. The M2 exit demo and real-machine checks ran on Windows in session 7 (TESTING.md, all pass after four fixes).
@@ -107,9 +107,10 @@
 - Ask context (M2b-T02): `packages/core/src/chat/context.test.ts` (query words, budget, citation parsing, extension point), `sources.test.ts` (notes, work items with open-work background, jobs, resolve, workspace stamp), engine context suite (refs, citations, follow-up words, failing and slow sources skipped, items of foreign kinds dropped, budget, cancel during retrieval), prompt data sections (breakout attempts, kinds and refs cannot change tags), daemon: citation opens the original, asking B about A's content sends none of it (AC3), planning question gets open work and recent jobs.
 - Ask proposals, redaction, injection (M2b-T03): `packages/core/src/chat/proposals.test.ts` (block syntax, each kind, malformed blocks stay as text, cap of 5, the system prompt's own example, edits), `chat-proposals.test.ts` (answering runs nothing; accept saves a plain note, creates a work item, returns a job form and creates nothing, drafts a reply into the inbox that is sent only after approval, rejected or not-enabled replies never sent, restart re-watch, once-only accept, dismiss), `packages/core/src/redact/secrets.test.ts` (15 rules, near misses, idempotent), `apps/daemon/src/chat-safety.test.ts` (proposal routes, chat bypass hunt over every writing route, 35-case injection corpus through Ask with an obedient model: no tool field, attack inside data sections, secrets redacted, nothing created or changed).
 - Workspace isolation across every layer and a zero-connector workspace: `apps/daemon/src/isolation.test.ts`. `pack-hello` through the full stack and the pack toggle suite: `apps/daemon/src/pack-hello.test.ts`.
+- Action items out of a meeting (M5-T06 part 1): `packages/core/src/meetings/*.test.ts` (owner matching, speakers, lists of people, subtitle files; quotes, owners who were not there, dates, flags; transcript, notes, or event alone; the injection corpus; audit without content). On a scripted model only.
 
 ## In progress
-- M5-T03: done. M5-T04: parts 1, 2, and 3 done. Next: part 4 (HANDOFF.md "Next, in order").
+- M5-T03, T04, T05: done. M5-T06: part 1 done. Next: part 2 (HANDOFF.md "Next, in order").
 
 ## Blockers
 - None.
@@ -152,7 +153,7 @@
 - macOS CI job sometimes gets no hosted runner and is cancelled (four runs on 2026-12-22, one green in between): low. If it comes back for good, try `macos-15-intel` (DECISIONS.md entry).
 
 ## Next actions (do these in order)
-1. M5-T04 part 4 (failing checks as a signal from the SWE pack), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
+1. M5-T06 part 2 (meetings in the daemon), then on through M5 (HANDOFF.md "Next, in order"). M4-T08 waits on the owner's recordings.
 2. Review leftovers worth doing alongside (HANDOFF.md "Review", "Found, not fixed").
 3. Owner: upgrade Node to 24.16 or later; decide whether listed MCP tools may run without an approval.
 4. Owner: the M3 exit (TESTING.md D1 to D14 on a real Mac; a real Linux desktop if one is around).
@@ -164,6 +165,12 @@
 - Section 12 decisions: all defaults adopted, see DECISIONS.md. Change any?
 
 ## Session log (newest first)
+
+### 2026-12-30 overnight pass 34
+- Did: M5-T06 part 1 (`bc08578`): action items out of a transcript, notes, or a calendar event, in core. HANDOFF: the entries on M5-T05 parts 1 and 2 were taken out, they are here and in DECISIONS.md.
+- Verified by: on Windows lint, typecheck, boundary, em dash, secret scan clean. Full unit run: 3450 passed, 1 timed out ("three parallel jobs", a known flake); that file passed alone. No browser tests: no UI or route was touched. CI run 52802310737 on `bc08578`: all six green, macOS included.
+- Next: M5-T06 part 2.
+- Decisions: DECISIONS.md "Action items out of a meeting (M5-T06, part 1)". No new dependencies.
 
 ### 2026-12-30 overnight pass 33
 - Did: M5-T05 part 3b (`d51c84e`): "Reply" on the selected item in Triage. M5-T05 ticked. HANDOFF: the entries on M5-T04 parts 3b and 3c were taken out, they are here and in DECISIONS.md.
