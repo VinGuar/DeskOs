@@ -10,6 +10,7 @@ import { ConnectorHost } from "../connectors/connector-host.ts";
 import { SyncedItemStore } from "../connectors/synced-items.ts";
 import { type BusEvent, defineTopic, EventBus } from "../events/bus.ts";
 import { Scheduler } from "../scheduler/scheduler.ts";
+import { TerminalHistory } from "../terminal/history.ts";
 import { defineNoteSchema, NoteSchemaRegistry } from "../vault/schema.ts";
 import { commandPoint, defineExtensionPoint, panelPoint } from "./extension-points.ts";
 import { definePack, type FeatureModule, PackCatalog, type PackManifestInput } from "./pack.ts";
@@ -892,6 +893,56 @@ describe("PackHost isolation", () => {
     expect(() => items.connectors("chat")).toThrow(/unloaded/);
     await expect(items.list("team")).rejects.toThrow(/unloaded/);
     await expect(items.get("team", "m1")).rejects.toThrow(/unloaded/);
+  });
+
+  it("lets a feature look at the terminal history until it unloads", async () => {
+    const t = makeTempDir();
+    cleanups.push(t.cleanup);
+    const clock = new FakeClock();
+    const audit = new AuditLog({ internalDir: t.dir, workspaceId: "ws-1", clock });
+    const history = new TerminalHistory({
+      internalDir: t.dir,
+      workspaceId: "ws-1",
+      folder: t.dir,
+      clock,
+    });
+    let ctx: FeatureContext | undefined;
+    let heard = 0;
+    const catalog = new PackCatalog([
+      pack({ id: "garden" }, [
+        {
+          id: "a",
+          register(c) {
+            ctx = c;
+            c.terminal?.subscribe(() => heard++);
+          },
+        },
+      ]),
+    ]);
+    const otherAudit = new AuditLog({ internalDir: t.dir, workspaceId: "ws-2", clock });
+    expect(
+      () => new PackHost({ workspaceId: "ws-2", catalog, audit: otherAudit, terminal: history }),
+    ).toThrow(/terminal history/);
+
+    const host = new PackHost({ workspaceId: "ws-1", audit, terminal: history, catalog });
+    cleanups.push(() => host.close());
+    await history.start();
+    cleanups.push(() => history.stop());
+    await host.enable("garden");
+    const terminal = ctx?.terminal;
+    if (!terminal) throw new Error("no terminal");
+    await history.add({ command: "water", cwd: t.dir });
+    expect(await terminal.list()).toMatchObject([{ command: "water" }]);
+    await clock.tick(15_000);
+    await expect.poll(() => heard, { timeout: 10_000 }).toBe(1);
+
+    await host.disable("garden");
+    await history.add({ command: "weed", cwd: t.dir });
+    await clock.tick(15_000);
+    await history.stop();
+    expect(heard).toBe(1);
+    expect(() => terminal.subscribe(() => {})).toThrow(/unloaded/);
+    await expect(terminal.list()).rejects.toThrow(/unloaded/);
   });
 
   it("a host with no bus, scheduler, gate, or notes gives features nulls and clear errors", async () => {

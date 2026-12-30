@@ -57,6 +57,7 @@ import {
   type SyncState,
   sandboxProviderPoint,
   saveIndexSnapshot,
+  TerminalHistory,
   UnsentStore,
   Vault,
   WorkItemsContextSource,
@@ -117,6 +118,16 @@ export const workspaceConfigSchema = z.object({
        * is deleted from synced items; the rest of each item stays. Default 90.
        */
       raw_days: z.number().int().min(30).max(3650).optional(),
+    })
+    .strict()
+    .default({}),
+  /** The last commands run in the workspace folder (F3), kept on this machine only. */
+  terminal: z
+    .object({
+      /** Off unless the owner turns it on. Turning it off again deletes what was kept. */
+      capture: z.boolean().optional(),
+      /** Days after which a command and what it printed are deleted. Default 7. */
+      keep_days: z.number().int().min(1).max(30).optional(),
     })
     .strict()
     .default({}),
@@ -264,6 +275,8 @@ export class WorkspaceRuntime {
   readonly servers: ReadonlyMap<string, ConnectorServer>;
   /** Connectors in the config that are off because they could not be set up. */
   readonly connectorProblems: readonly ConnectorProblem[];
+  /** Commands the owner ran here, redacted. Null: not turned on. */
+  readonly terminal: TerminalHistory | null;
   readonly packs: PackHost;
   readonly notes: NoteSchemaRegistry;
   /** The workspace folder: notes on disk, path-guarded to this folder. */
@@ -303,6 +316,7 @@ export class WorkspaceRuntime {
     pastes: ReadonlyMap<string, PasteConnector>;
     servers: ReadonlyMap<string, ConnectorServer>;
     connectorProblems: ConnectorProblem[];
+    terminal: TerminalHistory | null;
     packs: PackHost;
     notes: NoteSchemaRegistry;
     vault: Vault;
@@ -334,6 +348,7 @@ export class WorkspaceRuntime {
     this.pastes = parts.pastes;
     this.servers = parts.servers;
     this.connectorProblems = Object.freeze(parts.connectorProblems);
+    this.terminal = parts.terminal;
     this.packs = parts.packs;
     this.notes = parts.notes;
     this.vault = parts.vault;
@@ -485,10 +500,20 @@ export class WorkspaceRuntime {
       },
       onError,
     });
+    const history = new TerminalHistory({
+      internalDir,
+      workspaceId,
+      folder: config.path,
+      onError,
+      ...(config.terminal.keep_days ? { keepDays: config.terminal.keep_days } : {}),
+      ...withClock,
+    });
+    const terminal = config.terminal.capture ? history : null;
     const packs = new PackHost({
       workspaceId,
       folder: config.path,
       items: connectedItems(synced, connectors),
+      ...(terminal ? { terminal } : {}),
       catalog: opts.catalog,
       audit,
       bus: opts.bus,
@@ -616,6 +641,7 @@ export class WorkspaceRuntime {
       pastes,
       servers,
       connectorProblems,
+      terminal,
       packs,
       notes,
       vault,
@@ -639,6 +665,8 @@ export class WorkspaceRuntime {
     }
     // Before any sync: what a removed connector brought in must not stay behind.
     await runtime.#forgetGone();
+    if (terminal) await terminal.start();
+    else await runtime.#forgetTerminal(history);
     await unsent.start();
     // Reply drafts still in the inbox from before a restart are sent once approved.
     proposals.start();
@@ -881,10 +909,27 @@ export class WorkspaceRuntime {
     await this.jobQueue.close().catch((err: unknown) => this.#onError(err));
     await this.#pulls.close();
     await this.packs.close();
+    await this.terminal?.stop();
     await this.scheduler.stop(graceMs);
     this.approvals.close();
     await serversEnded;
     await saveIndexSnapshot(this.vault, this.index).catch((err: unknown) => this.#onError(err));
+  }
+
+  /** Recording is off: what was kept while it was on goes. */
+  async #forgetTerminal(history: TerminalHistory): Promise<void> {
+    try {
+      const commands = await history.clear();
+      if (commands === 0) return;
+      await this.audit.record({
+        actor: SYSTEM,
+        action: "terminal.forgotten",
+        outcome: "ok",
+        data: { commands },
+      });
+    } catch (err) {
+      this.#onError(err);
+    }
   }
 
   /** Deletes what a connector brought in and all it remembers, but no pastes: only DeskOS has those. */

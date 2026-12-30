@@ -593,6 +593,15 @@ export {
 export { CorruptRecordError, JsonStore } from "./storage/json-store.ts";
 export { JsonlLog, type JsonlLogOptions, type JsonlReadResult } from "./storage/jsonl-log.ts";
 export { SnapshotStore } from "./storage/snapshot-store.ts";
+export {
+  DEFAULT_TERMINAL_KEEP_DAYS,
+  MAX_TERMINAL_RECORDS,
+  TerminalHistory,
+  type TerminalHistoryOptions,
+  type TerminalInput,
+  type TerminalRecord,
+  type TerminalView,
+} from "./terminal/history.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";
 export {

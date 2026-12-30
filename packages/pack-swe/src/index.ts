@@ -1,16 +1,19 @@
 /**
  * Software engineering pack (SPEC 3.4): vocabulary, the git worktree sandbox
- * provider, and what the repository and its pull requests say about a work item.
+ * provider, and what the repository, its pull requests, and the terminal say
+ * about a work item.
  */
 import { contextProviderPoint, definePack, sandboxProviderPoint } from "@deskos/core";
 import type { GitOptions } from "./git.ts";
 import { GitContextProvider } from "./git-context.ts";
 import { PullRequestContextProvider } from "./pull-context.ts";
+import { TerminalContextProvider } from "./terminal-context.ts";
 import { WorktreeSandboxProvider } from "./worktree-provider.ts";
 
 export { GitError, type GitOptions } from "./git.ts";
 export { type GitContextOptions, GitContextProvider } from "./git-context.ts";
 export { PullRequestContextProvider } from "./pull-context.ts";
+export { TerminalContextProvider } from "./terminal-context.ts";
 export {
   BRANCH_PREFIX,
   MERGE_MODE,
@@ -49,7 +52,7 @@ export function createSwePack(opts: GitOptions = {}) {
       {
         id: "context",
         register(ctx) {
-          const { folder, items } = ctx;
+          const { folder, items, terminal } = ctx;
           if (folder !== null)
             ctx.contribute(
               contextProviderPoint,
@@ -62,6 +65,8 @@ export function createSwePack(opts: GitOptions = {}) {
               "pull-requests",
               new PullRequestContextProvider(items),
             );
+          if (terminal !== null)
+            ctx.contribute(contextProviderPoint, "terminal", new TerminalContextProvider(terminal));
         },
       },
     ],

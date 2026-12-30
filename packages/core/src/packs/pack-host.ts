@@ -30,6 +30,7 @@ import type {
   TaskHandler,
   UpsertTaskInput,
 } from "../scheduler/scheduler.ts";
+import type { TerminalView } from "../terminal/history.ts";
 import { KeyedLock } from "../util/keyed-lock.ts";
 import type { NoteSchema, NoteSchemaRegistry } from "../vault/schema.ts";
 import { type Contribution, type ExtensionPoint, ExtensionRegistry } from "./extension-points.ts";
@@ -121,6 +122,8 @@ export interface FeatureContext {
   readonly folder: string | null;
   /** What the workspace's connectors brought in, to look at. Null: the host was given none. */
   readonly items: ConnectedItems | null;
+  /** Commands the owner ran in the workspace folder, to look at. Null: not recorded here. */
+  readonly terminal: TerminalView | null;
   /** `{ type: "feature", id: "<pack>/<feature>" }`. */
   readonly actor: AuditActor;
   /** Aborts when the feature unloads. */
@@ -151,6 +154,8 @@ export interface PackHostOptions {
   folder?: string;
   /** Must belong to the same workspace. */
   items?: ConnectedItems;
+  /** Must belong to the same workspace. Absent: the owner did not turn recording on. */
+  terminal?: TerminalView;
   catalog: PackCatalog;
   /** Must belong to the same workspace. */
   audit: AuditLog;
@@ -221,6 +226,7 @@ export class PackHost {
   readonly workspaceId: string;
   readonly #folder: string | null;
   readonly #items: ConnectedItems | null;
+  readonly #terminal: TerminalView | null;
   readonly #catalog: PackCatalog;
   readonly #audit: AuditLog;
   readonly #bus: WorkspaceBus | null;
@@ -245,6 +251,7 @@ export class PackHost {
       ["scheduler", opts.scheduler],
       ["approval gate", opts.approvals],
       ["connected items", opts.items],
+      ["terminal history", opts.terminal],
     ] as const) {
       if (part && part.workspaceId !== opts.workspaceId) {
         throw new Error(`${name} belongs to another workspace`);
@@ -253,6 +260,7 @@ export class PackHost {
     this.workspaceId = opts.workspaceId;
     this.#folder = opts.folder ?? null;
     this.#items = opts.items ?? null;
+    this.#terminal = opts.terminal ?? null;
     this.#catalog = opts.catalog;
     this.#audit = opts.audit;
     this.#bus = opts.bus ? opts.bus.forWorkspace(opts.workspaceId) : null;
@@ -507,6 +515,7 @@ export class PackHost {
       featureId,
       folder: this.#folder,
       items: this.#items ? packItems(this.#items, unit) : null,
+      terminal: this.#terminal ? packTerminal(this.#terminal, unit) : null,
       actor,
       signal: unit.controller.signal,
       bus: this.#bus ? packBus(this.#bus, packId, unit) : null,
@@ -591,6 +600,22 @@ function packItems(items: ConnectedItems, unit: FeatureUnit): ConnectedItems {
     subscribe(listener: SyncedItemsListener) {
       unit.guard();
       const stop = items.subscribe(listener);
+      unit.track(stop);
+      return stop;
+    },
+  });
+}
+
+function packTerminal(terminal: TerminalView, unit: FeatureUnit): TerminalView {
+  return Object.freeze({
+    workspaceId: terminal.workspaceId,
+    async list() {
+      unit.guard();
+      return terminal.list();
+    },
+    subscribe(changed: () => void) {
+      unit.guard();
+      const stop = terminal.subscribe(changed);
       unit.track(stop);
       return stop;
     },

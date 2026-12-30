@@ -23,7 +23,8 @@ interface Rule {
   replace?: (match: string, ...groups: string[]) => string;
 }
 
-const KEY_WORDS =
+/** What the name of a secret holds, as a pattern. */
+export const KEY_WORDS =
   "password|passwd|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?key|credentials?";
 
 const RULES: readonly Rule[] = [
