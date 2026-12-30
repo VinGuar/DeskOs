@@ -8,8 +8,27 @@ interface Pull {
   updated: number;
   state: string;
   sha: string;
-  reviews: { id: number; at: number | null }[];
+  reviews: Reviewed[];
   threads?: Thread[];
+  by?: string;
+  body?: string;
+  reviewers?: string[];
+}
+interface Reviewed {
+  id: number;
+  at: number | null;
+  by?: string;
+  state?: string;
+  body?: string;
+}
+interface Issue {
+  id: number;
+  updated: number;
+  pull?: boolean;
+  state?: string;
+  by?: string;
+  body?: string;
+  assignees?: string[];
 }
 interface Thread {
   resolved?: boolean;
@@ -32,7 +51,7 @@ export class FakeGitHub {
   static readonly api = "https://api.example.test";
   pulls: Pull[] = [];
   /** `pull` marks the pull requests that the issues list repeats. */
-  issues: { id: number; updated: number; pull?: boolean }[] = [];
+  issues: Issue[] = [];
   /** In history order, newest first. */
   commits: { n: number; at: number }[] = [];
   runs: Run[] = [];
@@ -94,6 +113,7 @@ export class FakeGitHub {
     const open = by("open", true).map((p) => ({
       number: p.id,
       url,
+      author: p.by === undefined ? null : { login: p.by },
       reviewThreads: threads(p, 0, 50),
     }));
     const closed = by("closed", false).map((p) => ({ number: p.id }));
@@ -149,6 +169,7 @@ export class FakeGitHub {
 }
 
 const url = "https://example.test/";
+const person = (login: string | undefined) => (login === undefined ? null : { login, id: 1 });
 
 function pullJson(p: Pull) {
   const end = { ref: "topic", sha: p.sha, label: null };
@@ -157,9 +178,10 @@ function pullJson(p: Pull) {
     number: p.id,
     state: p.state,
     title: `Pull ${p.id}`,
-    body: null,
+    body: p.body ?? null,
     html_url: url,
-    user: null,
+    user: person(p.by),
+    requested_reviewers: (p.reviewers ?? []).map(person),
     created_at: iso(p.updated),
     updated_at: iso(p.updated),
     closed_at: null,
@@ -188,26 +210,28 @@ function threadJson(t: Thread) {
   };
 }
 
-function reviewJson(r: { id: number; at: number | null }) {
+function reviewJson(r: Reviewed) {
   return {
     id: r.id,
-    user: null,
-    body: "",
-    state: r.at === null ? "PENDING" : "APPROVED",
+    user: person(r.by),
+    body: r.body ?? "",
+    state: r.at === null ? "PENDING" : (r.state ?? "APPROVED"),
     html_url: url,
     commit_id: null,
     ...(r.at === null ? {} : { submitted_at: iso(r.at) }),
   };
 }
 
-function issueJson(i: { id: number; updated: number; pull?: boolean }) {
+function issueJson(i: Issue) {
   return {
     id: i.id,
     number: i.id,
-    state: "open",
+    state: i.state ?? "open",
     title: `Issue ${i.id}`,
+    body: i.body ?? null,
     html_url: url,
-    user: null,
+    user: person(i.by),
+    assignees: (i.assignees ?? []).map(person),
     labels: [],
     created_at: iso(i.updated),
     updated_at: iso(i.updated),

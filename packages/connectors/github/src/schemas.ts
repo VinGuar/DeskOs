@@ -175,7 +175,15 @@ export type ReviewThreads = z.output<typeof reviewThreadsSchema>;
 export const openReviewThreadsSchema = z.object({
   repository: z.object({
     open: z.object({
-      nodes: nodes(z.object({ number: id, url: z.string(), reviewThreads: reviewThreadsSchema })),
+      nodes: nodes(
+        z.object({
+          number: id,
+          url: z.string(),
+          /** Null for a deleted account. */
+          author: z.object({ login: z.string().min(1) }).nullish(),
+          reviewThreads: reviewThreadsSchema,
+        }),
+      ),
     }),
     closed: z.object({ nodes: nodes(z.object({ number: id })) }),
   }),

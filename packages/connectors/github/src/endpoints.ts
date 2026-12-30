@@ -210,7 +210,7 @@ export const queries = {
       document: `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     open: pullRequests(states: [OPEN], first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes { number url reviewThreads(first: 50) ${THREADS} }
+      nodes { number url author { login } reviewThreads(first: 50) ${THREADS} }
     }
     closed: pullRequests(states: [CLOSED, MERGED], first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes { number }

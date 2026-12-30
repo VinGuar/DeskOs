@@ -1,6 +1,7 @@
 import type { RawItem } from "@deskos/core";
 import { fingerprint, type Resource, type Seen, type Walk } from "./cursor.ts";
 import { type Endpoint, endpoints, type Query, queries } from "./endpoints.ts";
+import { isMe, type Me, pullMarks, reviewMarks, threadMarks } from "./marks.ts";
 import type { Review, ReviewThread } from "./schemas.ts";
 
 const DAY = 86_400;
@@ -27,6 +28,8 @@ export interface ReadInput {
   walk: Walk | undefined;
   /** Seconds. */
   now: number;
+  /** Whose token it is. Undefined when GitHub does not say. */
+  me: Me;
   get<T>(endpoint: Endpoint<T>, page?: string): Promise<{ data: T; next: string | null }>;
   query<T>(query: Query<T>): Promise<T>;
 }
@@ -44,7 +47,7 @@ export interface ReadResult {
 export const readers: Readonly<Record<Resource, (input: ReadInput) => Promise<ReadResult>>> = {
   /** Newest update first. The mark moves only at the end, so a stopped walk loses nothing. */
   async pulls(input) {
-    const { repo, get } = input;
+    const { repo, get, me } = input;
     const from = start(input, HISTORY);
     const page = await get(
       endpoints.pulls(repo, { state: "all", sort: "updated", perPage: SMALL_PAGE }),
@@ -53,11 +56,18 @@ export const readers: Readonly<Record<Resource, (input: ReadInput) => Promise<Re
     const fresh = page.data.filter((p) => time(p.updated_at) >= from);
     const items: RawItem[] = [];
     for (const pull of fresh) {
-      items.push(item(repo, "pull_request", `pull:${pull.id}`, pull.updated_at, pull));
-      for (const review of await reviewsOf(input, pull.number)) {
+      items.push(
+        item(repo, "pull_request", `pull:${pull.id}`, pull.updated_at, {
+          ...pull,
+          ...pullMarks(me, pull),
+        }),
+      );
+      const reviews = await reviewsOf(input, pull.number);
+      for (const review of reviews) {
         // A review without a time is a draft its author has not sent.
         if (review.submitted_at === undefined) continue;
-        const data = { pull_number: pull.number, ...review };
+        const marks = reviewMarks(me, review, pull, reviews);
+        const data = { pull_number: pull.number, ...review, ...marks };
         items.push(item(repo, "review", `review:${review.id}`, review.submitted_at, data));
       }
     }
@@ -79,7 +89,9 @@ export const readers: Readonly<Record<Resource, (input: ReadInput) => Promise<Re
     );
     const items = page.data
       .filter((i) => i.pull_request === undefined)
-      .map((i) => item(repo, "issue", `issue:${i.id}`, i.updated_at, i));
+      .map((i) =>
+        item(repo, "issue", `issue:${i.id}`, i.updated_at, { ...i, ...pullMarks(input.me, i) }),
+      );
     const last = newest(page.data.map((i) => time(i.updated_at)));
     const mark = newest([seen.mark, last]);
     if (page.next === null) return { items, mark, walk: null };
@@ -216,8 +228,12 @@ export const readers: Readonly<Record<Resource, (input: ReadInput) => Promise<Re
         html_url: pull.url,
         /** False when there are more threads than were read. */
         complete: !pageInfo.hasNextPage,
-        threads: threads.map(({ said: _, ...thread }) => thread),
+        threads: threads.map(({ said, ...thread }) => ({
+          ...thread,
+          ...threadMarks(input.me, said, thread.count),
+        })),
         comments: said,
+        ...(isMe(input.me, pull.author?.login) ? { me: ["pull_author"] } : {}),
       };
       const iso = at === undefined ? undefined : new Date(at * 1000).toISOString();
       items.push(item(repo, "review.threads", idOf(pull.number), iso, data));

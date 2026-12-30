@@ -1366,3 +1366,14 @@
 - Deadlines: only an invitation's start. Reading them out of text ("by Friday") is not done yet and needs the owner's time zone.
 - `evidence` is a list already, so that part 2 can put items of several sources into one (AC5).
 - Injected text cannot add a signal other than `question`, change the thread, the reply address, or the deadline: tested with the whole corpus (AC6, this part of it).
+
+## 2026-12-30: What GitHub asks of the owner (M5-T03, part 1b)
+- Who the owner is: the login of the token (`/user`), asked once a round. Items get marks when they are read (`marks.ts`: `me` with `author`, `reviewer`, `assignee`, `named`, `pull_author`), because later only the item is at hand. Alternative: give triage the login. Rejected: `triage` is pure and reads only the item, and another account may have signed in since. When GitHub refuses to say who it is, items are read without marks and ask nothing.
+- New signals, in neutral words: `review_asked`, `assigned`, `on_my_work`, `changes_asked`, `unresolved`. "@login" in a description or a review is `names_me`.
+- The thread is `owner/name#12` in lower case for a pull request, its reviews, and its open comments: GitHub numbers issues and pull requests together.
+- The owner's own pull request or issue is null, not `from_me`: its time is that of the last change, also by others, and would look like an answer to a review. Only the owner's own review is `from_me`.
+- A review asks something when it is on the owner's open pull request and wants changes or says something in words. Not after a later verdict by the same person, or once they were asked to look again (`answered`). An approval asks nothing, also when its text holds a question.
+- Unresolved comments count on the owner's own pull request only, and not in a thread where the owner had the last word.
+- No `ask` from the description of a pull request or issue: its questions are mostly those of a form ("Does this change break anything?").
+- Not covered: reviews asked of a team (DeskOS does not know the owner's teams), comments in the conversation of an issue or pull request (they are not read), threads on others' pull requests, and items stored before this change until they are read again. The sync cursor was not reset for the last one: no real GitHub has been connected yet.
+- Failing checks stay with the pack (M5-T04). Not tried on the real GitHub.

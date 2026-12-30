@@ -155,7 +155,9 @@ export type ItemDescription = z.output<typeof itemDescriptionSchema>;
  * Facts about an item that ranking uses (F4). They say what is there, not how
  * much it matters. `one_recipient`: mail to one address and nobody else, which
  * may still be a shared one. `handed_over`: nothing vouches for its sender or
- * date.
+ * date. `review_asked`: somebody's work waits for the owner to look at it.
+ * `on_my_work`: said about work of the owner's; with `changes_asked` when it
+ * does not pass as it is, with `unresolved` when remarks on it are still open.
  */
 export const TRIAGE_SIGNALS = [
   "direct",
@@ -165,6 +167,11 @@ export const TRIAGE_SIGNALS = [
   "invitation",
   "bulk",
   "handed_over",
+  "review_asked",
+  "assigned",
+  "on_my_work",
+  "changes_asked",
+  "unresolved",
 ] as const;
 export type TriageSignal = (typeof TRIAGE_SIGNALS)[number];
 

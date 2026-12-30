@@ -33,6 +33,7 @@ connectorContract("GitHub", async () => {
           state: "open",
           sha: FakeGitHub.sha(1),
           reviews: [],
+          by: "octo",
           threads: [{ path: "src/a.ts", says }],
         },
       ];

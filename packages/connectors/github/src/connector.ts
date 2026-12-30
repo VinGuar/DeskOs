@@ -11,6 +11,7 @@ import {
   type ItemDescription,
   type RawItem,
   systemClock,
+  type TriageNote,
 } from "@deskos/core";
 import { type GitHubClient, GitHubFailure } from "./client.ts";
 import { COMMENT, commentTarget, readComment } from "./comment.ts";
@@ -32,6 +33,7 @@ import { type Endpoint, endpoints, type Query, writes } from "./endpoints.ts";
 import { OPEN_PULL, type PullToOpen, pullPreview, readPullToOpen } from "./pull-request.ts";
 import { refuse } from "./request.ts";
 import { type ReadResult, readers } from "./resources.ts";
+import { triageGitHub } from "./triage.ts";
 
 /** What this connector can do once the owner turns it on, for `act_types` in the config. */
 export const GITHUB_ACT_TYPES = [COMMENT, OPEN_PULL] as const;
@@ -73,6 +75,8 @@ export class GitHubConnector implements Connector {
   readonly #repositories: readonly string[];
   /** Listings GitHub refused when last asked, with the reason. For `health`. */
   readonly #unreadable = new Map<Stop, string>();
+  /** Whose token it is, as of the current round. */
+  #me: string | undefined;
 
   constructor(opts: GitHubConnectorOptions) {
     const names = new Map(opts.repositories.map((r) => [r.toLowerCase(), r]));
@@ -91,12 +95,17 @@ export class GitHubConnector implements Connector {
     );
   }
 
-  /** Failures are thrown: the host turns them into a status. */
   /** An item in words, for Ask (F13). */
   describe(item: RawItem): ItemDescription | null {
     return describeGitHub(item);
   }
 
+  /** What it asks of the owner, for triage (F4). */
+  triage(item: RawItem): TriageNote | null {
+    return triageGitHub(item);
+  }
+
+  /** Failures are thrown: the host turns them into a status. */
   async health(signal: AbortSignal): Promise<HealthReport> {
     await this.#client.get(endpoints.viewer(), { signal });
     const [first] = this.#unreadable;
@@ -114,6 +123,8 @@ export class GitHubConnector implements Connector {
 
   async fetchSince(raw: string | null, signal: AbortSignal): Promise<FetchPage> {
     const { cursor, index, walk: resumed } = this.#resume(decodeCursor(raw));
+    // Once a round: another account may have signed in since.
+    if (this.#me === undefined || (index === 0 && !resumed)) this.#me = await this.#viewer(signal);
     const items: RawItem[] = [];
     const started = this.#clock.now();
     const count = { requests: 0 };
@@ -217,6 +228,18 @@ export class GitHubConnector implements Connector {
       : { ref: `${repository}#${made.number}`, data: { url: made.html_url } };
   }
 
+  /** Undefined when GitHub does not tell: items then lack the owner's marks, and are read all the same. */
+  async #viewer(signal: AbortSignal): Promise<string | undefined> {
+    try {
+      const got = await this.#client.get(endpoints.viewer(), { signal });
+      return got.changed ? got.data.login : undefined;
+    } catch (err) {
+      signal.throwIfAborted();
+      if (!isRefusal(err)) throw err;
+      return undefined;
+    }
+  }
+
   /** Forgets repositories that are no longer configured. */
   #resume(old: Cursor | null): { cursor: Cursor; index: number; walk: Walk | undefined } {
     const cursor: Cursor = { v: 1, seen: {} };
@@ -242,6 +265,7 @@ export class GitHubConnector implements Connector {
       seen,
       walk,
       now: Math.floor(this.#clock.now() / 1000),
+      me: this.#me,
       get: async <T>(endpoint: Endpoint<T>, page?: string) => {
         count.requests++;
         const got = await this.#client.get(endpoint, {
@@ -286,7 +310,7 @@ function unknownType(type: string) {
  * comments: GraphQL answers 5xx to a query that takes too long, which would
  * hold up everything else at every sync.
  */
-function isRefusal(err: unknown, resource: Resource): err is GitHubFailure {
+function isRefusal(err: unknown, resource?: Resource): err is GitHubFailure {
   if (!(err instanceof GitHubFailure) || err.status !== "error") return false;
   const status = err.httpStatus;
   return status !== null && status >= 200 && (status < 500 || resource === "threads");
