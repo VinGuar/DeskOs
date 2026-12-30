@@ -6,7 +6,7 @@ import { systemClock } from "../clock.ts";
 import { Vault } from "../vault/vault.ts";
 import { type IndexChanges, reconcileIndex } from "./index-sync.ts";
 import { NoteIndex } from "./note-index.ts";
-import { VaultWatcher, type WatchFn } from "./vault-watcher.ts";
+import { nodeWatch, VaultWatcher, type WatchFn } from "./vault-watcher.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -142,6 +142,50 @@ describe("VaultWatcher (driven by hand)", () => {
     expect(index.size).toBe(2);
   });
 
+  it("is not put off for ever by constant changes", async () => {
+    const { root, index, clock, state } = setup();
+    write(root, "a.md", "x");
+    for (let ms = 0; ms < 2100; ms += 30) {
+      state.emit("build.log");
+      if (ms === 0) state.emit("a.md");
+      await clock.tick(30);
+    }
+    await vi.waitFor(() => expect(index.size).toBe(1), { timeout: 10_000 });
+  });
+
+  it("scans once when very many paths changed", async () => {
+    const { root, vault, index, state, watcher, changes } = setup();
+    write(root, "Deep/a.md", "x");
+    const walk = vi.spyOn(vault, "walk");
+    for (let i = 0; i < 1000; i++) state.emit(`lib/${i}.js`);
+    await watcher.idle();
+    expect(walk).toHaveBeenCalledTimes(1);
+    expect(index.size).toBe(1);
+    expect(changes).toEqual([{ upserted: ["Deep/a.md"], removed: [] }]);
+  });
+
+  it("still scans on its interval where the folder cannot be watched", async () => {
+    const root = tempDir();
+    const clock = new FakeClock();
+    const index = new NoteIndex();
+    const errors: unknown[] = [];
+    const watcher = new VaultWatcher(new Vault({ root }), index, {
+      clock,
+      watch: () => {
+        throw new Error("ENOSPC");
+      },
+      rescanOnStart: false,
+      onError: (e) => errors.push(e),
+    });
+    cleanups.push(() => watcher.stop());
+    watcher.start();
+    expect(errors).toHaveLength(1);
+    write(root, "a.md", "x");
+    await clock.tick(5 * 60_000 + 100);
+    await watcher.idle();
+    expect(index.size).toBe(1);
+  });
+
   it("rescans after a watcher error, since events may be lost", async () => {
     const { root, index, state, watcher, errors } = setup();
     write(root, "a.md", "x");
@@ -250,8 +294,18 @@ describe("VaultWatcher (real file system events)", () => {
       "folder rename",
     );
 
-    rmSync(path.join(root, "Moved"), { recursive: true, force: true });
+    write(root, "Moved/Deep/c.md", "late");
+    await waitFor(() => index.get("Moved/Deep/c.md") !== undefined, "add in a renamed folder");
+
+    await watcher.idle();
+    rmSync(path.join(root, "Moved"), { recursive: true, force: true, maxRetries: 10 });
     await waitFor(() => index.get("Moved/Deep/b.md") === undefined, "folder delete");
+
+    write(root, "Moved/d.md", "back");
+    await waitFor(() => index.get("Moved/d.md") !== undefined, "folder made again");
+    write(root, "Moved/e.md", "back too");
+    await waitFor(() => index.get("Moved/e.md") !== undefined, "add in a folder made again");
+    rmSync(path.join(root, "Moved"), { recursive: true, force: true, maxRetries: 10 });
 
     rmSync(path.join(root, "a.md"));
     await waitFor(() => index.size === 0, "delete");
@@ -259,4 +313,27 @@ describe("VaultWatcher (real file system events)", () => {
     write(root, "café 日本.md", "unicode");
     await waitFor(() => index.search("unicode").length === 1, "unicode name");
   });
+
+  // macOS watches the whole folder at once, and `notify` leaves these out there.
+  it.skipIf(process.platform === "darwin")(
+    "does not watch folders that begin with a dot",
+    async () => {
+      const root = tempDir();
+      write(root, ".deskos/old.md", "x");
+      const seen: (string | null)[] = [];
+      const watch = nodeWatch(
+        root,
+        (p) => seen.push(p),
+        () => {},
+      );
+      cleanups.push(() => watch.close());
+      write(root, ".deskos/jobs/a.md", "x");
+      write(root, ".other/a.md", "x");
+      write(root, "Work/a.md", "x");
+      await waitFor(() => seen.some((p) => p?.startsWith("Work")), "a visible folder");
+      write(root, "Work/b.md", "x");
+      await waitFor(() => seen.some((p) => p?.endsWith("b.md")), "a note in it");
+      expect(seen.filter((p) => p === null || p.startsWith("."))).toEqual([]);
+    },
+  );
 });

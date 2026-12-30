@@ -28,10 +28,13 @@ import {
   CorruptSecretsError,
   chatContextSourcePoint,
   connectedItems,
+  contextProviderPoint,
   DEFAULT_CHAT_MODEL,
   type EventBus,
+  EventsContextProvider,
   JobManager,
   JobRepository,
+  JobsContextProvider,
   JobsContextSource,
   type Keychain,
   loadIndex,
@@ -45,6 +48,9 @@ import {
   PackHost,
   type PendingAction,
   ProposalNotPossibleError,
+  packDisabledTopic,
+  packEnabledTopic,
+  packFeaturesChangedTopic,
   type Rejection,
   registerCoreNoteTypes,
   type SandboxProvider,
@@ -52,14 +58,17 @@ import {
   ScratchSandboxProvider,
   SecretStore,
   SecretsLockedError,
+  SnapshotEngine,
   SyncedContextSource,
   SyncedItemStore,
   type SyncState,
   sandboxProviderPoint,
   saveIndexSnapshot,
   TerminalHistory,
+  ThreadsContextProvider,
   UnsentStore,
   Vault,
+  VaultWatcher,
   WorkItemsContextSource,
   WorkspaceProposalActions,
 } from "@deskos/core";
@@ -128,6 +137,14 @@ export const workspaceConfigSchema = z.object({
       capture: z.boolean().optional(),
       /** Days after which a command and what it printed are deleted. Default 7. */
       keep_days: z.number().int().min(1).max(30).optional(),
+    })
+    .strict()
+    .default({}),
+  /** "Where I left off" (F3). */
+  context: z
+    .object({
+      /** A change shows in a work item's snapshot within this many seconds. Default 30. */
+      update_within_seconds: z.number().int().min(20).max(3600).optional(),
     })
     .strict()
     .default({}),
@@ -221,6 +238,10 @@ export const OWNER: AuditActor = Object.freeze({ type: "user", id: "owner" });
 const SYSTEM: AuditActor = Object.freeze({ type: "system", id: "workspace" });
 /** SPEC 9.8: what connectors brought in is kept whole this long, unless the config says otherwise. */
 const DEFAULT_RAW_DAYS = 90;
+/** F3 AC1. */
+const DEFAULT_UPDATE_WITHIN_SECONDS = 30;
+/** Of that, what a polling provider may take to notice a change (15 s), and the gathering itself. */
+const NOTICE_AND_GATHER_SECONDS = 20;
 
 export interface WorkspaceRuntimeOptions {
   config: WorkspaceConfigInput;
@@ -277,6 +298,10 @@ export class WorkspaceRuntime {
   readonly connectorProblems: readonly ConnectorProblem[];
   /** Commands the owner ran here, redacted. Null: not turned on. */
   readonly terminal: TerminalHistory | null;
+  /** Keeps a snapshot note per work item (F3). Reads and writes in this workspace only. */
+  readonly snapshots: SnapshotEngine;
+  /** Sees notes edited outside DeskOS. */
+  readonly watcher: VaultWatcher;
   readonly packs: PackHost;
   readonly notes: NoteSchemaRegistry;
   /** The workspace folder: notes on disk, path-guarded to this folder. */
@@ -295,6 +320,7 @@ export class WorkspaceRuntime {
   readonly #pulls: JobPullRequests;
   readonly #scratch: ScratchSandboxProvider;
   readonly #schedule: SyncSchedule;
+  readonly #packChanges: readonly { unsubscribe(): void }[];
   readonly #onError: (err: unknown) => void;
   #reevaluating: Promise<void> = Promise.resolve();
   #closing = false;
@@ -317,6 +343,9 @@ export class WorkspaceRuntime {
     servers: ReadonlyMap<string, ConnectorServer>;
     connectorProblems: ConnectorProblem[];
     terminal: TerminalHistory | null;
+    snapshots: SnapshotEngine;
+    watcher: VaultWatcher;
+    packChanges: readonly { unsubscribe(): void }[];
     packs: PackHost;
     notes: NoteSchemaRegistry;
     vault: Vault;
@@ -349,6 +378,9 @@ export class WorkspaceRuntime {
     this.servers = parts.servers;
     this.connectorProblems = Object.freeze(parts.connectorProblems);
     this.terminal = parts.terminal;
+    this.snapshots = parts.snapshots;
+    this.watcher = parts.watcher;
+    this.#packChanges = parts.packChanges;
     this.packs = parts.packs;
     this.notes = parts.notes;
     this.vault = parts.vault;
@@ -568,6 +600,39 @@ export class WorkspaceRuntime {
       ...coreSources,
       ...packs.contributions(chatContextSourcePoint).map((c) => c.value),
     ];
+    // "Where I left off": core's providers first, then any from enabled packs.
+    const bus = opts.bus.forWorkspace(workspaceId);
+    const coreProviders = [
+      {
+        id: "core.threads",
+        provider: new ThreadsContextProvider({ index, synced: syncedSource }),
+      },
+      {
+        id: "core.events",
+        provider: new EventsContextProvider({ index, synced: syncedSource, ...withClock }),
+      },
+      { id: "core.jobs", provider: new JobsContextProvider({ jobs, bus }) },
+    ];
+    const withinSeconds = config.context.update_within_seconds ?? DEFAULT_UPDATE_WITHIN_SECONDS;
+    const snapshots = new SnapshotEngine({
+      vault,
+      index,
+      providers: () => [
+        ...coreProviders,
+        ...packs.contributions(contextProviderPoint).map((c) => ({ id: c.id, provider: c.value })),
+      ],
+      delayMs: Math.max(1, withinSeconds - NOTICE_AND_GATHER_SECONDS) * 1000,
+      onError,
+      ...withClock,
+    });
+    const watcher = new VaultWatcher(vault, index, {
+      onChange: (changes) => snapshots.notesChanged(changes),
+      onError,
+      ...withClock,
+    });
+    const packChanges = [packEnabledTopic, packDisabledTopic, packFeaturesChangedTopic].map(
+      (topic) => bus.subscribe(topic, () => snapshots.refresh()),
+    );
     // What accepted Ask proposals may do: vault drafts, and reply drafts into the inbox.
     // Jobs started from the assistant (Start on a job card): queued like any
     // other, sandboxed, and delivered only after approval.
@@ -642,6 +707,9 @@ export class WorkspaceRuntime {
       servers,
       connectorProblems,
       terminal,
+      snapshots,
+      watcher,
+      packChanges,
       packs,
       notes,
       vault,
@@ -675,6 +743,9 @@ export class WorkspaceRuntime {
     // After the packs, so jobs that need a pack's sandbox provider find it.
     await jobQueue.start({ paused: opts.paused ?? false });
     if (opts.syncConnectors ?? true) await schedule.start();
+    // Last: from here on it asks all of the above.
+    snapshots.start();
+    watcher.start();
     return runtime;
   }
 
@@ -899,6 +970,10 @@ export class WorkspaceRuntime {
     // Other scheduled work gets its grace period below.
     void this.scheduler.pause();
     await this.#schedule.idle();
+    // Before what the providers read from closes. The next start gathers everything again.
+    for (const s of this.#packChanges) s.unsubscribe();
+    await this.watcher.stop();
+    await this.snapshots.stop();
     const serversEnded = Promise.all([...this.servers.values()].map((server) => server.end()));
     await this.signIns.close();
     await this.#reevaluating;

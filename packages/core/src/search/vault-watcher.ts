@@ -1,4 +1,5 @@
-import { watch as fsWatch } from "node:fs";
+import { existsSync, watch as fsWatch, readdirSync } from "node:fs";
+import path from "node:path";
 import { type Clock, systemClock, type TimerHandle } from "../clock.ts";
 import type { Vault } from "../vault/vault.ts";
 import { emptyChanges, type IndexChanges, reconcileIndex, syncNote } from "./index-sync.ts";
@@ -11,7 +12,9 @@ export type WatchFn = (
   onError: (err: unknown) => void,
 ) => { close(): void };
 
-export const nodeWatch: WatchFn = (root, onEvent, onError) => {
+type WatchedTree = ReturnType<WatchFn>;
+
+const watchTree: WatchFn = (root, onEvent, onError) => {
   const w = fsWatch(root, { recursive: true }, (_event, filename) => {
     onEvent(filename === null ? null : String(filename));
   });
@@ -19,9 +22,87 @@ export const nodeWatch: WatchFn = (root, onEvent, onError) => {
   return w;
 };
 
+/**
+ * The root alone, and each folder in it that holds notes with all below it.
+ * Not one watch for everything: on Windows that makes each write below it
+ * about three times as slow, and DeskOS writes to `.deskos` all the time; on
+ * Linux it takes a watch for every file in there.
+ */
+const watchVisible: WatchFn = (root, onEvent, onError) => {
+  const folders = new Map<string, WatchedTree>();
+  const drop = (name: string) => {
+    folders.get(name)?.close();
+    folders.delete(name);
+  };
+  const follow = (name: string) => {
+    const dir = path.join(root, name);
+    try {
+      const tree = watchTree(
+        dir,
+        (p) => onEvent(p === null ? name : `${name}/${p}`),
+        (err) => {
+          tree.close();
+          if (folders.get(name) === tree) folders.delete(name);
+          // A deleted folder ends its watch this way on Windows.
+          if (existsSync(dir)) onError(err);
+          else onEvent(name);
+        },
+      );
+      folders.set(name, tree);
+    } catch (err) {
+      if (existsSync(dir)) onError(err);
+    }
+  };
+  /** Names as they are on disk, so a folder renamed in case only is not watched under both. */
+  const followNew = () => {
+    const names = new Set(
+      readdirSync(root, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+        .map((e) => e.name),
+    );
+    for (const name of [...folders.keys()]) if (!names.has(name)) drop(name);
+    for (const name of names) if (!folders.has(name)) follow(name);
+  };
+  const top = fsWatch(root, (event, filename) => {
+    const name = filename === null ? null : String(filename);
+    if (name?.startsWith(".")) return;
+    if (event === "rename" || name === null) {
+      // It may be another folder by the same name now.
+      if (name !== null) drop(name);
+      try {
+        followNew();
+      } catch (err) {
+        onError(err);
+      }
+    }
+    // After the watch is live, so what was put in the folder before is found.
+    onEvent(name);
+  });
+  top.on("error", onError);
+  const close = () => {
+    top.close();
+    for (const name of [...folders.keys()]) drop(name);
+  };
+  try {
+    followNew();
+  } catch (err) {
+    close();
+    throw err;
+  }
+  return { close };
+};
+
+/** macOS has one event stream for all of it, and adding a folder starts that over. */
+export const nodeWatch: WatchFn = process.platform === "darwin" ? watchTree : watchVisible;
+
+/** Changes are never put off longer than this, however many keep coming. */
+const MAX_WAIT_MS = 2000;
+/** From this many changed paths on (an install, a checkout), one full scan is cheaper than one for each. */
+const MANY_PATHS = 200;
+
 export interface VaultWatcherOptions {
   clock?: Clock;
-  /** Wait this long after the last event before touching the index. */
+  /** Wait this long after the last event before touching the index, but at most 2 s after the first. */
   debounceMs?: number;
   /** Full reconcile on this interval, as a backstop for events the OS drops. Null turns it off. */
   fullScanIntervalMs?: number | null;
@@ -54,6 +135,8 @@ export class VaultWatcher {
 
   #handle: { close(): void } | null = null;
   #debounce: TimerHandle | null = null;
+  /** When the first event not yet applied came. */
+  #since: number | null = null;
   #interval: TimerHandle | null = null;
   #dirty = new Set<string>();
   #full = false;
@@ -74,15 +157,21 @@ export class VaultWatcher {
 
   start(): void {
     if (this.#handle) return;
-    this.#handle = this.#watchFn(
-      this.#vault.root,
-      (p) => this.notify(p),
-      (err) => {
-        this.#onError(err);
-        // Events may have been lost.
-        this.notify(null);
-      },
-    );
+    try {
+      this.#handle = this.#watchFn(
+        this.#vault.root,
+        (p) => this.notify(p),
+        (err) => {
+          this.#onError(err);
+          // Events may have been lost.
+          this.notify(null);
+        },
+      );
+    } catch (err) {
+      // Linux can run out of watches. The full scans still find what changed.
+      this.#handle = { close: () => {} };
+      this.#onError(err);
+    }
     if (this.#fullScanMs !== null) {
       this.#interval = this.#clock.setInterval(() => this.notify(null), this.#fullScanMs);
     }
@@ -100,10 +189,17 @@ export class VaultWatcher {
       this.#dirty.add(p);
     }
     this.#debounce?.cancel();
-    this.#debounce = this.#clock.setTimeout(() => {
-      this.#debounce = null;
-      void this.flush();
-    }, this.#debounceMs);
+    const now = this.#clock.now();
+    this.#since ??= now;
+    // The clock can be set back: never longer than the debounce.
+    const left = Math.max(0, this.#since + MAX_WAIT_MS - now);
+    this.#debounce = this.#clock.setTimeout(
+      () => {
+        this.#debounce = null;
+        void this.flush();
+      },
+      Math.min(this.#debounceMs, left),
+    );
   }
 
   /** Apply pending events now. Flushes run one at a time. */
@@ -131,13 +227,15 @@ export class VaultWatcher {
     this.#debounce = null;
     this.#dirty.clear();
     this.#full = false;
+    this.#since = null;
     await this.#running;
   }
 
   async #apply(): Promise<void> {
-    const full = this.#full;
+    const full = this.#full || this.#dirty.size > MANY_PATHS;
     const dirty = [...this.#dirty].sort();
     this.#full = false;
+    this.#since = null;
     this.#dirty.clear();
     if (!full && dirty.length === 0) return;
 
