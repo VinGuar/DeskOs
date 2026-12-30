@@ -75,6 +75,12 @@ export const triageSuggestionSchema = z.object({
 });
 export type TriageSuggestion = z.output<typeof triageSuggestionSchema>;
 
+/** The ids of an item's evidence in its own thread, without what was joined from other places. */
+export function ownEvidence(item: Pick<TriageItem, "evidence" | "also">): Set<string> {
+  const elsewhere = new Set((item.also ?? []).flatMap((a) => a.evidence.map((e) => e.id)));
+  return new Set(item.evidence.map((e) => e.id).filter((id) => !elsewhere.has(id)));
+}
+
 /**
  * What is sent: the messages of the item's own thread that still wait, the one
  * shown first. Not what was joined from other places (`also`): those are other
@@ -84,7 +90,6 @@ export async function suggestionSources(
   item: TriageItem,
   from: { items: Pick<SyncedItemStore, "get">; host: Pick<TriageHost, "describing" | "describe"> },
 ): Promise<{ sources: SummarySource[]; redacted: number }> {
-  const elsewhere = new Set((item.also ?? []).flatMap((a) => a.evidence.map((e) => e.id)));
   const sources: SummarySource[] = [];
   let redacted = 0;
   let used = 0;
@@ -93,9 +98,8 @@ export async function suggestionSources(
     redacted += r.count;
     return r.text;
   };
-  for (const { id } of item.evidence) {
+  for (const id of ownEvidence(item)) {
     if (sources.length >= MAX_SOURCES) break;
-    if (elsewhere.has(id)) continue;
     const slash = id.indexOf("/");
     const connector = id.slice(0, slash);
     // One turned off since the list was read is not read any more.

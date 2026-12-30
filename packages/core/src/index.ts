@@ -701,6 +701,15 @@ export {
   type TriageSuggestion,
   triageSuggestionSchema,
 } from "./triage/suggest.ts";
+export {
+  NoSuchTriageItemError,
+  SuggestionBusyError,
+  type SuggestionProblem,
+  SuggestionRuns,
+  type SuggestionRunsOptions,
+  type SuggestionState,
+  TriageItemChangedError,
+} from "./triage/suggestion-runs.ts";
 export { foldThreads, MAX_THREAD_EVIDENCE } from "./triage/thread.ts";
 export { canonicalJson, sha256Json } from "./util/canonical-json.ts";
 export { KeyedLock } from "./util/keyed-lock.ts";

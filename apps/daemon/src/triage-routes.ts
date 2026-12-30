@@ -1,4 +1,12 @@
-import { TRIAGE_PRIORITIES, type TriageItem } from "@deskos/core";
+import {
+  AiDisabledError,
+  NoSuchTriageItemError,
+  SuggestionBusyError,
+  type SuggestionState,
+  TRIAGE_PRIORITIES,
+  type TriageItem,
+  TriageItemChangedError,
+} from "@deskos/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { WorkspaceRuntime } from "./workspace-runtime.ts";
@@ -14,6 +22,8 @@ const priorityBody = z
   })
   .strict();
 
+const suggestionBody = z.object({ thread: z.string().min(1), item: z.string().min(1) }).strict();
+
 type ReadBody = <S extends z.ZodType>(
   c: Context,
   schema: S,
@@ -26,7 +36,8 @@ type WithWorkspace = (
 
 /**
  * What waits on the owner in a workspace (F4), the most pressing first. What can
- * be done here: say that an item has the wrong priority. That stays in DeskOS.
+ * be done here: say that an item has the wrong priority, and ask a model what
+ * it asks and for a reply to start from. All of it stays in DeskOS.
  */
 export function registerTriageRoutes(
   api: Hono,
@@ -36,8 +47,11 @@ export function registerTriageRoutes(
   api.get("/workspaces/:ws/triage", (c) =>
     withWorkspace(c, async (w) => {
       const all = await w.triage.read();
+      const states = w.suggestions.follow(all);
       return c.json({
-        items: all.slice(0, MAX_TRIAGE_ITEMS).map((i) => viewOf(i)),
+        items: all
+          .slice(0, MAX_TRIAGE_ITEMS)
+          .map((i) => ({ ...viewOf(i), ...suggestionOf(states.get(i.id)) })),
         total: all.length,
       });
     }),
@@ -55,6 +69,50 @@ export function registerTriageRoutes(
       return c.json({ thread, item, priority: result.priority });
     }),
   );
+
+  // Answers at once. `triage.changed` tells when it ended, and the list what came of it.
+  api.post("/workspaces/:ws/triage/suggestion", (c) =>
+    withWorkspace(c, async (w) => {
+      const body = await readBody(c, suggestionBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      try {
+        await w.suggestions.start(body.value);
+        return c.json({ started: true }, 202);
+      } catch (err) {
+        if (err instanceof NoSuchTriageItemError) {
+          return c.json({ error: "unknown_triage_item" }, 404);
+        }
+        if (err instanceof TriageItemChangedError) {
+          return c.json({ error: "triage_item_changed" }, 409);
+        }
+        if (err instanceof AiDisabledError) {
+          return c.json({ error: "ai_disabled", detail: err.message }, 409);
+        }
+        if (err instanceof SuggestionBusyError) return c.json({ error: "suggestion_busy" }, 409);
+        throw err;
+      }
+    }),
+  );
+
+  api.post("/workspaces/:ws/triage/suggestion/cancel", (c) =>
+    withWorkspace(c, async (w) => {
+      const body = await readBody(c, suggestionBody);
+      if (!body.ok) return c.json({ error: "bad_request", detail: body.error }, 400);
+      return c.json({ cancelled: w.suggestions.cancel(body.value.item) });
+    }),
+  );
+}
+
+/** Next to the item's own ask and priority, never in their place. Nothing when none was asked for. */
+function suggestionOf(state: SuggestionState | undefined) {
+  if (state === undefined) return {};
+  const { running, problem, made } = state;
+  if (made === null) return { suggestion_run: { running, problem } };
+  const { ask, reply, model, generated_at } = made.suggestion;
+  return {
+    suggestion: { ask, reply, reply_dropped: made.reply_dropped, model, generated_at },
+    suggestion_run: { running, problem },
+  };
 }
 
 type Hidden = "page" | "links" | "reply" | "also";

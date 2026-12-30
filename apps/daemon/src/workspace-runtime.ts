@@ -63,6 +63,7 @@ import {
   SecretStore,
   SecretsLockedError,
   SnapshotEngine,
+  SuggestionRuns,
   SummaryRuns,
   SyncedContextSource,
   SyncedItemStore,
@@ -73,6 +74,7 @@ import {
   ThreadsContextProvider,
   TriageList,
   TriageMarks,
+  TriageSuggester,
   triageChangedTopic,
   UnsentStore,
   Vault,
@@ -298,6 +300,8 @@ export class WorkspaceRuntime {
   readonly syncedSource: SyncedContextSource;
   /** What in `synced` waits on the owner (F4). */
   readonly triage: TriageList;
+  /** What a model suggests for items of `triage`, when the owner asks (F4 AC3). */
+  readonly suggestions: SuggestionRuns;
   /** Where each connector's sync stands. */
   readonly sync: ConnectorSync;
   /** What the owner does to connect each one, by id. */
@@ -351,6 +355,7 @@ export class WorkspaceRuntime {
     synced: SyncedItemStore;
     syncedSource: SyncedContextSource;
     triage: TriageList;
+    suggestions: SuggestionRuns;
     sync: ConnectorSync;
     schedule: SyncSchedule;
     connectorAuth: ReadonlyMap<string, ConnectorAuth>;
@@ -388,6 +393,7 @@ export class WorkspaceRuntime {
     this.synced = parts.synced;
     this.syncedSource = parts.syncedSource;
     this.triage = parts.triage;
+    this.suggestions = parts.suggestions;
     this.sync = parts.sync;
     this.#schedule = parts.schedule;
     this.connectorAuth = parts.connectorAuth;
@@ -633,14 +639,15 @@ export class WorkspaceRuntime {
       },
       { id: "core.jobs", provider: new JobsContextProvider({ jobs, bus }) },
     ];
+    const triageChanged = () => {
+      bus.publish(triageChangedTopic, {}).catch(onError);
+    };
     const triage = new TriageList({
       items: synced,
       host: connectors,
       marks: new TriageMarks({ internalDir, onError, ...withClock }),
       zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-      onChange: () => {
-        bus.publish(triageChangedTopic, {}).catch(onError);
-      },
+      onChange: triageChanged,
       ...withClock,
     });
     const withinSeconds = config.context.update_within_seconds ?? DEFAULT_UPDATE_WITHIN_SECONDS;
@@ -727,6 +734,13 @@ export class WorkspaceRuntime {
       onChange: workItemChanged,
       onError,
     });
+    const suggestions = new SuggestionRuns({
+      items: synced,
+      list: triage,
+      suggester: new TriageSuggester({ ...asking, items: synced, host: connectors }),
+      onChange: triageChanged,
+      onError,
+    });
     const chat = new ChatEngine({
       ...asking,
       workspaceId,
@@ -747,6 +761,7 @@ export class WorkspaceRuntime {
       synced,
       syncedSource,
       triage,
+      suggestions,
       sync,
       schedule,
       connectorAuth,
@@ -1066,6 +1081,7 @@ export class WorkspaceRuntime {
     await this.#reevaluating;
     await this.chat.close().catch((err: unknown) => this.#onError(err));
     this.syncedSource.close();
+    await this.suggestions.close();
     this.triage.close();
     this.#proposals.close();
     // Running agents stop first and their jobs become interrupted (F1 AC2).

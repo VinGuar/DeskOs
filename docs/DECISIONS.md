@@ -1469,3 +1469,13 @@
 - Audited as `triage.suggestion_refused`, `_sent`, and `_answered`, by reference only.
 - Shared now: `completeWhole` (`chat/complete.ts`) and `addsNothing` (`context/summary.ts`), both taken out of the summary code without a change in what it does.
 - No new dependencies.
+
+## 2026-12-30: Suggestions in the daemon (M5-T04, part 3b)
+- `SuggestionRuns` in `packages/core/src/triage/suggestion-runs.ts`, as `WorkspaceRuntime.suggestions`: made when the owner asks, one at a time per item, in the background, can be stopped.
+- In memory only. A suggestion is derived from private messages and must not outlive them (SPEC 9.8); without a file there is nothing to purge, forget, or find after a restart. Cost: after a restart the owner asks again. Alternative: a file per item like the marks; rejected for that reason.
+- It is dropped at once when the store says that a message it rests on was changed, purged, or deleted, or that its connector was cleared (disconnect, a new sign-in, taken out of the config). One being made then is stopped and ends as `outdated`. So no hash of what was sent is needed. Known limit: any change counts, also one that leaves the text alone (GitHub touches a pull request often), and the owner then asks again.
+- It holds only while exactly the same messages of the thread wait: one more may say "never mind", one fewer was answered. The item's `id` alone does not tell, as a later message without a question leaves it as it is. What joins from other places does not count, since it is not sent.
+- `POST /api/workspaces/:ws/triage/suggestion` `{ thread, item }` gives 202, 404 `unknown_triage_item`, or 409 `triage_item_changed`, `ai_disabled` (with `detail`), or `suggestion_busy`. `POST .../suggestion/cancel` with the same body gives `{ cancelled }`.
+- `GET .../triage` gives an item `suggestion` (`ask` with the ids it follows from, `reply`, `reply_dropped`, `model`, `generated_at`) and `suggestion_run` (`running`, `problem`), both left out when none was asked for. `ask`, priority, score, and reasons of the item are the same with and without (AC6). `triage.changed` is sent when one begins and ends.
+- An earlier suggestion stays until a new one is made, also when the new one fails.
+- No new dependencies.

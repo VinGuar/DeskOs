@@ -46,7 +46,7 @@ const answers: Record<string, unknown> = {
 };
 const github: HttpFetch = async (href) => Response.json(answers[new URL(href).pathname] ?? []);
 
-async function setup() {
+async function setup(model = new FakeChatModel(() => ""), ai: object = {}) {
   const t = makeTempDir();
   cleanups.push(t.cleanup);
   const keychain = new FakeKeychain();
@@ -60,6 +60,7 @@ async function setup() {
     type: "side-project",
     path: path.join(t.dir, id),
     connectors,
+    ...ai,
   }));
   writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ workspaces }));
   const start = () =>
@@ -68,7 +69,7 @@ async function setup() {
       keychain,
       catalog: new PackCatalog([]),
       port: 0,
-      chatModel: new FakeChatModel(() => ""),
+      chatModel: model,
       connectorProviders: builtInConnectors({ fetch: github }),
       syncConnectors: false,
     });
@@ -236,5 +237,98 @@ describe("wrong priority", () => {
     expect(readdirSync(s.folder("a"))).toHaveLength(1);
     await s.a.setConnectorToken("gh", null, OWNER);
     expect(readdirSync(s.folder("a"))).toEqual([]);
+  });
+});
+
+describe("suggestions", () => {
+  const SUGGEST = "/workspaces/a/triage/suggestion";
+  const ANSWER =
+    "ASK: Kim wants to know if the shed is locked [S1].\nREPLY:\nHi Kim, [your answer].";
+  async function asked(model: FakeChatModel, ai?: object) {
+    const s = await setup(model, ai);
+    await s.paste("a", "Is the shed locked?");
+    const [item] = (await s.list("a")).items;
+    const ended = () =>
+      expect
+        .poll(async () => (await s.list("a")).items[0]?.suggestion_run?.running ?? false, {
+          timeout: 10_000,
+        })
+        .toBe(false);
+    return { ...s, item, ask: { thread: item.thread, item: item.id }, ended };
+  }
+
+  it("gives one with its item, changes nothing else, and tells when it ended", async () => {
+    const model = new FakeChatModel(() => ANSWER);
+    const s = await asked(model);
+    expect(s.item).not.toHaveProperty("suggestion");
+    expect(s.item).not.toHaveProperty("suggestion_run");
+    const told: string[] = [];
+    s.daemon.bus.subscribe(triageChangedTopic, (e) => void told.push(e.workspace_id));
+    expect(await s.call("POST", SUGGEST, s.ask)).toEqual({ status: 202, json: { started: true } });
+    await s.ended();
+    await expect.poll(() => told.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2);
+    expect(new Set(told)).toEqual(new Set(["a"]));
+
+    const { suggestion, suggestion_run, ...rest } = (await s.list("a")).items[0];
+    expect(rest).toEqual(s.item);
+    expect(suggestion_run).toEqual({ running: false, problem: null });
+    expect(suggestion).toMatchObject({
+      ask: { text: "Kim wants to know if the shed is locked.", sources: [s.ask.item] },
+      reply_dropped: false,
+    });
+    expect(Object.keys(suggestion).sort()).toEqual([
+      "ask",
+      "generated_at",
+      "model",
+      "reply",
+      "reply_dropped",
+    ]);
+    expect(model.calls).toHaveLength(1);
+    // Nothing was sent, and nothing waits for an approval.
+    expect(await s.a.approvals.list()).toEqual([]);
+
+    // It goes with what it was made from.
+    await s.a.synced.clear("talk");
+    expect(s.a.suggestions.follow(await s.a.triage.read()).size).toBe(0);
+  });
+
+  it("can be stopped, and makes one at a time", async () => {
+    const s = await asked(new FakeChatModel(() => ({ end: "hang" })));
+    expect((await s.call("POST", SUGGEST, s.ask)).status).toBe(202);
+    expect(await s.call("POST", SUGGEST, s.ask)).toEqual({
+      status: 409,
+      json: { error: "suggestion_busy" },
+    });
+    expect((await s.call("POST", `${SUGGEST}/cancel`, s.ask)).json).toEqual({ cancelled: true });
+    await s.ended();
+    expect((await s.list("a")).items[0]).not.toHaveProperty("suggestion");
+    expect((await s.call("POST", `${SUGGEST}/cancel`, s.ask)).json).toEqual({ cancelled: false });
+  });
+
+  it("refuses what is gone, not seen, from another workspace, and nonsense", async () => {
+    const model = new FakeChatModel(() => ANSWER);
+    const s = await asked(model);
+    const post = async (body: object, to = SUGGEST) => {
+      const { status, json } = await s.call("POST", to, body);
+      return [status, json.error];
+    };
+    expect(await post({ ...s.ask, thread: "talk/none" })).toEqual([404, "unknown_triage_item"]);
+    expect(await post({ ...s.ask, item: "talk/other" })).toEqual([409, "triage_item_changed"]);
+    expect(await post(s.ask, "/workspaces/b/triage/suggestion")).toEqual([
+      404,
+      "unknown_triage_item",
+    ]);
+    expect(await post({ thread: s.ask.thread })).toEqual([400, "bad_request"]);
+    expect(await post({}, `${SUGGEST}/cancel`)).toEqual([400, "bad_request"]);
+    expect(model.calls).toEqual([]);
+  });
+
+  it("asks no model when AI is off, and the list is still there", async () => {
+    const model = new FakeChatModel(() => ANSWER);
+    const s = await asked(model, { ai: { enabled: false } });
+    const got = await s.call("POST", SUGGEST, s.ask);
+    expect(got).toMatchObject({ status: 409, json: { error: "ai_disabled" } });
+    expect(model.calls).toEqual([]);
+    expect((await s.list("a")).items).toEqual([s.item]);
   });
 });
