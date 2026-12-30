@@ -1377,3 +1377,13 @@
 - No `ask` from the description of a pull request or issue: its questions are mostly those of a form ("Does this change break anything?").
 - Not covered: reviews asked of a team (DeskOS does not know the owner's teams), comments in the conversation of an issue or pull request (they are not read), threads on others' pull requests, and items stored before this change until they are read again. The sync cursor was not reset for the last one: no real GitHub has been connected yet.
 - Failing checks stay with the pack (M5-T04). Not tried on the real GitHub.
+
+## 2026-12-30: Deadlines in a text (M5-T03, part 1c)
+- Two steps. The connector quotes the words (`findDue`, `TriageNote.due`: "by Friday 5pm"); `triageItemOf` makes a `deadline` of them with `dueDate`, from the item's own date and the owner's time zone, a new required option `zone`. Alternative: hand the zone to `Connector.triage`. Rejected: every connector would need it, and `triage` stays a pure reading of one item. The words stay on the `TriageItem` as `due`, so the view can show what the date rests on.
+- English only, besides dates like 2027-01-08. Other languages wait for the AI pass of M5-T04.
+- No deadline is better than a wrong one. Left out: `1/5` (day or month first), `5:30` without am or pm, a month without a day, "by the 3rd party", the writer's own promise ("I'll send it by Friday"), "was due" and "not due". A time on a named clock ("5pm PT") keeps its day only. Without a date on the item nothing is read.
+- A deadline needs a word that says so ("by", "before", "due", "deadline", "have until"). Only "today", "tonight", and "tomorrow" count without one, and only in the question itself.
+- Meanings chosen: "by Friday" written on a Friday is that day; "next Friday" is the one of next week, weeks beginning on Monday; the end of the week is Friday; "before Friday" is Thursday; a time that has passed that day is tomorrow's; a date without a year may lie up to 60 days back (a reminder), else it is the next one. A time without a zone is read on the owner's clock, though the sender may be elsewhere.
+- The first deadline wins, the question's own before the rest. Mail: the text before the subject.
+- GitHub: reviews and open comments. An item of open comments has the date of its newest comment, so words from an older one are not used. Descriptions of pull requests and issues are not read for deadlines: their item date is that of the last change.
+- A deadline in a text is the sender's claim. It is a date and nothing else (AC6), but anybody can write "by today": M5-T04 must not let it alone lift an item to the top.

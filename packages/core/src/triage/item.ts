@@ -5,6 +5,7 @@ import type {
   TriageNote,
   TriageSignal,
 } from "../connectors/connector.ts";
+import { dueDate } from "./deadline.ts";
 
 /**
  * One matter that may wait on the owner (F4), made from what a connector
@@ -28,6 +29,8 @@ export interface TriageItem {
   readonly ask?: string;
   /** A date, or a moment with its offset. */
   readonly deadline?: string;
+  /** The sender's words the deadline was read from, when it was. */
+  readonly due?: string;
   readonly signals: readonly TriageSignal[];
   /** Where a reply would be drafted. */
   readonly reply?: { readonly connector: string; readonly type: string; readonly target: string };
@@ -53,12 +56,14 @@ export interface TriageHost {
 /**
  * An item as triage sees it, or null when it asks nothing of anybody: a
  * document, a meeting already answered, mail filed away. Pure: the same item
- * gives the same answer, whatever the time.
+ * gives the same answer, whatever the time. `zone` is the owner's time zone
+ * (an IANA name): "by Friday 5pm" is read in it.
  */
 export function triageItemOf(
   host: TriageHost,
   connectorId: string,
   item: RawItem,
+  { zone }: { readonly zone: string },
 ): TriageItem | null {
   const provider = host.describing().find((c) => c.id === connectorId)?.provider;
   if (provider === undefined) return null;
@@ -68,6 +73,12 @@ export function triageItemOf(
   const id = `${connectorId}/${item.source_id}`;
   const { kind, title, link, reply } = described;
   const from_me = note.from_me === true;
+  // Without the message's own date, "Friday" could be any.
+  const read =
+    note.deadline === undefined && note.due !== undefined && item.occurred_at !== undefined
+      ? dueDate(note.due, item.occurred_at, zone)
+      : undefined;
+  const deadline = note.deadline ?? read;
   return {
     id,
     thread: `${connectorId}/${note.thread}`,
@@ -77,7 +88,8 @@ export function triageItemOf(
     ...(note.sender === undefined ? {} : { sender: note.sender }),
     ...(item.occurred_at === undefined ? {} : { at: item.occurred_at }),
     ...(note.ask === undefined ? {} : { ask: note.ask }),
-    ...(note.deadline === undefined ? {} : { deadline: note.deadline }),
+    ...(deadline === undefined ? {} : { deadline }),
+    ...(read === undefined || note.due === undefined ? {} : { due: note.due }),
     signals: note.signals,
     ...(reply === undefined || from_me ? {} : { reply: { connector: connectorId, ...reply } }),
     evidence: [{ id, provider, title, ...(link === undefined ? {} : { link }) }],

@@ -650,6 +650,7 @@ export {
   type TerminalRecord,
   type TerminalView,
 } from "./terminal/history.ts";
+export { dueDate, findDue } from "./triage/deadline.ts";
 export {
   type TriageEvidence,
   type TriageHost,

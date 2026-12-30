@@ -18,16 +18,20 @@ const ASKS = /[?\u061f\uff1f][!?]{0,5}["')\]]{0,3}$/u;
  */
 export function findQuestion(text: string): string | undefined {
   let best: string | undefined;
-  for (const line of ownLines(cutText(text, MAX_SCANNED))) {
-    for (const piece of line.split(SENTENCE_END)) {
-      const sentence = oneLine(piece);
-      if (!ASKS.test(sentence) || !/[\p{L}\p{N}]/u.test(sentence)) continue;
-      // An address that ends in a question mark asks nothing.
-      if (sentence.slice(sentence.lastIndexOf(" ") + 1).includes("://")) continue;
-      if (best === undefined || sentence.length > best.length) best = sentence;
-    }
+  for (const sentence of ownSentences(text)) {
+    if (!ASKS.test(sentence) || !/[\p{L}\p{N}]/u.test(sentence)) continue;
+    // An address that ends in a question mark asks nothing.
+    if (sentence.slice(sentence.lastIndexOf(" ") + 1).includes("://")) continue;
+    if (best === undefined || sentence.length > best.length) best = sentence;
   }
   return best === undefined ? undefined : cutAsk(best);
+}
+
+/** What the writer says themselves, sentence by sentence, each on one line. */
+export function* ownSentences(text: string): Generator<string> {
+  for (const line of ownLines(cutText(text, MAX_SCANNED))) {
+    for (const piece of line.split(SENTENCE_END)) yield oneLine(piece);
+  }
 }
 
 function ownLines(text: string): string[] {

@@ -1,6 +1,7 @@
 import type { RawItem, TriageNote, TriageSignal } from "../connectors/connector.ts";
 import { personName, record, text } from "../connectors/describe.ts";
 import { shortLine } from "../util/text.ts";
+import { findDue } from "./deadline.ts";
 import { findQuestion } from "./question.ts";
 
 /**
@@ -39,7 +40,9 @@ export function triageChatMessage(
   if (data.from_me === true) return { thread, from_me: true, signals: [] };
   const from = record(data.from);
   const sender = triageSender(from?.name, from?.id);
-  const ask = findQuestion(text(data.text) ?? "");
+  const said = text(data.text) ?? "";
+  const ask = findQuestion(said);
+  const due = findDue(said, ask);
   const signals: TriageSignal[] = [];
   if (data.direct === true) signals.push("direct");
   if (data.mentions_me === true) signals.push("names_me");
@@ -50,6 +53,7 @@ export function triageChatMessage(
     signals,
     ...(sender === undefined ? {} : { sender }),
     ...(ask === undefined ? {} : { ask }),
+    ...(due === undefined ? {} : { due }),
   };
 }
 

@@ -199,6 +199,16 @@ export const triageNoteSchema = z
       .regex(/^[^\n\r]+$/)
       .optional(),
     deadline: z.union([z.iso.date(), isoInstant]).optional(),
+    /**
+     * The words that say until when ("by Friday"), from `findDue`. Core turns
+     * them into a deadline: it knows the owner's time zone.
+     */
+    due: z
+      .string()
+      .min(1)
+      .max(100)
+      .regex(/^[^\n\r]+$/)
+      .optional(),
   })
   .strict();
 export type TriageNote = z.output<typeof triageNoteSchema>;

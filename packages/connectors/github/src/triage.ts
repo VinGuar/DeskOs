@@ -1,4 +1,5 @@
 import {
+  findDue,
   findQuestion,
   type RawItem,
   type TriageNote,
@@ -54,7 +55,7 @@ export function triageGitHub(item: RawItem): TriageNote | null {
       }
       if (am("named")) signals.push("names_me");
       if (signals.length === 0) return null;
-      return note(thread, signals, record(data.user)?.login, findQuestion(text(data.body) ?? ""));
+      return note(thread, signals, record(data.user)?.login, text(data.body));
     }
     case "review.threads": {
       if (!am("pull_author")) return null;
@@ -69,30 +70,32 @@ export function triageGitHub(item: RawItem): TriageNote | null {
         .sort((a, b) => moment(b.at) - moment(a.at));
       const asking = last.find((c) => findQuestion(text(c.text) ?? "") !== undefined);
       const shown = asking ?? last[0];
-      return note(
+      const { due, ...full } = note(
         thread,
         ["on_my_work", "unresolved"],
         shown ? shown.by : waiting[0]?.by,
-        findQuestion(text(asking?.text) ?? ""),
+        text(shown?.text),
       );
+      // The item has the date of its newest comment: "tomorrow" in an older one is another day.
+      return due === undefined || moment(shown?.at) !== moment(item.occurred_at)
+        ? full
+        : { ...full, due };
     }
     default:
       return null;
   }
 }
 
-function note(
-  thread: string,
-  signals: TriageSignal[],
-  login: unknown,
-  ask?: string | undefined,
-): TriageNote {
+function note(thread: string, signals: TriageSignal[], login: unknown, said = ""): TriageNote {
   const sender = triageSender(login, login);
+  const ask = findQuestion(said);
+  const due = findDue(said, ask);
   return {
     thread,
     signals: ask === undefined ? signals : [...signals, "question"],
     ...(sender === undefined ? {} : { sender }),
     ...(ask === undefined ? {} : { ask }),
+    ...(due === undefined ? {} : { due }),
   };
 }
 

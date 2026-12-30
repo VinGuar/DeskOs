@@ -162,6 +162,22 @@ describe("what GitHub asks of the owner", () => {
     expect(Object.keys(await asks())).toEqual(["threads:octo/app#1"]);
   });
 
+  it("until when, but not from a comment older than the item's date", async () => {
+    const { hub, asks } = setup();
+    const says = (by: string, text: string, at: number) => ({ by, text, at });
+    const reviews = [review(1, "kim", "CHANGES_REQUESTED", "Please split it by Friday.")];
+    const threads = [{ path: "a.ts", says: [says("kim", "Fix by tomorrow", AT)] }];
+    hub.pulls = [pull(1, { by: "octo", reviews, threads })];
+    const got = await asks();
+    expect(got["review:1"]?.due).toBe("by Friday");
+    expect(got["threads:octo/app#1"]?.due).toBe("by tomorrow");
+    threads.push({ path: "b.ts", says: [says("ana", "Typo", AT + 5)] });
+    threads.unshift({ path: "c.ts", says: [says("kim", "Can you by Monday?", AT + 1)] });
+    const later = (await asks())["threads:octo/app#1"];
+    expect(later?.ask).toBe("Can you by Monday?");
+    expect(later).not.toHaveProperty("due");
+  });
+
   it("the same signals once what somebody wrote is purged", async () => {
     const { hub, connector, read } = setup();
     const threads = [{ path: "a.ts", says: [{ by: "kim", text: "Why?", at: AT }] }];

@@ -158,7 +158,9 @@ export function connectorContract(name: string, make: () => Promise<ContractWorl
         // The host refuses a malformed note, so nothing may get lost on the way.
         expect(note === null, item.source_id).toBe(connector.triage(item) === null);
         if (note === null) continue;
-        expect(triageItemOf(host, id, item)?.thread).toBe(`${id}/${note.thread}`);
+        expect(triageItemOf(host, id, item, { zone: "America/New_York" })?.thread).toBe(
+          `${id}/${note.thread}`,
+        );
         const data = { ...(item.data as Record<string, unknown>) };
         for (const key of item.raw ?? []) delete data[key];
         const purged = host.triage(id, { ...item, data });

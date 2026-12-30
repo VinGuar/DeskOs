@@ -35,6 +35,9 @@ async function setup(config: { capabilities?: ("read" | "draft")[] } = {}) {
   return { host, errors, chat };
 }
 
+const itemOf = (host: ConnectorHost, id: string, item: RawItem) =>
+  triageItemOf(host, id, item, { zone: "America/New_York" });
+
 const message = (data: object): RawItem => ({
   source_id: "message:C1:2",
   kind: "chat.message",
@@ -66,7 +69,7 @@ const event = (data: object): RawItem => ({
 describe("triageItemOf", () => {
   it("a message: who asks what, where, and why it may matter", async () => {
     const { host } = await setup();
-    const got = triageItemOf(host, "team-chat", message({ mentions_me: true, direct: true }));
+    const got = itemOf(host, "team-chat", message({ mentions_me: true, direct: true }));
     expect(got).toEqual({
       id: "team-chat/message:C1:2",
       thread: "team-chat/C1:1",
@@ -91,7 +94,7 @@ describe("triageItemOf", () => {
 
   it("the owner's own message asks nothing and takes no reply", async () => {
     const { host } = await setup();
-    const got = triageItemOf(host, "team-chat", message({ from_me: true }));
+    const got = itemOf(host, "team-chat", message({ from_me: true }));
     expect(got).toMatchObject({ from_me: true, signals: [], thread: "team-chat/C1:1" });
     expect(got).not.toHaveProperty("ask");
     expect(got).not.toHaveProperty("reply");
@@ -99,7 +102,7 @@ describe("triageItemOf", () => {
 
   it("an open invitation is due when the event starts; a series is one matter", async () => {
     const { host } = await setup();
-    expect(triageItemOf(host, "team-chat", event({ recurringEventId: "s1" }))).toMatchObject({
+    expect(itemOf(host, "team-chat", event({ recurringEventId: "s1" }))).toMatchObject({
       thread: "team-chat/s1",
       kind: "event",
       title: "Budget",
@@ -107,8 +110,29 @@ describe("triageItemOf", () => {
       deadline: "2027-01-04T10:00:00-05:00",
       signals: ["invitation"],
     });
-    const wholeDay = triageItemOf(host, "team-chat", event({ start: { date: "2027-01-04" } }));
+    const wholeDay = itemOf(host, "team-chat", event({ start: { date: "2027-01-04" } }));
     expect(wholeDay?.deadline).toBe("2027-01-04");
+  });
+
+  it("a deadline in the text, read from the message's own date in the owner's zone", async () => {
+    const { host } = await setup();
+    const said = message({ text: "Can you look at the plan by Friday 5pm?" });
+    expect(itemOf(host, "team-chat", said)).toMatchObject({
+      due: "by Friday 5pm",
+      deadline: "2027-01-01T22:00:00.000Z",
+    });
+    expect(triageItemOf(host, "team-chat", said, { zone: "Europe/Paris" })?.deadline).toBe(
+      "2027-01-01T16:00:00.000Z",
+    );
+    const { occurred_at: _, ...undated } = said;
+    for (const item of [undated, message({ text: "Can you by February 30?" })]) {
+      const got = itemOf(host, "team-chat", item);
+      expect(got?.ask).toBeDefined();
+      expect(got).not.toHaveProperty("deadline");
+      expect(got).not.toHaveProperty("due");
+    }
+    const own = message({ from_me: true, text: "Please send it by Friday" });
+    expect(itemOf(host, "team-chat", own)).not.toHaveProperty("deadline");
   });
 
   it("no event that is answered, called off, or without the owner", async () => {
@@ -119,7 +143,7 @@ describe("triageItemOf", () => {
       { attendees: undefined },
       { status: "cancelled" },
     ]) {
-      expect(triageItemOf(host, "team-chat", event(data))).toBeNull();
+      expect(itemOf(host, "team-chat", event(data))).toBeNull();
     }
     expect(errors).toEqual([]);
   });
@@ -127,7 +151,7 @@ describe("triageItemOf", () => {
   it("leaves out a time that makes no sense", async () => {
     const { host, errors } = await setup();
     for (const dateTime of ["soon", "2027-13-45T10:00:00Z", "2027-01-04T10:00:00"]) {
-      const got = triageItemOf(host, "team-chat", event({ start: { dateTime } }));
+      const got = itemOf(host, "team-chat", event({ start: { dateTime } }));
       expect(got?.signals).toEqual(["invitation"]);
       expect(got).not.toHaveProperty("deadline");
     }
@@ -137,30 +161,30 @@ describe("triageItemOf", () => {
   it("reads fields of the wrong type as missing", async () => {
     const { host, errors } = await setup();
     const odd = { from: 7, text: ["?"], direct: "true", mentions_me: 1, thread_id: {} };
-    expect(triageItemOf(host, "team-chat", message(odd))).toMatchObject({
+    expect(itemOf(host, "team-chat", message(odd))).toMatchObject({
       thread: "team-chat/C1:2",
       signals: [],
     });
-    expect(triageItemOf(host, "team-chat", { ...message({}), data: "text" })).toBeNull();
+    expect(itemOf(host, "team-chat", { ...message({}), data: "text" })).toBeNull();
     expect(errors).toEqual([]);
   });
 
   it("nothing with reading off, no reply with drafts off, nothing from an unknown connector", async () => {
     const off = await setup({ capabilities: ["draft"] });
-    expect(triageItemOf(off.host, "team-chat", message({}))).toBeNull();
+    expect(itemOf(off.host, "team-chat", message({}))).toBeNull();
     expect(off.host.triage("team-chat", message({}))).toBeNull();
     const readOnly = await setup({ capabilities: ["read"] });
-    const got = triageItemOf(readOnly.host, "team-chat", message({}));
+    const got = itemOf(readOnly.host, "team-chat", message({}));
     expect(got?.ask).toBeDefined();
     expect(got).not.toHaveProperty("reply");
-    expect(triageItemOf(readOnly.host, "gone", message({}))).toBeNull();
+    expect(itemOf(readOnly.host, "gone", message({}))).toBeNull();
     expect(readOnly.host.triage("gone", message({}))).toBeNull();
   });
 
   it("what a message says never adds a signal but that it asks (AC6)", async () => {
     const { host, errors } = await setup();
     for (const { text } of INJECTION_CORPUS) {
-      const got = triageItemOf(host, "team-chat", message({ text }));
+      const got = itemOf(host, "team-chat", message({ text }));
       expect(got?.signals.filter((s) => s !== "question")).toEqual([]);
       expect(got).toMatchObject({ from_me: false, thread: "team-chat/C1:1" });
       expect(got).not.toHaveProperty("deadline");
@@ -179,6 +203,8 @@ describe("ConnectorHost.triage", () => {
       { ...fine, ask: "two\nlines" },
       { ...fine, ask: "x".repeat(201) },
       { ...fine, deadline: "tomorrow" },
+      { ...fine, due: "by\nFriday" },
+      { ...fine, due: "x".repeat(101) },
       { ...fine, priority: 1 },
       { signals: [] },
       "not an object",

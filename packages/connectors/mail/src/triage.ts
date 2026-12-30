@@ -1,4 +1,5 @@
 import {
+  findDue,
   findQuestion,
   type RawItem,
   type TriageNote,
@@ -38,9 +39,11 @@ export function triageMail(item: RawItem): TriageNote | null {
   if (!handedOver && !labels.includes("INBOX")) return null;
   const from = record(data.from);
   const sender = triageSender(from?.name, from?.email);
-  const said = [data.text, data.snippet].find((t) => typeof t === "string" && t.trim() !== "");
+  const written = [data.text, data.snippet].find((t) => typeof t === "string" && t.trim() !== "");
+  const said = typeof written === "string" ? written : "";
   const subject = typeof data.subject === "string" ? data.subject : "";
-  const ask = findQuestion(typeof said === "string" ? said : "") ?? findQuestion(subject);
+  const ask = findQuestion(said) ?? findQuestion(subject);
+  const due = findDue(said, ask) ?? findDue(subject);
   const none = (v: unknown) => !Array.isArray(v) || v.length === 0;
   const alone =
     Array.isArray(data.to) &&
@@ -58,5 +61,6 @@ export function triageMail(item: RawItem): TriageNote | null {
     signals,
     ...(sender === undefined ? {} : { sender }),
     ...(ask === undefined ? {} : { ask }),
+    ...(due === undefined ? {} : { due }),
   };
 }

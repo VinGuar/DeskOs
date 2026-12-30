@@ -44,6 +44,15 @@ describe("mail for triage", () => {
     );
   });
 
+  it("until when, from the text or else the subject", () => {
+    const due = (data: object) => triageMail(mail(data))?.due;
+    expect(due({ text: "Please sign it by Friday.", subject: "Due Monday" })).toBe("by Friday");
+    expect(due({ text: "See attached.", subject: "Invoice 7, due January 8" })).toBe(
+      "due January 8",
+    );
+    expect(due({ text: "Fine.\n> Please sign it by Friday." })).toBeUndefined();
+  });
+
   it("the owner's own mail is part of the thread and asks nothing", () => {
     for (const labels of [["SENT"], ["SENT", "INBOX"]]) {
       expect(triageMail(mail({ labels }))).toEqual({ thread: "t1", from_me: true, signals: [] });
